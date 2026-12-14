@@ -25,3 +25,11 @@ health-data/
 Thumbs.db
 .vscode/
 .idea/
+
+# Agent worktrees, audit trails, and local skill links
+.worktrees/
+decisions.tsv
+.audit/
+.agents/skills
+.claude/skills
+.cursor/skills
