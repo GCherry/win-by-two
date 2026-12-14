@@ -1,0 +1,27 @@
+# OAuth & secrets (never commit)
+client_secret.json
+client_secret_*.json
+.env
+.env.*
+!.env.example
+
+# OAuth token caches
+token.json
+tokens.json
+tokens/
+*.token
+
+# Local health data exports
+data/
+exports/
+health-data/
+*.fit
+*.tcx
+*.gpx
+*.csv
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
