@@ -1,0 +1,1777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Win By Two (WB2) — 7-Layout &amp; 12-Theme Interactive Prototype v3</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --bg: #090A0C;
+      --bg-elev: #121418;
+      --bg-elev-2: #1A1D23;
+      --rail-bg: #0B0D10;
+      --rail-ink: #F5F7FA;
+      --ink: #F5F7FA;
+      --ink-muted: #939AA8;
+      --line: rgba(245, 247, 250, 0.11);
+      --line-strong: rgba(245, 247, 250, 0.22);
+      --accent: #C8FF00;
+      --accent-ink: #090A0C;
+      --accent-2: #38BDF8;
+      --accent-2-ink: #07131D;
+      --accent-soft: rgba(200, 255, 0, 0.14);
+      --accent-2-soft: rgba(56, 189, 248, 0.14);
+      --invert-bg: #0A0C0F;
+      --invert-ink: #F8FAFC;
+      --tag-push: #C8FF00; --tag-push-ink: #090A0C;
+      --tag-pull: #38BDF8; --tag-pull-ink: #07131D;
+      --tag-legs: #FB7185; --tag-legs-ink: #1F070C;
+      --tag-cardio: #A78BFA; --tag-cardio-ink: #120B24;
+      --tag-rest: #2A2F3A; --tag-rest-ink: #9CA3AF;
+      --danger: #F43F5E;
+      --danger-soft: rgba(244, 63, 94, 0.14);
+      --ok: #22C55E;
+      --ok-soft: rgba(34, 197, 94, 0.15);
+      --shadow-elev: 0 18px 44px rgba(0, 0, 0, 0.30);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 180ms ease, color 180ms ease;
+    }
+
+    .display-type {
+      font-family: "Arial Narrow", "Impact", "Helvetica Neue", -apple-system, sans-serif;
+      font-weight: 900;
+      letter-spacing: -0.03em;
+      line-height: 0.96;
+      text-transform: uppercase;
+    }
+
+    .stat-num {
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+
+    .num { font-variant-numeric: tabular-nums; }
+
+    .surface {
+      background-color: var(--bg-elev);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      transition: background-color 180ms ease, border-color 180ms ease;
+    }
+
+    .surface-subtle {
+      background-color: var(--bg-elev-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+
+    .accent-block {
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      border-radius: 18px;
+    }
+
+    .invert-block {
+      background-color: var(--invert-bg);
+      color: var(--invert-ink);
+      border-radius: 18px;
+      border: 1px solid var(--line);
+    }
+
+    .btn-accent {
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+      border: 1px solid transparent;
+      transition: transform 120ms ease, opacity 120ms ease;
+    }
+    .btn-accent:hover { opacity: 0.92; transform: translateY(-1px); }
+
+    .btn-outline {
+      background-color: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      font-weight: 600;
+      transition: background-color 120ms ease;
+    }
+    .btn-outline:hover { background-color: var(--bg-elev-2); }
+
+    .muted { color: var(--ink-muted); }
+    .border-line { border-color: var(--line); }
+    .border-strong { border-color: var(--line-strong); }
+
+    .theme-pill {
+      border: 1px solid var(--line-strong);
+      background-color: var(--bg-elev-2);
+      color: var(--ink);
+      transition: border-color 120ms ease, transform 120ms ease;
+    }
+    .theme-pill:hover { transform: translateY(-1px); }
+    .theme-pill[data-active="true"] {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1.5px var(--accent);
+    }
+
+    .seg-active {
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+    }
+    .seg-idle {
+      color: var(--ink-muted);
+      font-weight: 500;
+    }
+    .seg-idle:hover { color: var(--ink); }
+
+    .backdrop {
+      background: rgba(5, 6, 8, 0.62);
+      backdrop-filter: blur(4px);
+    }
+
+    .matrix-cell {
+      border-radius: 9px;
+      padding: 8px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      text-align: center;
+    }
+
+    .track-banner {
+      background:
+        repeating-linear-gradient(
+          90deg,
+          transparent 0px,
+          transparent 44px,
+          rgba(255,255,255,0.12) 44px,
+          rgba(255,255,255,0.12) 46px
+        ),
+        linear-gradient(120deg, var(--invert-bg) 0%, var(--bg-elev-2) 60%, var(--accent-soft) 100%);
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- =======================================================================
+       PROTOTYPE CONTROLS (100% wrapping — zero clipped items on any screen)
+       ======================================================================= -->
+  <div id="proto-controls" class="sticky top-0 z-40 border-b border-line" style="background-color: var(--bg-elev);">
+    <div class="max-w-[1520px] mx-auto px-4 sm:px-6 py-2.5 space-y-2">
+      <!-- Row 1: Badge, Light/Dark Mode, State Toggles -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="px-2 py-0.5 rounded-md text-[11px] font-bold tracking-wide" style="background: var(--accent); color: var(--accent-ink);">
+            WB2 PROTOTYPE v3
+          </span>
+
+          <div class="inline-flex items-center p-0.5 rounded-lg border border-strong" style="background: var(--bg);">
+            <button id="mode-dark" class="px-2.5 py-1 text-xs rounded-md transition">Dark</button>
+            <button id="mode-light" class="px-2.5 py-1 text-xs rounded-md transition">Light</button>
+          </div>
+
+          <span class="text-xs muted hidden sm:inline">7 Layouts × 12 Themes</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <button id="toggle-nollm" class="px-2.5 py-1 rounded-lg border border-strong flex items-center gap-1.5" style="background: var(--bg-elev-2);">
+            <span id="dot-nollm" class="w-2 h-2 rounded-full" style="background: var(--ok);"></span>
+            <span id="label-nollm">AI Connected</span>
+          </button>
+          <button id="toggle-oauth" class="px-2.5 py-1 rounded-lg border border-strong flex items-center gap-1.5" style="background: var(--bg-elev-2);">
+            <span id="dot-oauth" class="w-2 h-2 rounded-full" style="background: var(--ok);"></span>
+            <span id="label-oauth">OAuth Healthy</span>
+          </button>
+          <button id="toggle-units" class="px-2.5 py-1 rounded-lg border border-strong num" style="background: var(--bg-elev-2);">
+            Imperial (lbs/mi)
+          </button>
+        </div>
+      </div>
+
+      <!-- Row 2: All 7 Switchable Layouts (wraps cleanly) -->
+      <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-line">
+        <span class="text-[11px] font-bold muted mr-1">Layouts:</span>
+        <button data-layout="split" class="layout-btn px-2.5 py-1 text-xs rounded-lg border border-line transition">1. Split Studio</button>
+        <button data-layout="tabs" class="layout-btn px-2.5 py-1 text-xs rounded-lg border border-line transition">2. Focused Tabs</button>
+        <button data-layout="overlay" class="layout-btn px-2.5 py-1 text-xs rounded-lg border border-line transition">3. Command Overlay</button>
+        <button data-layout="wave" class="layout-btn px-2.5 py-1 text-xs rounded-lg border border-line transition">4. Icon Rail + Wave</button>
+        <button data-layout="hub" class="layout-btn px-2.5 py-1 text-xs rounded-lg border border-line transition">5. Athlete's Hub</button>
+        <button data-layout="cockpit" class="layout-btn px-2.5 py-1 text-xs rounded-lg border border-line transition">6. Pulse Cockpit</button>
+        <button data-layout="deck" class="layout-btn px-2.5 py-1 text-xs rounded-lg border border-line transition">7. Editorial Deck</button>
+      </div>
+
+      <!-- Row 3: All 12 Themes (wraps cleanly — NEVER clipped) + Active Hexes -->
+      <div class="space-y-1.5 pt-1 border-t border-line">
+        <div id="theme-strip" class="flex flex-wrap items-center gap-1.5"></div>
+        <div id="hex-readout" class="flex flex-wrap items-center gap-2 text-[11px] num muted"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       GLOBAL APP TOP BAR (Used by Layouts 1, 2, 3, 7; compact on 4, 5, 6)
+       ======================================================================= -->
+  <header id="global-header" class="border-b border-line" style="background-color: var(--bg);">
+    <div class="max-w-[1520px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-4">
+        <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-0.5">
+            <span class="w-1.5 h-6 -skew-x-12 rounded-xs" style="background-color: var(--accent);"></span>
+            <span class="w-1.5 h-6 -skew-x-12 rounded-xs" style="background-color: var(--accent-2);"></span>
+          </div>
+          <span class="display-type text-xl tracking-tight">Win By Two</span>
+        </div>
+
+        <div class="inline-flex items-center p-0.5 rounded-xl border border-line" style="background-color: var(--bg-elev);">
+          <button data-range="7D" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">7D</button>
+          <button data-range="30D" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">30D</button>
+          <button data-range="90D" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">90D</button>
+          <button data-range="YTD" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">YTD</button>
+          <button data-range="All" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">All</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="hidden md:flex items-center gap-2.5 text-xs px-3 py-1.5 rounded-xl border border-line" style="background-color: var(--bg-elev);">
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full" style="background: var(--ok);"></span><span class="muted">Fitbod</span><strong id="fitbod-age" class="num">12m</strong></span>
+          <span class="w-px h-3.5" style="background: var(--line-strong);"></span>
+          <span class="flex items-center gap-1.5"><span id="gh-dot" class="w-2 h-2 rounded-full" style="background: var(--ok);"></span><span class="muted">Google Health</span><strong id="gh-age" class="num">4m</strong></span>
+        </div>
+
+        <button id="btn-sync" class="btn-outline px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <span id="btn-sync-label">Sync Now</span>
+        </button>
+
+        <button id="btn-export" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export Excel
+        </button>
+
+        <button id="btn-settings" class="btn-outline p-1.5 rounded-xl" title="Local Targets &amp; Settings">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Non-blocking OAuth Expired Reconnect Banner -->
+    <div id="oauth-banner" class="hidden border-t border-line" style="background-color: var(--danger-soft);">
+      <div class="max-w-[1520px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div>
+          <strong style="color: var(--danger);">Google Health OAuth token expired (7-day Testing mode)</strong>
+          <span class="muted ml-1">Showing cached Health Metrics from 6h ago. Fitbod Workouts keep syncing normally.</span>
+        </div>
+        <button id="btn-reconnect-gh" class="px-3 py-1 rounded-lg font-bold text-xs" style="background: var(--danger); color: #FFFFFF;">
+          Reconnect Google Health
+        </button>
+      </div>
+    </div>
+
+    <!-- Layout 2 Sub-nav -->
+    <div id="tabs-nav" class="hidden border-t border-line" style="background-color: var(--bg-elev);">
+      <div class="max-w-[1520px] mx-auto px-4 sm:px-6 flex items-center gap-2 overflow-x-auto">
+        <button data-tab="dashboard" class="tab-btn px-4 py-2.5 text-sm font-bold border-b-2 transition whitespace-nowrap">Overview</button>
+        <button data-tab="ask" class="tab-btn px-4 py-2.5 text-sm font-bold border-b-2 transition whitespace-nowrap">Ask WB2</button>
+        <button data-tab="log" class="tab-btn px-4 py-2.5 text-sm font-bold border-b-2 transition whitespace-nowrap">Workouts &amp; Biometrics</button>
+      </div>
+    </div>
+
+    <!-- Layout 3 Spotlight Bar -->
+    <div id="command-bar-strip" class="hidden border-t border-line" style="background-color: var(--bg-elev);">
+      <div class="max-w-[1520px] mx-auto px-4 sm:px-6 py-2.5">
+        <button onclick="openDrawer()" class="w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl border border-strong text-left" style="background: var(--bg);">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold shrink-0" style="background: var(--accent); color: var(--accent-ink);">Ask WB2</span>
+            <span class="text-sm muted truncate">Compare sleep before best Workouts, check HRV recovery, or generate a weekly recap...</span>
+          </div>
+          <span class="text-xs font-semibold px-2.5 py-1 rounded-lg border border-line shrink-0">Open Conversation</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- =======================================================================
+       DYNAMIC LAYOUT STAGE (Renders whichever of the 7 designs is active)
+       ======================================================================= -->
+  <main id="app-stage" class="flex-1 max-w-[1520px] w-full mx-auto px-4 sm:px-6 py-6"></main>
+
+  <!-- =======================================================================
+       SLIDE-OVER CONVERSATION DRAWER (Used by Layouts 3 & 7 + quick triggers)
+       ======================================================================= -->
+  <div id="overlay-drawer-wrap" class="fixed inset-0 z-50 hidden">
+    <div onclick="closeDrawer()" class="absolute inset-0 backdrop"></div>
+    <div class="absolute top-0 right-0 bottom-0 w-full max-w-lg flex flex-col border-l border-strong" style="background: var(--bg); box-shadow: var(--shadow-elev);">
+      <div class="px-5 py-4 border-b border-line flex items-center justify-between" style="background: var(--bg-elev);">
+        <div class="flex items-center gap-2.5">
+          <span class="px-2.5 py-0.5 rounded-md text-xs font-bold" style="background: var(--accent); color: var(--accent-ink);">Ask WB2</span>
+          <span class="text-sm font-bold">Conversation</span>
+        </div>
+        <button onclick="closeDrawer()" class="btn-outline px-3 py-1 rounded-lg text-xs">Close</button>
+      </div>
+      <div id="overlay-drawer-body" class="flex-1 overflow-y-auto p-5"></div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       EXCEL EXPORT MODAL
+       ======================================================================= -->
+  <div id="modal-export" class="fixed inset-0 z-50 hidden items-center justify-center p-4">
+    <div class="absolute inset-0 backdrop" onclick="closeModals()"></div>
+    <div class="relative surface max-w-md w-full p-6 space-y-4" style="box-shadow: var(--shadow-elev);">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">Export WB2 Workbook (.xlsx)</h3>
+        <button onclick="closeModals()" class="muted text-xs hover:underline">Close</button>
+      </div>
+      <p class="text-xs muted">Works offline with <strong>No-LLM</strong>. Exports your local cache for <strong id="export-range-lbl" style="color: var(--ink);">7D</strong>.</p>
+      <div class="space-y-2 text-xs">
+        <label class="flex items-center justify-between p-3 surface-subtle"><span><input type="checkbox" checked class="mr-2" />Summary &amp; Local Targets</span><span class="muted num">1 sheet</span></label>
+        <label class="flex items-center justify-between p-3 surface-subtle"><span><input type="checkbox" checked class="mr-2" />Fitbod Workouts &amp; Sets</span><span class="muted num">48 rows</span></label>
+        <label class="flex items-center justify-between p-3 surface-subtle"><span><input type="checkbox" checked class="mr-2" />Google Health Daily Rollups</span><span class="muted num">daily</span></label>
+        <label class="flex items-center justify-between p-3 surface-subtle"><span><input type="checkbox" checked class="mr-2" />Activities (Deduped) &amp; PRs</span><span class="muted num">2 sheets</span></label>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button onclick="closeModals()" class="btn-outline px-3.5 py-2 rounded-xl text-xs">Cancel</button>
+        <button id="confirm-export" class="btn-accent px-4 py-2 rounded-xl text-xs">Download .xlsx</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       SETTINGS MODAL
+       ======================================================================= -->
+  <div id="modal-settings" class="fixed inset-0 z-50 hidden items-center justify-center p-4">
+    <div class="absolute inset-0 backdrop" onclick="closeModals()"></div>
+    <div class="relative surface max-w-md w-full p-6 space-y-4" style="box-shadow: var(--shadow-elev);">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">Local Targets &amp; Settings</h3>
+        <button onclick="closeModals()" class="muted text-xs hover:underline">Close</button>
+      </div>
+      <div class="grid grid-cols-2 gap-3 text-xs">
+        <label class="space-y-1"><span class="muted">Weekly Workouts</span><input id="input-target-workouts" type="number" value="5" min="1" max="14" class="w-full px-3 py-2 rounded-xl border border-strong num" style="background: var(--bg); color: var(--ink);" /></label>
+        <label class="space-y-1"><span class="muted">Daily Steps</span><input id="input-target-steps" type="number" value="10000" step="500" class="w-full px-3 py-2 rounded-xl border border-strong num" style="background: var(--bg); color: var(--ink);" /></label>
+        <label class="space-y-1"><span class="muted">Daily Sleep (hrs)</span><input id="input-target-sleep" type="number" value="8" step="0.5" min="4" max="12" class="w-full px-3 py-2 rounded-xl border border-strong num" style="background: var(--bg); color: var(--ink);" /></label>
+        <label class="space-y-1"><span class="muted">Weekly AZM</span><input id="input-target-azm" type="number" value="150" step="15" class="w-full px-3 py-2 rounded-xl border border-strong num" style="background: var(--bg); color: var(--ink);" /></label>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button onclick="closeModals()" class="btn-outline px-3.5 py-2 rounded-xl text-xs">Cancel</button>
+        <button id="save-settings" class="btn-accent px-4 py-2 rounded-xl text-xs">Save Targets</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl text-xs font-bold" style="background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow-elev);"></div>
+
+  <script>
+    // =========================================================================
+    // 1. ALL 12 COLOR THEMES (6 existing + 6 new Mint/Gold/Black/White variants)
+    // =========================================================================
+    const THEMES = [
+      // --- KEPT FROM v2 ---
+      {
+        id: 'ironclad-volt', name: 'Ironclad Volt', defaultMode: 'dark',
+        dark: {
+          bg: '#090A0C', elev: '#121418', elev2: '#1A1E25', rail: '#060708', invert: '#050608', invertInk: '#F6F8FA',
+          ink: '#F6F8FA', muted: '#939BA8', line: 'rgba(246,248,250,0.11)', lineStrong: 'rgba(246,248,250,0.22)',
+          accent: '#C8FF00', accentInk: '#090A0C', accent2: '#38BDF8', accent2Ink: '#061522',
+          accentSoft: 'rgba(200,255,0,0.15)', accent2Soft: 'rgba(56,189,248,0.15)',
+          tagPush: '#C8FF00', tagPushInk: '#090A0C', tagPull: '#38BDF8', tagPullInk: '#061522',
+          tagLegs: '#FB7185', tagLegsInk: '#1F060D', tagCardio: '#A78BFA', tagCardioInk: '#140A29', tagRest: '#1E222B', tagRestInk: '#8E97A8',
+          swatches: ['#090A0C', '#121418', '#C8FF00', '#38BDF8', '#F6F8FA']
+        },
+        light: {
+          bg: '#F4F6F0', elev: '#FFFFFF', elev2: '#EAECE5', rail: '#0D0F12', invert: '#0D0F12', invertInk: '#FFFFFF',
+          ink: '#0D0F12', muted: '#525866', line: 'rgba(13,15,18,0.10)', lineStrong: 'rgba(13,15,18,0.22)',
+          accent: '#B5F000', accentInk: '#0D0F12', accent2: '#0284C7', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(181,240,0,0.22)', accent2Soft: 'rgba(2,132,199,0.12)',
+          tagPush: '#C8FF00', tagPushInk: '#0D0F12', tagPull: '#BAE6FD', tagPullInk: '#0C4A6E',
+          tagLegs: '#FECDD3', tagLegsInk: '#881337', tagCardio: '#DDD6FE', tagCardioInk: '#4C1D95', tagRest: '#E5E7EB', tagRestInk: '#4B5563',
+          swatches: ['#F4F6F0', '#FFFFFF', '#0D0F12', '#B5F000', '#0284C7']
+        }
+      },
+      {
+        id: 'peak-signal', name: 'Peak Signal', defaultMode: 'dark',
+        dark: {
+          bg: '#0E1116', elev: '#161B23', elev2: '#202733', rail: '#090B0E', invert: '#090B0E', invertInk: '#F8FAFC',
+          ink: '#F8FAFC', muted: '#94A3B8', line: 'rgba(248,250,252,0.10)', lineStrong: 'rgba(248,250,252,0.22)',
+          accent: '#FF6B1A', accentInk: '#0E1116', accent2: '#FBBF24', accent2Ink: '#1A1102',
+          accentSoft: 'rgba(255,107,26,0.18)', accent2Soft: 'rgba(251,191,36,0.16)',
+          tagPush: '#FF6B1A', tagPushInk: '#0E1116', tagPull: '#FBBF24', tagPullInk: '#1A1102',
+          tagLegs: '#38BDF8', tagLegsInk: '#061522', tagCardio: '#34D399', tagCardioInk: '#041A12', tagRest: '#222936', tagRestInk: '#94A3B8',
+          swatches: ['#0E1116', '#161B23', '#FF6B1A', '#FBBF24', '#F8FAFC']
+        },
+        light: {
+          bg: '#FAF8F5', elev: '#FFFFFF', elev2: '#F1EDE6', rail: '#12151C', invert: '#12151C', invertInk: '#FFFFFF',
+          ink: '#12151C', muted: '#576071', line: 'rgba(18,21,28,0.10)', lineStrong: 'rgba(18,21,28,0.22)',
+          accent: '#EA580C', accentInk: '#FFFFFF', accent2: '#D97706', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(234,88,12,0.12)', accent2Soft: 'rgba(217,119,6,0.12)',
+          tagPush: '#FFEDD5', tagPushInk: '#9A3412', tagPull: '#FEF3C7', tagPullInk: '#92400E',
+          tagLegs: '#E0F2FE', tagLegsInk: '#075985', tagCardio: '#D1FAE5', tagCardioInk: '#065F46', tagRest: '#EAE6DF', tagRestInk: '#57534E',
+          swatches: ['#FAF8F5', '#FFFFFF', '#EA580C', '#D97706', '#12151C']
+        }
+      },
+      {
+        id: 'botanical-clay', name: 'Botanical Clay', defaultMode: 'light',
+        dark: {
+          bg: '#0C1412', elev: '#13201C', elev2: '#1C2E28', rail: '#070D0B', invert: '#070D0B', invertInk: '#F3F5F1',
+          ink: '#F3F5F1', muted: '#99ADA5', line: 'rgba(243,245,241,0.11)', lineStrong: 'rgba(243,245,241,0.22)',
+          accent: '#34D399', accentInk: '#071711', accent2: '#E09F6D', accent2Ink: '#1F1107',
+          accentSoft: 'rgba(52,211,153,0.16)', accent2Soft: 'rgba(224,159,109,0.18)',
+          tagPush: '#34D399', tagPushInk: '#071711', tagPull: '#E09F6D', tagPullInk: '#1F1107',
+          tagLegs: '#FCD34D', tagLegsInk: '#1E1503', tagCardio: '#67E8F9', tagCardioInk: '#071B20', tagRest: '#1E2F29', tagRestInk: '#99ADA5',
+          swatches: ['#0C1412', '#13201C', '#34D399', '#E09F6D', '#F3F5F1']
+        },
+        light: {
+          bg: '#F3EFE7', elev: '#FFFDF9', elev2: '#E8E2D5', rail: '#172620', invert: '#172620', invertInk: '#FFFDF9',
+          ink: '#172620', muted: '#52635B', line: 'rgba(23,38,32,0.11)', lineStrong: 'rgba(23,38,32,0.22)',
+          accent: '#1F5C4A', accentInk: '#FFFDF9', accent2: '#C27442', accent2Ink: '#FFFDF9',
+          accentSoft: 'rgba(31,92,74,0.12)', accent2Soft: 'rgba(194,116,66,0.14)',
+          tagPush: '#1F5C4A', tagPushInk: '#FFFDF9', tagPull: '#D99B6C', tagPullInk: '#241206',
+          tagLegs: '#84A98C', tagLegsInk: '#0E2017', tagCardio: '#E9C46A', tagCardioInk: '#261C05', tagRest: '#E5DFD3', tagRestInk: '#57534E',
+          swatches: ['#F3EFE7', '#FFFDF9', '#1F5C4A', '#C27442', '#172620']
+        }
+      },
+      {
+        id: 'electric-cobalt', name: 'Electric Cobalt', defaultMode: 'dark',
+        dark: {
+          bg: '#070C18', elev: '#0F172A', elev2: '#18243E', rail: '#040812', invert: '#040812', invertInk: '#F8FAFC',
+          ink: '#F8FAFC', muted: '#94A3B8', line: 'rgba(248,250,252,0.11)', lineStrong: 'rgba(248,250,252,0.22)',
+          accent: '#38BDF8', accentInk: '#06111F', accent2: '#FF6B4A', accent2Ink: '#1F0A05',
+          accentSoft: 'rgba(56,189,248,0.16)', accent2Soft: 'rgba(255,107,74,0.18)',
+          tagPush: '#38BDF8', tagPushInk: '#06111F', tagPull: '#FF6B4A', tagPullInk: '#1F0A05',
+          tagLegs: '#FACC15', tagLegsInk: '#1C1502', tagCardio: '#34D399', tagCardioInk: '#051A12', tagRest: '#1A2540', tagRestInk: '#94A3B8',
+          swatches: ['#070C18', '#0F172A', '#38BDF8', '#FF6B4A', '#F8FAFC']
+        },
+        light: {
+          bg: '#F2F6FC', elev: '#FFFFFF', elev2: '#E6EEF9', rail: '#0B1324', invert: '#0B1324', invertInk: '#FFFFFF',
+          ink: '#0B1324', muted: '#4E5D78', line: 'rgba(11,19,36,0.10)', lineStrong: 'rgba(11,19,36,0.22)',
+          accent: '#0284C7', accentInk: '#FFFFFF', accent2: '#EA580C', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(2,132,199,0.12)', accent2Soft: 'rgba(234,88,12,0.12)',
+          tagPush: '#0284C7', tagPushInk: '#FFFFFF', tagPull: '#FFEDD5', tagPullInk: '#9A3412',
+          tagLegs: '#FEF08A', tagLegsInk: '#713F12', tagCardio: '#CCFBF1', tagCardioInk: '#115E59', tagRest: '#E2E8F0', tagRestInk: '#475569',
+          swatches: ['#F2F6FC', '#FFFFFF', '#0284C7', '#EA580C', '#0B1324']
+        }
+      },
+      {
+        id: 'crimson-iron', name: 'Crimson Iron', defaultMode: 'dark',
+        dark: {
+          bg: '#09090B', elev: '#141418', elev2: '#1F1F26', rail: '#050506', invert: '#050506', invertInk: '#FAFAFA',
+          ink: '#FAFAFA', muted: '#A1A1AA', line: 'rgba(250,250,250,0.11)', lineStrong: 'rgba(250,250,250,0.22)',
+          accent: '#F43F5E', accentInk: '#FFFFFF', accent2: '#F59E0B', accent2Ink: '#1C1102',
+          accentSoft: 'rgba(244,63,94,0.18)', accent2Soft: 'rgba(245,158,11,0.16)',
+          tagPush: '#F43F5E', tagPushInk: '#FFFFFF', tagPull: '#F59E0B', tagPullInk: '#1C1102',
+          tagLegs: '#38BDF8', tagLegsInk: '#061522', tagCardio: '#34D399', tagCardioInk: '#051A12', tagRest: '#22222A', tagRestInk: '#A1A1AA',
+          swatches: ['#09090B', '#141418', '#F43F5E', '#F59E0B', '#FAFAFA']
+        },
+        light: {
+          bg: '#F4F4F6', elev: '#FFFFFF', elev2: '#EAEAEF', rail: '#111114', invert: '#111114', invertInk: '#FFFFFF',
+          ink: '#111114', muted: '#52525B', line: 'rgba(17,17,20,0.11)', lineStrong: 'rgba(17,17,20,0.22)',
+          accent: '#E11D48', accentInk: '#FFFFFF', accent2: '#18181B', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(225,29,72,0.12)', accent2Soft: 'rgba(24,24,27,0.10)',
+          tagPush: '#E11D48', tagPushInk: '#FFFFFF', tagPull: '#18181B', tagPullInk: '#FFFFFF',
+          tagLegs: '#FDE68A', tagLegsInk: '#78350F', tagCardio: '#BAE6FD', tagCardioInk: '#0C4A6E', tagRest: '#E4E4E7', tagRestInk: '#52525B',
+          swatches: ['#F4F4F6', '#FFFFFF', '#E11D48', '#18181B', '#52525B']
+        }
+      },
+      {
+        id: 'championship-gold', name: 'Championship Gold', defaultMode: 'dark',
+        dark: {
+          bg: '#0B0B0D', elev: '#151519', elev2: '#202027', rail: '#060608', invert: '#060608', invertInk: '#F8FAFC',
+          ink: '#F8FAFC', muted: '#94A3B8', line: 'rgba(248,250,252,0.11)', lineStrong: 'rgba(248,250,252,0.22)',
+          accent: '#FACC15', accentInk: '#0B0B0D', accent2: '#34D399', accent2Ink: '#051A12',
+          accentSoft: 'rgba(250,204,21,0.16)', accent2Soft: 'rgba(52,211,153,0.15)',
+          tagPush: '#FACC15', tagPushInk: '#0B0B0D', tagPull: '#34D399', tagPullInk: '#051A12',
+          tagLegs: '#FB7185', tagLegsInk: '#21070C', tagCardio: '#38BDF8', tagCardioInk: '#071522', tagRest: '#22222A', tagRestInk: '#94A3B8',
+          swatches: ['#0B0B0D', '#151519', '#FACC15', '#34D399', '#F8FAFC']
+        },
+        light: {
+          bg: '#F8F7F2', elev: '#FFFFFF', elev2: '#EFECE2', rail: '#141417', invert: '#141417', invertInk: '#FFFFFF',
+          ink: '#141417', muted: '#575760', line: 'rgba(20,20,23,0.10)', lineStrong: 'rgba(20,20,23,0.22)',
+          accent: '#EAB308', accentInk: '#141417', accent2: '#059669', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(234,179,8,0.18)', accent2Soft: 'rgba(5,150,105,0.12)',
+          tagPush: '#FACC15', tagPushInk: '#141417', tagPull: '#D1FAE5', tagPullInk: '#065F46',
+          tagLegs: '#FFE4E6', tagLegsInk: '#9F1239', tagCardio: '#E0F2FE', tagCardioInk: '#075985', tagRest: '#E7E5DC', tagRestInk: '#57534E',
+          swatches: ['#F8F7F2', '#FFFFFF', '#EAB308', '#059669', '#141417']
+        }
+      },
+
+      // --- NEW REQUESTED THEMES ---
+      {
+        id: 'mint-gold-white', name: 'Mint · Gold · White', defaultMode: 'light',
+        light: {
+          bg: '#F2FBF7', elev: '#FFFFFF', elev2: '#E3F7EE', rail: '#0B241C', invert: '#0B241C', invertInk: '#FFFFFF',
+          ink: '#0B241C', muted: '#46665B', line: 'rgba(11,36,28,0.11)', lineStrong: 'rgba(11,36,28,0.22)',
+          accent: '#10B981', accentInk: '#FFFFFF', accent2: '#D97706', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(16,185,129,0.16)', accent2Soft: 'rgba(217,119,6,0.15)',
+          tagPush: '#10B981', tagPushInk: '#FFFFFF', tagPull: '#F59E0B', tagPullInk: '#1C1102',
+          tagLegs: '#A7F3D0', tagLegsInk: '#064E3B', tagCardio: '#FDE68A', tagCardioInk: '#78350F', tagRest: '#E6F2EC', tagRestInk: '#46665B',
+          swatches: ['#FFFFFF', '#F2FBF7', '#10B981', '#D97706', '#0B241C']
+        },
+        dark: {
+          bg: '#081310', elev: '#0F201B', elev2: '#162D26', rail: '#050C0A', invert: '#050C0A', invertInk: '#FFFFFF',
+          ink: '#F4FBF8', muted: '#8FB5A8', line: 'rgba(244,251,248,0.12)', lineStrong: 'rgba(244,251,248,0.24)',
+          accent: '#34D399', accentInk: '#051A12', accent2: '#FBBF24', accent2Ink: '#1C1102',
+          accentSoft: 'rgba(52,211,153,0.18)', accent2Soft: 'rgba(251,191,36,0.18)',
+          tagPush: '#34D399', tagPushInk: '#051A12', tagPull: '#FBBF24', tagPullInk: '#1C1102',
+          tagLegs: '#6EE7B7', tagLegsInk: '#051A12', tagCardio: '#FDE047', tagCardioInk: '#1A1302', tagRest: '#193029', tagRestInk: '#8FB5A8',
+          swatches: ['#081310', '#0F201B', '#34D399', '#FBBF24', '#FFFFFF']
+        }
+      },
+      {
+        id: 'mint-gold-black', name: 'Mint · Gold · Black', defaultMode: 'dark',
+        dark: {
+          bg: '#050606', elev: '#101312', elev2: '#181E1C', rail: '#000000', invert: '#000000', invertInk: '#FFFFFF',
+          ink: '#F8FAFC', muted: '#95A59F', line: 'rgba(248,250,252,0.12)', lineStrong: 'rgba(248,250,252,0.24)',
+          accent: '#2EE59D', accentInk: '#04120C', accent2: '#FACC15', accent2Ink: '#141002',
+          accentSoft: 'rgba(46,229,157,0.18)', accent2Soft: 'rgba(250,204,21,0.18)',
+          tagPush: '#2EE59D', tagPushInk: '#04120C', tagPull: '#FACC15', tagPullInk: '#141002',
+          tagLegs: '#10B981', tagLegsInk: '#04120C', tagCardio: '#FDE047', tagCardioInk: '#141002', tagRest: '#1B2220', tagRestInk: '#95A59F',
+          swatches: ['#050606', '#101312', '#2EE59D', '#FACC15', '#F8FAFC']
+        },
+        light: {
+          bg: '#F4F7F5', elev: '#FFFFFF', elev2: '#E7EFEA', rail: '#050606', invert: '#050606', invertInk: '#FFFFFF',
+          ink: '#070A09', muted: '#4B5B55', line: 'rgba(7,10,9,0.12)', lineStrong: 'rgba(7,10,9,0.24)',
+          accent: '#059669', accentInk: '#FFFFFF', accent2: '#CA8A04', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(5,150,105,0.14)', accent2Soft: 'rgba(202,138,4,0.16)',
+          tagPush: '#2EE59D', tagPushInk: '#04120C', tagPull: '#FACC15', tagPullInk: '#141002',
+          tagLegs: '#070A09', tagLegsInk: '#2EE59D', tagCardio: '#FEF08A', tagCardioInk: '#713F12', tagRest: '#E5EBE8', tagRestInk: '#4B5B55',
+          swatches: ['#F4F7F5', '#050606', '#2EE59D', '#CA8A04', '#FFFFFF']
+        }
+      },
+      {
+        id: 'spearmint-electric', name: 'Spearmint Electric', defaultMode: 'dark',
+        dark: {
+          bg: '#060F0D', elev: '#0D1C19', elev2: '#152A26', rail: '#030807', invert: '#030807', invertInk: '#ECFEF9',
+          ink: '#ECFEF9', muted: '#84B0A5', line: 'rgba(236,254,249,0.12)', lineStrong: 'rgba(236,254,249,0.24)',
+          accent: '#00E5A3', accentInk: '#041A13', accent2: '#38BDF8', accent2Ink: '#041522',
+          accentSoft: 'rgba(0,229,163,0.18)', accent2Soft: 'rgba(56,189,248,0.16)',
+          tagPush: '#00E5A3', tagPushInk: '#041A13', tagPull: '#38BDF8', tagPullInk: '#041522',
+          tagLegs: '#6EE7B7', tagLegsInk: '#041A13', tagCardio: '#2DD4BF', tagCardioInk: '#041A17', tagRest: '#172E29', tagRestInk: '#84B0A5',
+          swatches: ['#060F0D', '#0D1C19', '#00E5A3', '#38BDF8', '#ECFEF9']
+        },
+        light: {
+          bg: '#EEFCF7', elev: '#FFFFFF', elev2: '#DDF7EE', rail: '#06201A', invert: '#06201A', invertInk: '#FFFFFF',
+          ink: '#06201A', muted: '#3F6B60', line: 'rgba(6,32,26,0.11)', lineStrong: 'rgba(6,32,26,0.22)',
+          accent: '#00B884', accentInk: '#FFFFFF', accent2: '#0284C7', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(0,184,132,0.16)', accent2Soft: 'rgba(2,132,199,0.12)',
+          tagPush: '#00E5A3', tagPushInk: '#041A13', tagPull: '#BAE6FD', tagPullInk: '#0C4A6E',
+          tagLegs: '#A7F3D0', tagLegsInk: '#064E3B', tagCardio: '#99F6E4', tagCardioInk: '#115E59', tagRest: '#DDF2EA', tagRestInk: '#3F6B60',
+          swatches: ['#EEFCF7', '#FFFFFF', '#00E5A3', '#0284C7', '#06201A']
+        }
+      },
+      {
+        id: 'matcha-mint', name: 'Matcha Mint', defaultMode: 'light',
+        light: {
+          bg: '#F4F8F4', elev: '#FFFFFF', elev2: '#E6F0E8', rail: '#132119', invert: '#132119', invertInk: '#FFFFFF',
+          ink: '#132119', muted: '#516659', line: 'rgba(19,33,25,0.11)', lineStrong: 'rgba(19,33,25,0.22)',
+          accent: '#22C55E', accentInk: '#FFFFFF', accent2: '#15803D', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(34,197,94,0.15)', accent2Soft: 'rgba(21,128,61,0.13)',
+          tagPush: '#4ADE80', tagPushInk: '#072211', tagPull: '#86EFAC', tagPullInk: '#072211',
+          tagLegs: '#FDE047', tagLegsInk: '#241B03', tagCardio: '#A7F3D0', tagCardioInk: '#064E3B', tagRest: '#E6EFE7', tagRestInk: '#516659',
+          swatches: ['#F4F8F4', '#FFFFFF', '#22C55E', '#4ADE80', '#132119']
+        },
+        dark: {
+          bg: '#0B120E', elev: '#131F18', elev2: '#1C2D23', rail: '#060A07', invert: '#060A07', invertInk: '#F1F9F3',
+          ink: '#F1F9F3', muted: '#8FA899', line: 'rgba(241,249,243,0.11)', lineStrong: 'rgba(241,249,243,0.22)',
+          accent: '#6EE7B7', accentInk: '#071D14', accent2: '#A3E635', accent2Ink: '#0D1A03',
+          accentSoft: 'rgba(110,231,183,0.16)', accent2Soft: 'rgba(163,230,53,0.16)',
+          tagPush: '#6EE7B7', tagPushInk: '#071D14', tagPull: '#A3E635', tagPullInk: '#0D1A03',
+          tagLegs: '#34D399', tagLegsInk: '#071D14', tagCardio: '#FDE047', tagCardioInk: '#1A1402', tagRest: '#1D2F24', tagRestInk: '#8FA899',
+          swatches: ['#0B120E', '#131F18', '#6EE7B7', '#A3E635', '#F1F9F3']
+        }
+      },
+      {
+        id: 'mint-slate', name: 'Mint & Slate', defaultMode: 'dark',
+        dark: {
+          bg: '#0B111A', elev: '#121C2A', elev2: '#1B293D', rail: '#070B12', invert: '#070B12', invertInk: '#F8FAFC',
+          ink: '#F8FAFC', muted: '#94A3B8', line: 'rgba(248,250,252,0.11)', lineStrong: 'rgba(248,250,252,0.22)',
+          accent: '#2DD4BF', accentInk: '#041A18', accent2: '#FB7185', accent2Ink: '#21060B',
+          accentSoft: 'rgba(45,212,191,0.16)', accent2Soft: 'rgba(251,113,133,0.16)',
+          tagPush: '#2DD4BF', tagPushInk: '#041A18', tagPull: '#5EEAD4', tagPullInk: '#041A18',
+          tagLegs: '#FB7185', tagLegsInk: '#21060B', tagCardio: '#38BDF8', tagCardioInk: '#051524', tagRest: '#1E2C42', tagRestInk: '#94A3B8',
+          swatches: ['#0B111A', '#121C2A', '#2DD4BF', '#FB7185', '#F8FAFC']
+        },
+        light: {
+          bg: '#F1F5F9', elev: '#FFFFFF', elev2: '#E2E8F0', rail: '#0F172A', invert: '#0F172A', invertInk: '#FFFFFF',
+          ink: '#0F172A', muted: '#475569', line: 'rgba(15,23,42,0.11)', lineStrong: 'rgba(15,23,42,0.22)',
+          accent: '#0D9488', accentInk: '#FFFFFF', accent2: '#E11D48', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(13,148,136,0.14)', accent2Soft: 'rgba(225,29,72,0.12)',
+          tagPush: '#14B8A6', tagPushInk: '#FFFFFF', tagPull: '#99F6E4', tagPullInk: '#115E59',
+          tagLegs: '#FFE4E6', tagLegsInk: '#9F1239', tagCardio: '#E0F2FE', tagCardioInk: '#075985', tagRest: '#E2E8F0', tagRestInk: '#475569',
+          swatches: ['#F1F5F9', '#FFFFFF', '#0D9488', '#0F172A', '#E11D48']
+        }
+      },
+      {
+        id: 'gold-black-white', name: 'Gold · Black · White', defaultMode: 'dark',
+        dark: {
+          bg: '#050505', elev: '#111111', elev2: '#1C1C1C', rail: '#000000', invert: '#000000', invertInk: '#FFFFFF',
+          ink: '#FFFFFF', muted: '#A3A3A3', line: 'rgba(255,255,255,0.13)', lineStrong: 'rgba(255,255,255,0.26)',
+          accent: '#FACC15', accentInk: '#050505', accent2: '#FFFFFF', accent2Ink: '#050505',
+          accentSoft: 'rgba(250,204,21,0.18)', accent2Soft: 'rgba(255,255,255,0.12)',
+          tagPush: '#FACC15', tagPushInk: '#050505', tagPull: '#FFFFFF', tagPullInk: '#050505',
+          tagLegs: '#D4AF37', tagLegsInk: '#050505', tagCardio: '#E5E5E5', tagCardioInk: '#050505', tagRest: '#222222', tagRestInk: '#A3A3A3',
+          swatches: ['#050505', '#111111', '#FACC15', '#FFFFFF', '#D4AF37']
+        },
+        light: {
+          bg: '#F7F7F7', elev: '#FFFFFF', elev2: '#EBEBEB', rail: '#050505', invert: '#050505', invertInk: '#FFFFFF',
+          ink: '#050505', muted: '#525252', line: 'rgba(5,5,5,0.12)', lineStrong: 'rgba(5,5,5,0.26)',
+          accent: '#D4A017', accentInk: '#FFFFFF', accent2: '#050505', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(212,160,23,0.18)', accent2Soft: 'rgba(5,5,5,0.09)',
+          tagPush: '#FACC15', tagPushInk: '#050505', tagPull: '#050505', tagPullInk: '#FFFFFF',
+          tagLegs: '#FEF08A', tagLegsInk: '#050505', tagCardio: '#E5E5E5', tagCardioInk: '#050505', tagRest: '#ECECEC', tagRestInk: '#525252',
+          swatches: ['#FFFFFF', '#F7F7F7', '#D4A017', '#050505', '#FACC15']
+        }
+      }
+    ];
+
+    // =========================================================================
+    // 2. DATA MODEL
+    // =========================================================================
+    const RANGE_DATA = {
+      '7D': {
+        kicker: '7D · Current Training Week',
+        sleep: '7h 42m', sleepHrs: 7.7, sleepEff: '91% eff', hrv: 68, rhr: 54,
+        workoutsDone: 4, volumeLbs: 32480, stepsAvg: 9840, azm: 186, cals: 2640,
+        strength: 78, strengthDelta: '+3', weightLbs: 182.4, weightDeltaLbs: -1.2, bf: 15.8,
+        weightSeries: [183.6, 183.4, 183.1, 182.9, 182.8, 182.5, 182.4],
+        bfSeries: [16.1, 16.0, 16.0, 15.9, 15.9, 15.8, 15.8],
+        waveVol: [28, 52, 34, 72, 46, 84, 62],
+        waveHrv: [58, 62, 65, 61, 66, 68, 70]
+      },
+      '30D': {
+        kicker: '30D · Monthly Progress',
+        sleep: '7h 28m', sleepHrs: 7.5, sleepEff: '89% eff', hrv: 65, rhr: 55,
+        workoutsDone: 17, volumeLbs: 138900, stepsAvg: 9420, azm: 710, cals: 2590,
+        strength: 78, strengthDelta: '+6', weightLbs: 182.4, weightDeltaLbs: -2.8, bf: 15.8,
+        weightSeries: [185.2, 184.7, 184.2, 183.9, 183.5, 182.9, 182.4],
+        bfSeries: [16.5, 16.4, 16.3, 16.1, 16.0, 15.9, 15.8],
+        waveVol: [36, 48, 64, 58, 74, 68, 82],
+        waveHrv: [60, 61, 63, 64, 63, 66, 68]
+      },
+      '90D': {
+        kicker: '90D · Quarterly Block',
+        sleep: '7h 21m', sleepHrs: 7.35, sleepEff: '88% eff', hrv: 63, rhr: 56,
+        workoutsDone: 52, volumeLbs: 412600, stepsAvg: 9110, azm: 2040, cals: 2550,
+        strength: 78, strengthDelta: '+11', weightLbs: 182.4, weightDeltaLbs: -5.4, bf: 15.8,
+        weightSeries: [187.8, 186.9, 185.9, 185.1, 184.3, 183.2, 182.4],
+        bfSeries: [17.4, 17.1, 16.8, 16.5, 16.2, 16.0, 15.8],
+        waveVol: [32, 45, 51, 66, 60, 76, 86],
+        waveHrv: [56, 59, 60, 62, 63, 65, 68]
+      },
+      'YTD': {
+        kicker: 'YTD · 2026 Season',
+        sleep: '7h 24m', sleepHrs: 7.4, sleepEff: '88% eff', hrv: 64, rhr: 55,
+        workoutsDone: 188, volumeLbs: 1510400, stepsAvg: 9280, azm: 7420, cals: 2575,
+        strength: 78, strengthDelta: '+14', weightLbs: 182.4, weightDeltaLbs: -8.1, bf: 15.8,
+        weightSeries: [190.5, 189.1, 187.4, 186.0, 184.8, 183.5, 182.4],
+        bfSeries: [18.2, 17.8, 17.3, 16.9, 16.4, 16.1, 15.8],
+        waveVol: [30, 42, 56, 62, 70, 75, 84],
+        waveHrv: [55, 58, 60, 61, 64, 65, 68]
+      },
+      'All': {
+        kicker: 'All Time · Complete History',
+        sleep: '7h 19m', sleepHrs: 7.3, sleepEff: '87% eff', hrv: 62, rhr: 56,
+        workoutsDone: 312, volumeLbs: 2498200, stepsAvg: 8960, azm: 12180, cals: 2540,
+        strength: 78, strengthDelta: '+21', weightLbs: 182.4, weightDeltaLbs: -11.6, bf: 15.8,
+        weightSeries: [194.0, 191.2, 188.8, 186.5, 185.0, 183.4, 182.4],
+        bfSeries: [19.4, 18.7, 17.9, 17.2, 16.6, 16.1, 15.8],
+        waveVol: [26, 38, 49, 58, 67, 74, 86],
+        waveHrv: [54, 57, 59, 60, 62, 64, 68]
+      }
+    };
+
+    const WEEKLY_MATRIX = [
+      { day: 'MON', tag: 'push', label: 'UPPER PUSH', sub: '8.9k lbs', sleep: '7h 48m' },
+      { day: 'TUE', tag: 'cardio', label: '5K TEMPO', sub: '34 AZM', sleep: '7h 30m' },
+      { day: 'WED', tag: 'pull', label: 'PULL & BACK', sub: '11.8k lbs', sleep: '8h 05m' },
+      { day: 'THU', tag: 'rest', label: 'RECOVERY', sub: '10.4k steps', sleep: '7h 12m' },
+      { day: 'FRI', tag: 'legs', label: 'LEGS (LIGHT)', sub: '5.1k lbs', sleep: '6h 58m' },
+      { day: 'SAT', tag: 'push', label: 'PUSH + PR', sub: '9.4k lbs', sleep: '7h 42m' },
+      { day: 'SUN', tag: 'rest', label: 'OPEN SLOT', sub: 'Hit Legs?', sleep: '—' }
+    ];
+
+    const MUSCLE_BALANCE = [
+      { group: 'Upper Push', detail: 'Chest, Shoulders, Tri', pct: 92, sets: 18 },
+      { group: 'Upper Pull', detail: 'Back, Biceps', pct: 88, sets: 16 },
+      { group: 'Posterior Chain', detail: 'Glutes, Hamstrings', pct: 79, sets: 12 },
+      { group: 'Core & Stability', detail: 'Abs, Obliques', pct: 71, sets: 9 },
+      { group: 'Legs', detail: 'Quads, Calves', pct: 54, sets: 6, neglected: true }
+    ];
+
+    const PRS = [
+      { exercise: 'Barbell Bench Press', weightLbs: 225, reps: 5, deltaLbs: 10, date: '2d ago' },
+      { exercise: 'Romanian Deadlift', weightLbs: 275, reps: 8, deltaLbs: 15, date: '5d ago' },
+      { exercise: 'Weighted Pull-Up', weightLbs: 35, reps: 6, deltaLbs: 5, date: '11d ago' }
+    ];
+
+    const FEED_ITEMS = [
+      {
+        id: 'w1', type: 'Workout', source: 'Fitbod', title: 'Upper Push & Core', date: 'Today, 7:15 AM',
+        duration: '52m', volumeLbs: 9420, deduped: true,
+        sets: [
+          { ex: 'Barbell Bench Press', detail: '4 × 5', weightLbs: 225, pr: true },
+          { ex: 'Incline Dumbbell Press', detail: '3 × 10', weightLbs: 70 },
+          { ex: 'Overhead Cable Tricep Ext', detail: '3 × 12', weightLbs: 55 },
+          { ex: 'Hanging Leg Raise', detail: '3 × 15', weightLbs: 0 }
+        ]
+      },
+      {
+        id: 'a1', type: 'Activity', source: 'Google Health', title: 'Outdoor Tempo Run', date: 'Yesterday, 5:40 PM',
+        duration: '28m', distanceMi: 3.4, avgHr: 154, azm: 34
+      },
+      {
+        id: 'w2', type: 'Workout', source: 'Fitbod', title: 'Back & Posterior Chain', date: '2d ago, 6:50 AM',
+        duration: '58m', volumeLbs: 11840,
+        sets: [
+          { ex: 'Romanian Deadlift', detail: '4 × 8', weightLbs: 275, pr: true },
+          { ex: 'Weighted Pull-Up', detail: '4 × 6', weightLbs: 35 },
+          { ex: 'Seated Cable Row', detail: '3 × 10', weightLbs: 150 }
+        ]
+      },
+      {
+        id: 'a2', type: 'Activity', source: 'Google Health', title: 'Recovery Walk', date: '3d ago, 12:15 PM',
+        duration: '35m', distanceMi: 2.1, avgHr: 102, azm: 14
+      }
+    ];
+
+    const BENCHMARK_QUESTIONS = [
+      {
+        short: 'Sleep & HRV before best vs worst Workouts',
+        q: 'How did my sleep (duration / deep + REM) and HRV look the night before my best vs. worst Workouts this month?',
+        a: 'Across 17 Fitbod Workouts in 30D, your top 5 volume/PR Workouts followed nights averaging 7h 54m sleep (3h 28m Deep+REM) and 69 ms HRV. Your 4 lowest-output Workouts followed 6h 22m sleep and 55 ms HRV.'
+      },
+      {
+        short: 'Am I overtraining? (7D volume vs HRV/RHR)',
+        q: 'Am I overtraining or under-recovered? Compare my last 7 days of training volume & muscle balance against my HRV and Resting HR trends.',
+        a: 'Recovery looks strong: 7D Fitbod volume is 32,480 lbs across 4 Workouts while HRV rose +4 ms to 68 ms and RHR dipped -1 bpm to 54 bpm (both inside personal ranges). Favor Legs (54%) next.'
+      },
+      {
+        short: 'PRs & Bench Press progression (30/90D)',
+        q: 'What PRs did I hit in the last 30/90 days, and how has my weight/volume progressed on Barbell Bench Press?',
+        a: '3 PRs in 30D: Bench Press (225×5, +10 lbs), Romanian Deadlift (275×8, +15 lbs), and Weighted Pull-Up (+35×6). Estimated Bench 1RM climbed 241 → 253 lbs over 90D.'
+      },
+      {
+        short: 'Neglected muscles vs AZM & step goals',
+        q: 'Which muscle groups have I neglected this training week, and how does my Workout cadence line up with my Active Zone Minutes and step goals?',
+        a: 'Legs (54%, 6 sets) is the only neglected muscle group. Activity targets are strong: 186 / 150 weekly AZM and 9,840 / 10,000 steps—one Lower-body Workout hits your 5/5 goal.'
+      },
+      {
+        short: 'Weight / body fat vs Strength Score (90D)',
+        q: 'How has my weight / body fat trended alongside my weekly training volume and Strength Score over the last 90 days?',
+        a: 'Clean recomposition over 90D: weight moved 187.8 → 182.4 lbs (-5.4 lbs) and body fat 17.4% → 15.8% (-1.6%), while Fitbod Strength Score climbed +11 pts (67 → 78).'
+      },
+      {
+        short: 'Weekly recap across Fitbod & Google Health',
+        q: 'Give me a weekly recap across Fitbod Workouts and Google Health Metrics (highlights, PRs, sleep average, recovery flags).',
+        a: 'Weekly Recap: 4/5 Fitbod Workouts (32,480 lbs) + 2 deduped Google Health Activities. Bench Press 225×5 PR, Strength Score 78 (+3), 186 AZM, 7h 42m sleep (91% eff). Zero recovery flags.'
+      }
+    ];
+
+    // =========================================================================
+    // 3. STATE
+    // =========================================================================
+    const state = {
+      themeIdx: 6,          // Start on Mint · Gold · White so user sees new requested palette immediately
+      mode: 'light',
+      layout: 'wave',       // Start on one of the new reference layouts!
+      activeTab: 'dashboard',
+      range: '7D',
+      units: 'imperial',
+      noLlm: false,
+      oauthExpired: false,
+      expandedWorkouts: { w1: false, w2: false },
+      targets: { workouts: 5, steps: 10000, sleep: 8, azm: 150 },
+      messages: [
+        { role: 'user', text: BENCHMARK_QUESTIONS[1].q },
+        { role: 'assistant', text: BENCHMARK_QUESTIONS[1].a, citations: ['Fitbod · 4 Workouts', 'Google Health · HRV & RHR'] }
+      ]
+    };
+
+    const fmtWeight = (lbs) => state.units === 'imperial'
+      ? `${lbs.toLocaleString(undefined, { maximumFractionDigits: 1 })} lbs`
+      : `${(lbs * 0.453592).toLocaleString(undefined, { maximumFractionDigits: 1 })} kg`;
+    const fmtWeightDelta = (lbs) => {
+      const v = state.units === 'imperial' ? lbs : lbs * 0.453592;
+      return `${v > 0 ? '+' : ''}${v.toFixed(1)} ${state.units === 'imperial' ? 'lbs' : 'kg'}`;
+    };
+    const fmtVol = (lbs) => state.units === 'imperial'
+      ? `${Math.round(lbs).toLocaleString()} lbs`
+      : `${Math.round(lbs * 0.453592).toLocaleString()} kg`;
+    const fmtDist = (mi) => state.units === 'imperial'
+      ? `${mi.toFixed(1)} mi`
+      : `${(mi * 1.60934).toFixed(1)} km`;
+
+    // =========================================================================
+    // 4. SHARED REUSABLE UI BUILDERS
+    // =========================================================================
+    function buildAskHtml(isDrawer, compact = false) {
+      if (state.noLlm) {
+        return `
+          <div class="${isDrawer ? 'space-y-4' : 'surface p-5 space-y-4'}">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-bold">Ask WB2</h3>
+              <span class="text-xs px-2.5 py-0.5 rounded-full surface-subtle muted">No-LLM Mode</span>
+            </div>
+            <div class="surface-subtle p-4 text-center space-y-2.5">
+              <div class="text-sm font-bold">Connect Ollama or add an API key in Settings</div>
+              <p class="text-xs muted leading-relaxed">Dashboard &amp; Excel Exports work 100% offline without an LLM. Add a local Ollama model or BYO key anytime.</p>
+              <button onclick="toggleNoLlm()" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs">Simulate Connecting AI</button>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${BENCHMARK_QUESTIONS.slice(0, compact ? 3 : 6).map(bq => `<span class="text-[11px] px-2.5 py-1 rounded-lg surface-subtle muted">${bq.short}</span>`).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="${isDrawer ? 'flex flex-col h-full gap-3.5' : 'surface p-5 flex flex-col gap-3.5'}">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <h3 class="text-base font-bold">Ask WB2</h3>
+              <span class="text-[11px] font-bold px-2 py-0.5 rounded-full" style="background: var(--ok-soft); color: var(--ok);">Ollama Local</span>
+            </div>
+            <button onclick="clearConversation()" class="text-xs muted hover:underline">New Conversation</button>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            ${BENCHMARK_QUESTIONS.slice(0, compact ? 3 : 6).map((bq, i) => `
+              <button onclick="askBenchmark(${i})" class="text-left text-[11px] px-2.5 py-1 rounded-lg border border-line hover:opacity-90 transition" style="background: var(--bg-elev-2); color: var(--ink);">
+                ${bq.short}
+              </button>
+            `).join('')}
+          </div>
+          <div class="space-y-2.5 ${compact ? 'max-h-[220px]' : 'max-h-[380px]'} overflow-y-auto pr-1">
+            ${state.messages.map(m => m.role === 'user' ? `
+              <div class="ml-6 p-3 rounded-2xl text-xs leading-relaxed font-medium" style="background: var(--accent); color: var(--accent-ink);">${m.text}</div>
+            ` : `
+              <div class="mr-3 p-3 rounded-2xl text-xs surface-subtle space-y-1.5 leading-relaxed">
+                <div>${m.text}</div>
+                ${m.citations ? `<div class="flex flex-wrap gap-1">${m.citations.map(c => `<span class="text-[10px] px-1.5 py-0.5 rounded border border-line muted num">${c}</span>`).join('')}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+          <form onsubmit="handleAskSubmit(event)" class="flex items-center gap-2 pt-2 border-t border-line">
+            <input type="text" placeholder="Ask about Workouts, Sleep, HRV, PRs..." class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-strong text-xs" style="background: var(--bg); color: var(--ink);" />
+            <button type="submit" class="btn-accent px-3.5 py-2 rounded-xl text-xs shrink-0">Ask</button>
+          </form>
+        </div>
+      `;
+    }
+
+    function buildTimelineHtml() {
+      return FEED_ITEMS.map(item => {
+        const isW = item.type === 'Workout';
+        const open = !!state.expandedWorkouts[item.id];
+        return `
+          <div class="surface-subtle p-3.5 ${isW ? 'cursor-pointer' : ''}" ${isW ? `onclick="toggleWorkout('${item.id}')"` : ''}>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="text-[11px] font-bold px-2.5 py-1 rounded-lg shrink-0" style="background: ${isW ? 'var(--accent)' : 'var(--accent-2-soft)'}; color: ${isW ? 'var(--accent-ink)' : 'var(--accent-2)'};">${item.type}</span>
+                <div class="min-w-0">
+                  <div class="text-sm font-bold truncate">${item.title}</div>
+                  <div class="text-xs muted">${item.date} · ${item.source}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 text-xs num font-semibold">
+                ${item.deduped ? `<span class="text-[10px] px-2 py-0.5 rounded border border-line muted">Overlap deduped</span>` : ''}
+                ${isW
+                  ? `<span>${fmtVol(item.volumeLbs)}</span><span class="muted">${item.duration}</span><span>${open ? '▲' : '▼'}</span>`
+                  : `<span>${fmtDist(item.distanceMi)}</span><span class="muted">${item.avgHr} bpm · ${item.azm} AZM</span>`
+                }
+              </div>
+            </div>
+            ${isW && open ? `
+              <div class="mt-3 pt-2.5 border-t border-line grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                ${item.sets.map(s => `
+                  <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg" style="background: var(--bg);">
+                    <span class="font-medium truncate">${s.ex} ${s.pr ? '<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold" style="background:var(--accent);color:var(--accent-ink);">PR</span>' : ''}</span>
+                    <span class="num muted shrink-0 ml-2">${s.detail}${s.weightLbs ? ' @ ' + fmtWeight(s.weightLbs) : ' BW'}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function buildWaveSvg(d) {
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const pts1 = d.waveVol.map((v, i) => [24 + i * 74, 148 - (v / 100) * 116]);
+      const pts2 = d.waveHrv.map((v, i) => [24 + i * 74, 148 - ((v - 45) / 35) * 116]);
+      const smooth = (pts) => {
+        let p = `M ${pts[0][0]},${pts[0][1]}`;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const cx = (pts[i][0] + pts[i + 1][0]) / 2;
+          p += ` C ${cx},${pts[i][1]} ${cx},${pts[i + 1][1]} ${pts[i + 1][0]},${pts[i + 1][1]}`;
+        }
+        return p;
+      };
+      const path1 = smooth(pts1);
+      const area1 = `${path1} L ${pts1[pts1.length - 1][0]},156 L ${pts1[0][0]},156 Z`;
+      const path2 = smooth(pts2);
+      const peak = pts1[5];
+      return `
+        <svg viewBox="0 0 500 180" class="w-full h-44 overflow-visible">
+          <line x1="20" y1="40" x2="480" y2="40" stroke="var(--line)" stroke-dasharray="3 4" />
+          <line x1="20" y1="95" x2="480" y2="95" stroke="var(--line)" stroke-dasharray="3 4" />
+          <line x1="20" y1="150" x2="480" y2="150" stroke="var(--line)" />
+          <path d="${area1}" fill="var(--accent-soft)" />
+          <path d="${path1}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" />
+          <path d="${path2}" fill="none" stroke="var(--accent-2)" stroke-width="2.5" stroke-linecap="round" />
+          <line x1="${peak[0]}" y1="${peak[1]}" x2="${peak[0]}" y2="150" stroke="var(--accent)" stroke-dasharray="3 3" />
+          <circle cx="${peak[0]}" cy="${peak[1]}" r="5.5" fill="var(--accent)" stroke="var(--bg-elev)" stroke-width="2.5" />
+          <rect x="${peak[0] - 32}" y="${peak[1] - 30}" width="64" height="22" rx="8" fill="var(--accent)" />
+          <text x="${peak[0]}" y="${peak[1] - 15}" text-anchor="middle" fill="var(--accent-ink)" font-size="11" font-weight="800">${d.hrv} ms</text>
+          ${days.map((day, i) => `<text x="${24 + i * 74}" y="172" text-anchor="middle" fill="var(--ink-muted)" font-size="11">${day}</text>`).join('')}
+        </svg>
+      `;
+    }
+
+    function buildBodyChartSvg(d) {
+      const w = d.weightSeries, bf = d.bfSeries;
+      const minW = Math.min(...w) - 0.8, maxW = Math.max(...w) + 0.8;
+      const minB = Math.min(...bf) - 0.4, maxB = Math.max(...bf) + 0.4;
+      const ptsW = w.map((v, i) => [8 + (i / (w.length - 1)) * 304, 88 - ((v - minW) / (maxW - minW)) * 72]);
+      const ptsB = bf.map((v, i) => [8 + (i / (bf.length - 1)) * 304, 88 - ((v - minB) / (maxB - minB)) * 72]);
+      const lineW = ptsW.map(p => p.join(',')).join(' ');
+      const lineB = ptsB.map(p => p.join(',')).join(' ');
+      const lastW = ptsW[ptsW.length - 1], lastB = ptsB[ptsB.length - 1];
+      return `
+        <svg viewBox="0 0 320 102" class="w-full h-24 overflow-visible">
+          <line x1="8" y1="24" x2="312" y2="24" stroke="var(--line)" stroke-dasharray="3 3" />
+          <line x1="8" y1="60" x2="312" y2="60" stroke="var(--line)" stroke-dasharray="3 3" />
+          <polygon points="8,96 ${lineW} 312,96" fill="var(--accent-soft)" />
+          <polyline fill="none" stroke="var(--accent)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" points="${lineW}" />
+          <polyline fill="none" stroke="var(--accent-2)" stroke-width="2.2" stroke-dasharray="5 4" stroke-linecap="round" stroke-linejoin="round" points="${lineB}" />
+          <circle cx="${lastW[0]}" cy="${lastW[1]}" r="4.5" fill="var(--accent)" />
+          <circle cx="${lastB[0]}" cy="${lastB[1]}" r="3.8" fill="var(--accent-2)" />
+        </svg>
+      `;
+    }
+
+    function buildRingSvg(pct, valText, subText, strokeColor = 'var(--accent)', size = 80) {
+      const r = 32, circ = 2 * Math.PI * r;
+      const off = circ * (1 - Math.min(1, pct));
+      return `
+        <div class="relative flex items-center justify-center shrink-0" style="width:${size}px;height:${size}px;">
+          <svg viewBox="0 0 80 80" class="w-full h-full -rotate-90">
+            <circle cx="40" cy="40" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.16" stroke-width="7" />
+            <circle cx="40" cy="40" r="${r}" fill="none" stroke="${strokeColor}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" />
+          </svg>
+          <div class="absolute inset-0 flex flex-col items-center justify-center">
+            <span class="stat-num text-base">${valText}</span>
+            ${subText ? `<span class="text-[10px] opacity-75 font-semibold">${subText}</span>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    function buildIconRail() {
+      const items = [
+        { active: true, icon: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', tip: 'Dashboard' },
+        { active: false, icon: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', tip: 'Vitals & Sleep' },
+        { active: false, icon: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>', tip: 'Training Week' },
+        { active: false, icon: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', tip: 'Ask WB2', action: 'openDrawer()' },
+        { active: false, icon: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>', tip: 'Export Excel', action: 'openExport()' }
+      ];
+      return `
+        <aside class="hidden md:flex flex-col items-center py-5 px-2.5 gap-4 rounded-2xl shrink-0" style="background: var(--rail-bg); color: var(--rail-ink); width: 64px;">
+          <div class="w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs mb-2" style="background: var(--accent); color: var(--accent-ink);">W2</div>
+          ${items.map(it => `
+            <button ${it.action ? `onclick="${it.action}"` : ''} title="${it.tip}" class="w-10 h-10 rounded-xl flex items-center justify-center transition hover:opacity-90" style="${it.active ? 'background: var(--accent); color: var(--accent-ink);' : 'color: rgba(255,255,255,0.62);'}">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${it.icon}</svg>
+            </button>
+          `).join('')}
+          <button onclick="openSettings()" title="Settings" class="mt-auto w-10 h-10 rounded-xl flex items-center justify-center opacity-65 hover:opacity-100">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </aside>
+      `;
+    }
+
+    // =========================================================================
+    // 5. CORE V2 ATHLETIC CANVAS (Used by Layouts 1, 2, 3)
+    // =========================================================================
+    function buildAthleticOverview(d) {
+      const wkGoal = state.range === '7D' ? state.targets.workouts : Math.round(state.targets.workouts * (state.range === '30D' ? 4.2 : state.range === '90D' ? 12.8 : 40));
+      return `
+        <div class="space-y-6">
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+            <div class="xl:col-span-5 accent-block p-6 flex flex-col justify-between gap-5">
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <div class="text-xs font-bold opacity-75">${d.kicker}</div>
+                  <h1 class="display-type text-4xl mt-1">Stronger<br/>Every Week</h1>
+                </div>
+                ${buildRingSvg(d.workoutsDone / wkGoal, state.range === '7D' ? `${d.workoutsDone}/${wkGoal}` : `${d.workoutsDone}`, 'Goal', 'currentColor', 82)}
+              </div>
+              <div class="grid grid-cols-2 gap-4 pt-4 border-t" style="border-color: rgba(0,0,0,0.16);">
+                <div>
+                  <div class="text-xs font-semibold opacity-75">Fitbod Volume</div>
+                  <div class="stat-num text-2xl sm:text-3xl mt-1">${fmtVol(d.volumeLbs)}</div>
+                </div>
+                <div>
+                  <div class="text-xs font-semibold opacity-75">Strength Score</div>
+                  <div class="flex items-baseline gap-2 mt-1">
+                    <span class="stat-num text-2xl sm:text-3xl">${d.strength}</span>
+                    <span class="text-xs font-bold px-1.5 py-0.5 rounded" style="background: rgba(0,0,0,0.14);">${d.strengthDelta}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="xl:col-span-7 surface p-6 flex flex-col justify-between gap-5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-base font-bold">Morning Check-In &amp; Daily Vitals</h2>
+                  <p class="text-xs muted mt-0.5">Raw Google Health metrics vs personal ranges (no synthetic scores)</p>
+                </div>
+                <span class="text-xs font-semibold px-2.5 py-1 rounded-full" style="background: var(--ok-soft); color: var(--ok);">HRV &amp; RHR in range</span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-0 sm:divide-x border-line">
+                <div class="sm:pr-4"><div class="text-xs muted">Sleep</div><div class="stat-num text-3xl mt-1.5">${d.sleep}</div><div class="text-xs font-semibold mt-1" style="color:var(--ok);">${d.sleepEff}</div></div>
+                <div class="sm:px-4"><div class="text-xs muted">HRV</div><div class="stat-num text-3xl mt-1.5">${d.hrv}<span class="text-base ml-0.5">ms</span></div><div class="text-xs muted mt-1 num">Range 54–72</div></div>
+                <div class="sm:px-4"><div class="text-xs muted">Resting HR</div><div class="stat-num text-3xl mt-1.5">${d.rhr}<span class="text-base ml-0.5">bpm</span></div><div class="text-xs muted mt-1 num">Range 52–58</div></div>
+                <div class="sm:pl-4"><div class="text-xs muted">Daily Steps</div><div class="stat-num text-3xl mt-1.5">${d.stepsAvg.toLocaleString()}</div><div class="text-xs muted mt-1 num">Goal ${state.targets.steps.toLocaleString()}</div></div>
+              </div>
+              <div class="pt-4 border-t border-line space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between text-xs gap-2">
+                  <span class="font-semibold">Last Night Sleep Stages</span>
+                  <span class="muted num">Deep 1h34 · REM 1h52 · Light 3h56 · Target ${state.targets.sleep}h</span>
+                </div>
+                <div class="w-full h-3 rounded-full overflow-hidden flex gap-1" style="background: var(--bg-elev-2);">
+                  <div style="width:21%;background:var(--accent);" class="rounded-l-full"></div>
+                  <div style="width:25%;background:var(--accent-2);"></div>
+                  <div style="width:49%;background:var(--ink-muted);opacity:0.35;"></div>
+                  <div style="width:5%;background:var(--danger);opacity:0.8;" class="rounded-r-full"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="surface p-5">
+            <div class="flex flex-wrap items-end justify-between gap-2 mb-4">
+              <div><h2 class="display-type text-2xl">Train Your Week</h2><p class="text-xs muted mt-0.5">Fitbod Workouts + Google Health Activities unified without double-counting</p></div>
+              <div class="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                <span class="px-2 py-0.5 rounded" style="background:var(--tag-push);color:var(--tag-push-ink);">Push</span>
+                <span class="px-2 py-0.5 rounded" style="background:var(--tag-pull);color:var(--tag-pull-ink);">Pull</span>
+                <span class="px-2 py-0.5 rounded" style="background:var(--tag-legs);color:var(--tag-legs-ink);">Legs</span>
+                <span class="px-2 py-0.5 rounded" style="background:var(--tag-cardio);color:var(--tag-cardio-ink);">Cardio</span>
+              </div>
+            </div>
+            <div class="overflow-x-auto">
+              <div class="grid grid-cols-7 gap-2 min-w-[540px]">
+                ${WEEKLY_MATRIX.map(c => `
+                  <div class="flex flex-col gap-1">
+                    <div class="text-[11px] font-bold muted text-center">${c.day}</div>
+                    <div class="matrix-cell" style="background:var(--tag-${c.tag});color:var(--tag-${c.tag}-ink);"><div>${c.label}</div><div class="text-[10px] opacity-80 num">${c.sub}</div></div>
+                    <div class="text-[11px] muted text-center num">${c.sleep}</div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-5">
+            <div class="md:col-span-7 space-y-5">
+              <div class="surface p-5">
+                <div class="flex items-center justify-between mb-3"><h3 class="text-sm font-bold">Muscle Balance</h3><span class="text-xs font-bold px-2 py-0.5 rounded" style="background:var(--danger-soft);color:var(--danger);">Legs 54%</span></div>
+                <div class="space-y-2.5">
+                  ${MUSCLE_BALANCE.map(m => `
+                    <div class="space-y-1">
+                      <div class="flex justify-between text-xs"><span class="font-bold">${m.group}</span><span class="num muted">${m.sets} sets · ${m.pct}%</span></div>
+                      <div class="w-full h-2 rounded-full overflow-hidden" style="background:var(--bg-elev-2);"><div class="h-full rounded-full" style="width:${m.pct}%;background:${m.neglected ? 'var(--danger)' : 'var(--accent)'};"></div></div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="surface p-5">
+                <h3 class="text-sm font-bold mb-3">Recent Workouts &amp; Activities</h3>
+                <div class="space-y-2.5">${buildTimelineHtml()}</div>
+              </div>
+            </div>
+            <div class="md:col-span-5 space-y-5">
+              <div class="surface p-5">
+                <div class="flex justify-between items-baseline"><h3 class="text-sm font-bold">Body Composition</h3><span class="text-xs muted">Google Health</span></div>
+                <div class="flex items-baseline gap-2.5 mt-1 mb-2"><span class="stat-num text-3xl">${fmtWeight(d.weightLbs)}</span><span class="text-sm font-bold num" style="color:var(--accent-2);">${d.bf}% BF</span><span class="text-xs muted num">${fmtWeightDelta(d.weightDeltaLbs)}</span></div>
+                ${buildBodyChartSvg(d)}
+              </div>
+              <div class="surface p-5">
+                <div class="flex justify-between items-center mb-3"><h3 class="text-sm font-bold">Recent PRs</h3><span class="text-xs font-bold px-2 py-0.5 rounded" style="background:var(--accent-soft);color:var(--accent);">3 New</span></div>
+                <div class="divide-y border-line">
+                  ${PRS.map(pr => `<div class="py-2.5 first:pt-0 last:pb-0 flex justify-between items-center text-xs"><div><div class="font-bold">${pr.exercise}</div><div class="muted">${pr.date}</div></div><div class="text-right num"><div class="font-extrabold">${fmtWeight(pr.weightLbs)} × ${pr.reps}</div><div style="color:var(--accent-2);" class="font-bold">${fmtWeightDelta(pr.deltaLbs)}</div></div></div>`).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 6. FOUR BRAND-NEW LAYOUTS (4: Wave Studio, 5: Athlete's Hub, 6: Pulse Cockpit, 7: Editorial Deck)
+    // =========================================================================
+
+    // LAYOUT 4: Icon Rail + Wave Studio (Inspired by Ref 1)
+    function renderWaveStudio(d) {
+      const calDays = Array.from({ length: 30 }, (_, i) => i + 1);
+      const hitDays = new Set([1, 3, 5, 7, 8, 9, 11, 13, 14]);
+      const cardioDays = new Set([2, 6, 10]);
+      return `
+        <div class="flex gap-5 items-stretch">
+          ${buildIconRail()}
+          <div class="flex-1 grid grid-cols-1 xl:grid-cols-12 gap-5 min-w-0">
+            <!-- Center Main Canvas -->
+            <div class="xl:col-span-8 space-y-5 min-w-0">
+              <div class="surface px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 class="text-lg font-extrabold tracking-tight">Good Morning — Ready to Win By Two</h1>
+                  <p class="text-xs muted">Daily Check-In · ${d.kicker} · HRV &amp; Resting HR inside personal range</p>
+                </div>
+                <button onclick="openDrawer()" class="btn-accent px-4 py-2 rounded-full text-xs">Ask WB2</button>
+              </div>
+
+              <!-- 4 Crisp Metric Pill Cards (Ref 1 top strip) -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+                <div class="surface p-4 flex items-center justify-between gap-2">
+                  <div><div class="stat-num text-2xl">${d.sleep}</div><div class="text-xs muted mt-1">Sleep (${d.sleepEff})</div></div>
+                  <span class="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style="background:var(--accent-soft);color:var(--accent);font-weight:800;">☾</span>
+                </div>
+                <div class="surface p-4 flex items-center justify-between gap-2">
+                  <div><div class="stat-num text-2xl">${d.cals.toLocaleString()}</div><div class="text-xs muted mt-1">Total Calories</div></div>
+                  <span class="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style="background:var(--accent-2-soft);color:var(--accent-2);font-weight:800;">⚡</span>
+                </div>
+                <div class="surface p-4 flex items-center justify-between gap-2">
+                  <div><div class="stat-num text-2xl">${d.rhr}</div><div class="text-xs muted mt-1">Resting BPM</div></div>
+                  <span class="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style="background:var(--danger-soft);color:var(--danger);font-weight:800;">♥</span>
+                </div>
+                <div class="surface p-4 flex items-center justify-between gap-2">
+                  <div><div class="stat-num text-2xl">${d.hrv} ms</div><div class="text-xs muted mt-1">HRV (54–72)</div></div>
+                  <span class="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style="background:var(--ok-soft);color:var(--ok);font-weight:800;">✓</span>
+                </div>
+              </div>
+
+              <!-- Dual-Wave Chart + Progress Side Card -->
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div class="lg:col-span-8 surface p-5">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <h2 class="text-sm font-bold">Workout Volume &amp; Recovery Wave</h2>
+                    <div class="flex items-center gap-3 text-xs muted">
+                      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:var(--accent);"></span>Fitbod Volume</span>
+                      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:var(--accent-2);"></span>HRV Trend</span>
+                    </div>
+                  </div>
+                  ${buildWaveSvg(d)}
+                </div>
+                <div class="lg:col-span-4 surface p-5 flex flex-col justify-between gap-4">
+                  <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold">Weekly Progress</h2>
+                    <span class="text-xs font-bold px-2 py-0.5 rounded-full" style="background:var(--accent-soft);color:var(--accent);">${d.workoutsDone}/${state.targets.workouts}</span>
+                  </div>
+                  <div class="space-y-3.5 text-xs">
+                    <div>
+                      <div class="flex justify-between mb-1"><strong class="num">${fmtVol(d.volumeLbs)}</strong><span class="muted">Fitbod Volume</span></div>
+                      <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-elev-2);"><div class="h-full rounded-full" style="width:82%;background:var(--accent);"></div></div>
+                    </div>
+                    <div>
+                      <div class="flex justify-between mb-1"><strong class="num">${d.stepsAvg.toLocaleString()}</strong><span class="muted">Avg Steps</span></div>
+                      <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-elev-2);"><div class="h-full rounded-full" style="width:98%;background:var(--accent-2);"></div></div>
+                    </div>
+                    <div>
+                      <div class="flex justify-between mb-1"><strong class="num">${d.azm} / ${state.targets.azm}</strong><span class="muted">Active Zone Min</span></div>
+                      <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-elev-2);"><div class="h-full rounded-full" style="width:100%;background:var(--accent);"></div></div>
+                    </div>
+                  </div>
+                  <div class="pt-3 border-t border-line flex items-center justify-between">
+                    <span class="text-xs muted">Strength Score</span>
+                    <span class="stat-num text-2xl">${d.strength} <span class="text-xs font-bold" style="color:var(--accent);">${d.strengthDelta}</span></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Lower Deck: Muscle Balance + Recent PRs + Feed -->
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="surface p-5">
+                  <div class="flex justify-between items-center mb-3"><h3 class="text-sm font-bold">Muscle Balance</h3><span class="text-xs font-bold" style="color:var(--danger);">Legs 54%</span></div>
+                  <div class="space-y-2.5">
+                    ${MUSCLE_BALANCE.map(m => `
+                      <div class="space-y-1">
+                        <div class="flex justify-between text-xs"><span class="font-semibold">${m.group}</span><span class="num muted">${m.pct}%</span></div>
+                        <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-elev-2);"><div class="h-full rounded-full" style="width:${m.pct}%;background:${m.neglected ? 'var(--danger)' : 'var(--accent)'};"></div></div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+                <div class="surface p-5">
+                  <div class="flex justify-between items-center mb-3"><h3 class="text-sm font-bold">Recent Workouts &amp; Activities</h3></div>
+                  <div class="space-y-2">${buildTimelineHtml()}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Profile, Attendance Calendar & Compact Ask WB2 Rail (Ref 1 right pane) -->
+            <div class="xl:col-span-4 space-y-5 min-w-0">
+              <div class="surface p-5 space-y-4">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <div class="text-sm font-extrabold">Athlete Snapshot</div>
+                    <div class="text-xs muted">Fitbod + Google Health</div>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-full text-xs font-bold" style="background:var(--accent);color:var(--accent-ink);">Score ${d.strength}</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2 pt-3 border-t border-line text-center">
+                  <div><div class="text-[11px] muted">Weight</div><div class="font-extrabold text-sm num mt-0.5">${fmtWeight(d.weightLbs)}</div></div>
+                  <div><div class="text-[11px] muted">Body Fat</div><div class="font-extrabold text-sm num mt-0.5">${d.bf}%</div></div>
+                  <div><div class="text-[11px] muted">Workouts</div><div class="font-extrabold text-sm num mt-0.5">${d.workoutsDone}/${state.targets.workouts}</div></div>
+                </div>
+                <div class="pt-3 border-t border-line">
+                  <div class="flex items-center justify-between mb-2.5"><span class="text-xs font-bold">Training Attendance</span><span class="text-xs muted">Dec 2026</span></div>
+                  <div class="grid grid-cols-7 gap-1 text-center text-[11px] num">
+                    ${['S','M','T','W','T','F','S'].map(x => `<span class="muted font-bold py-1">${x}</span>`).join('')}
+                    ${calDays.map(day => {
+                      let st = '';
+                      if (hitDays.has(day)) st = 'background:var(--accent);color:var(--accent-ink);font-weight:800;';
+                      else if (cardioDays.has(day)) st = 'background:var(--accent-2);color:var(--accent-2-ink);font-weight:800;';
+                      else if (day === 14) st = 'border:1.5px solid var(--accent);font-weight:800;';
+                      return `<span class="w-7 h-7 mx-auto rounded-full flex items-center justify-center" style="${st}">${day}</span>`;
+                    }).join('')}
+                  </div>
+                </div>
+              </div>
+              ${buildAskHtml(false, true)}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // LAYOUT 5: The Athlete's Hub (Inspired by Ref 2 — Editorial Track Banner + Left Nav + Calendar + Habit Dots)
+    function renderAthletesHub(d) {
+      const habits = [
+        { name: 'FITBOD WORKOUT', days: [1,0,1,0,1,1,0] },
+        { name: 'SLEEP 7.5H+', days: [1,1,1,0,0,1,1] },
+        { name: '10K STEPS', days: [1,1,1,1,0,1,1] },
+        { name: 'ACTIVE ZONE MIN', days: [1,1,1,0,1,1,0] }
+      ];
+      const wkGoal = state.range === '7D' ? state.targets.workouts : Math.round(state.targets.workouts * 4);
+      return `
+        <div class="surface overflow-hidden">
+          <!-- Track Header Banner -->
+          <div class="track-banner h-28 sm:h-36 px-6 sm:px-8 flex items-end pb-5 relative">
+            <div class="flex flex-wrap items-end justify-between w-full gap-3">
+              <div>
+                <div class="text-xs font-bold uppercase tracking-widest" style="color: var(--accent);">Win By Two · Local-First</div>
+                <h1 class="display-type text-4xl sm:text-5xl text-white mt-1">The Athlete's Hub.</h1>
+              </div>
+              <span class="px-3 py-1 rounded-full text-xs font-bold" style="background:var(--accent);color:var(--accent-ink);">${d.kicker}</span>
+            </div>
+          </div>
+
+          <div class="p-5 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <!-- Left Navigation Sidebar + Goal Ring (Ref 2 left col) -->
+            <aside class="lg:col-span-3 space-y-5">
+              <div class="surface-subtle p-3 space-y-1 text-xs font-semibold">
+                <div class="px-3 py-2 rounded-lg" style="background:var(--accent);color:var(--accent-ink);">Dashboard Overview</div>
+                <div class="px-3 py-2 rounded-lg muted hover:opacity-80 cursor-pointer" onclick="openDrawer()">Ask WB2 Conversation</div>
+                <div class="px-3 py-2 rounded-lg muted">Fitbod Workouts (${d.workoutsDone})</div>
+                <div class="px-3 py-2 rounded-lg muted">Recovery &amp; Sleep (${d.sleep})</div>
+                <div class="px-3 py-2 rounded-lg muted">Body Composition (${fmtWeight(d.weightLbs)})</div>
+                <div class="px-3 py-2 rounded-lg muted cursor-pointer" onclick="openExport()">Export Excel (.xlsx)</div>
+              </div>
+
+              <div class="surface-subtle p-5 flex flex-col items-center text-center gap-3">
+                <div class="text-xs font-bold uppercase tracking-wider muted">Weekly Goal</div>
+                ${buildRingSvg(d.workoutsDone / wkGoal, `${d.workoutsDone}/${wkGoal}`, 'Workouts', 'var(--accent)', 104)}
+                <div class="text-xs muted num">Volume: <strong style="color:var(--ink);">${fmtVol(d.volumeLbs)}</strong></div>
+              </div>
+
+              <div class="surface-subtle p-4 space-y-2.5">
+                <div class="text-xs font-bold uppercase tracking-wider muted">Recent PRs</div>
+                ${PRS.map(pr => `<div class="text-xs flex justify-between"><span class="font-semibold truncate pr-2">${pr.exercise}</span><span class="num font-bold" style="color:var(--accent-2);">${fmtWeight(pr.weightLbs)}</span></div>`).join('')}
+              </div>
+            </aside>
+
+            <!-- Main Hub Content -->
+            <div class="lg:col-span-9 space-y-5 min-w-0">
+              <!-- Week at a Glance + 2x2 Workout Cards -->
+              <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                <div class="xl:col-span-7 surface-subtle p-5">
+                  <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-xs font-extrabold uppercase tracking-wider">Week at a Glance</h2>
+                    <span class="text-xs muted">Fitbod + Google Health</span>
+                  </div>
+                  <div class="grid grid-cols-7 gap-1.5">
+                    ${WEEKLY_MATRIX.map(c => `
+                      <div class="p-2 rounded-xl border border-line flex flex-col justify-between min-h-[96px]" style="background:var(--bg-elev);">
+                        <div class="text-[10px] font-bold muted">${c.day}</div>
+                        <div class="text-[10px] font-extrabold px-1.5 py-1 rounded leading-tight mt-1" style="background:var(--tag-${c.tag});color:var(--tag-${c.tag}-ink);">${c.label}</div>
+                        <div class="text-[10px] muted num mt-1">${c.sleep}</div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <div class="xl:col-span-5 surface-subtle p-5">
+                  <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-xs font-extrabold uppercase tracking-wider">Habit &amp; Target Tracker</h2>
+                    <span class="text-[11px] muted">M T W T F S S</span>
+                  </div>
+                  <div class="space-y-3">
+                    ${habits.map(h => `
+                      <div class="flex items-center justify-between gap-2 text-xs">
+                        <span class="font-bold text-[11px] truncate">${h.name}</span>
+                        <div class="flex items-center gap-1 shrink-0">
+                          ${h.days.map(on => `<span class="w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold" style="${on ? 'background:var(--accent);color:var(--accent-ink);' : 'border:1.5px solid var(--line-strong);'}">${on ? '✓' : ''}</span>`).join('')}
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Performance Stats 6-Tile Gallery (Ref 2 bottom right) -->
+              <div class="surface-subtle p-5">
+                <div class="flex items-center justify-between mb-3">
+                  <h2 class="text-xs font-extrabold uppercase tracking-wider">Performance &amp; Recovery Stats</h2>
+                  <span class="text-xs muted">Honest raw metrics · zero synthetic scores</span>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+                  <div class="p-3 rounded-xl border border-line text-center" style="background:var(--bg-elev);"><div class="stat-num text-xl">${d.strength}</div><div class="text-[11px] muted mt-1">Strength</div></div>
+                  <div class="p-3 rounded-xl border border-line text-center" style="background:var(--bg-elev);"><div class="stat-num text-xl">${d.sleep}</div><div class="text-[11px] muted mt-1">Sleep</div></div>
+                  <div class="p-3 rounded-xl border border-line text-center" style="background:var(--bg-elev);"><div class="stat-num text-xl">${d.hrv} ms</div><div class="text-[11px] muted mt-1">HRV</div></div>
+                  <div class="p-3 rounded-xl border border-line text-center" style="background:var(--bg-elev);"><div class="stat-num text-xl">${d.rhr} bpm</div><div class="text-[11px] muted mt-1">Resting HR</div></div>
+                  <div class="p-3 rounded-xl border border-line text-center" style="background:var(--bg-elev);"><div class="stat-num text-xl">${d.azm}</div><div class="text-[11px] muted mt-1">Weekly AZM</div></div>
+                  <div class="p-3 rounded-xl border border-line text-center" style="background:var(--bg-elev);"><div class="stat-num text-xl">${d.bf}%</div><div class="text-[11px] muted mt-1">Body Fat</div></div>
+                </div>
+              </div>
+
+              <!-- Ask WB2 + Workout Log Split -->
+              <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                <div class="xl:col-span-6 surface-subtle p-5">
+                  <h3 class="text-xs font-extrabold uppercase tracking-wider mb-3">Workout &amp; Activity Log</h3>
+                  <div class="space-y-2">${buildTimelineHtml()}</div>
+                </div>
+                <div class="xl:col-span-6">${buildAskHtml(false, true)}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // LAYOUT 6: Pulse Cockpit (Inspired by Ref 3 — Dark Icon Rail + Dark Inverted 3-Ring Hero + 2x2 Targets + 3 Color-Blocked Cards + Right Rail)
+    function renderPulseCockpit(d) {
+      return `
+        <div class="flex gap-5 items-stretch">
+          ${buildIconRail()}
+          <div class="flex-1 grid grid-cols-1 xl:grid-cols-12 gap-5 min-w-0">
+            <!-- Center Cockpit -->
+            <div class="xl:col-span-8 space-y-5 min-w-0">
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <!-- Dark Inverted 3-Ring Body Overview Card (Ref 3 signature!) -->
+                <div class="lg:col-span-7 invert-block p-6 flex flex-col justify-between gap-5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-bold opacity-85">Training &amp; Recovery Overview</span>
+                    <span class="text-xs px-2.5 py-1 rounded-full font-bold" style="background:var(--accent);color:var(--accent-ink);">${state.range}</span>
+                  </div>
+                  <div class="text-center space-y-1">
+                    <div class="text-xs opacity-70">Fitbod Strength Score ${d.strength} (${d.strengthDelta}) · Weight ${fmtWeightDelta(d.weightDeltaLbs)}</div>
+                    <div class="stat-num text-4xl sm:text-5xl">${fmtVol(d.volumeLbs)}</div>
+                  </div>
+                  <div class="grid grid-cols-3 gap-3 pt-2 justify-items-center">
+                    <div class="flex flex-col items-center gap-1.5">${buildRingSvg(d.workoutsDone / state.targets.workouts, '80%', '', 'var(--accent)', 74)}<span class="text-[11px] opacity-75">Workouts</span></div>
+                    <div class="flex flex-col items-center gap-1.5">${buildRingSvg(d.stepsAvg / state.targets.steps, '98%', '', 'var(--accent-2)', 74)}<span class="text-[11px] opacity-75">Steps</span></div>
+                    <div class="flex flex-col items-center gap-1.5">${buildRingSvg(d.azm / state.targets.azm, '100%', '', '#22C55E', 74)}<span class="text-[11px] opacity-75">AZM Goal</span></div>
+                  </div>
+                </div>
+
+                <!-- 2x2 Daily Target Tiles (Ref 3 center-right) -->
+                <div class="lg:col-span-5 grid grid-cols-2 gap-3.5">
+                  <div class="surface p-4 flex flex-col justify-between">
+                    <div class="flex items-center justify-between"><span class="text-xs font-bold">Sleep</span><span class="w-7 h-7 rounded-full flex items-center justify-center text-xs" style="background:var(--accent-soft);color:var(--accent);">☾</span></div>
+                    <div class="mt-4"><div class="text-[11px] muted">Last Night</div><div class="stat-num text-2xl mt-0.5">${d.sleep}</div></div>
+                  </div>
+                  <div class="surface p-4 flex flex-col justify-between">
+                    <div class="flex items-center justify-between"><span class="text-xs font-bold">Calories</span><span class="w-7 h-7 rounded-full flex items-center justify-center text-xs" style="background:var(--accent-2-soft);color:var(--accent-2);">⚡</span></div>
+                    <div class="mt-4"><div class="text-[11px] muted">Daily Avg</div><div class="stat-num text-2xl mt-0.5">${d.cals.toLocaleString()}</div></div>
+                  </div>
+                  <div class="surface p-4 flex flex-col justify-between">
+                    <div class="flex items-center justify-between"><span class="text-xs font-bold">Weight</span><span class="w-7 h-7 rounded-full flex items-center justify-center text-xs" style="background:var(--accent-soft);color:var(--accent);">⚖</span></div>
+                    <div class="mt-4"><div class="text-[11px] muted">${d.bf}% Body Fat</div><div class="stat-num text-2xl mt-0.5">${fmtWeight(d.weightLbs)}</div></div>
+                  </div>
+                  <div class="surface p-4 flex flex-col justify-between">
+                    <div class="flex items-center justify-between"><span class="text-xs font-bold">HRV / RHR</span><span class="w-7 h-7 rounded-full flex items-center justify-center text-xs" style="background:var(--danger-soft);color:var(--danger);">♥</span></div>
+                    <div class="mt-4"><div class="text-[11px] muted">In Range</div><div class="stat-num text-2xl mt-0.5">${d.hrv}<span class="text-xs muted"> / ${d.rhr}</span></div></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3 Bold Color-Blocked Feature Cards (Ref 3 bottom cards!) -->
+              <div>
+                <div class="flex items-center justify-between mb-3">
+                  <h2 class="text-sm font-extrabold">Focus Highlights</h2>
+                  <button onclick="openDrawer()" class="text-xs font-bold hover:underline" style="color:var(--accent);">Ask WB2 Deep Dive →</button>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div class="accent-block p-5 flex flex-col justify-between min-h-[170px]">
+                    <div>
+                      <div class="text-lg font-black leading-tight">Bench Press<br/>New PR</div>
+                      <p class="text-xs opacity-80 mt-1.5 num">${fmtWeight(225)} × 5 (${fmtWeightDelta(10)}) on Upper Push.</p>
+                    </div>
+                    <div class="flex items-center justify-between pt-3">
+                      <span class="text-xs font-bold">Fitbod</span>
+                      <button onclick="openDrawer()" class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm" style="background:rgba(0,0,0,0.16);">→</button>
+                    </div>
+                  </div>
+
+                  <div class="surface p-5 flex flex-col justify-between min-h-[170px]">
+                    <div>
+                      <div class="text-lg font-black leading-tight">Legs Need<br/>Attention</div>
+                      <p class="text-xs muted mt-1.5">Only 6 sets (54%) logged vs 18 on Upper Push this week.</p>
+                    </div>
+                    <div class="flex items-center justify-between pt-3">
+                      <span class="text-xs font-bold" style="color:var(--danger);">Muscle Balance</span>
+                      <button onclick="openDrawer()" class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm" style="background:var(--accent);color:var(--accent-ink);">→</button>
+                    </div>
+                  </div>
+
+                  <div class="invert-block p-5 flex flex-col justify-between min-h-[170px]">
+                    <div>
+                      <div class="text-lg font-black leading-tight">Sleep &amp;<br/>HRV Sync</div>
+                      <p class="text-xs opacity-75 mt-1.5">${d.sleep} (${d.sleepEff}) · HRV ${d.hrv} ms inside 54–72 range.</p>
+                    </div>
+                    <div class="flex items-center justify-between pt-3">
+                      <span class="text-xs font-bold" style="color:var(--accent);">Google Health</span>
+                      <button onclick="openDrawer()" class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm" style="background:var(--accent);color:var(--accent-ink);">→</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Schedule + Muscle Load Analysis + Ask WB2 (Ref 3 right rail) -->
+            <div class="xl:col-span-4 space-y-5 min-w-0">
+              <div class="surface p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                  <h2 class="text-sm font-extrabold">Workouts &amp; Activities</h2>
+                  <button onclick="openExport()" class="w-7 h-7 rounded-full flex items-center justify-center font-bold text-sm" style="background:var(--accent);color:var(--accent-ink);" title="Export Excel">+</button>
+                </div>
+                <div class="space-y-2">${buildTimelineHtml()}</div>
+              </div>
+
+              <div class="surface p-5 space-y-3">
+                <div class="flex items-center justify-between"><h3 class="text-sm font-extrabold">Muscle Load Analysis</h3><span class="text-xs muted">Weekly %</span></div>
+                <div class="space-y-2.5">
+                  ${MUSCLE_BALANCE.map(m => `
+                    <div class="space-y-1">
+                      <div class="flex justify-between text-xs"><span class="muted">${m.group}</span><strong class="num">${m.pct}%</strong></div>
+                      <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-elev-2);"><div class="h-full rounded-full" style="width:${m.pct}%;background:${m.neglected ? 'var(--danger)' : 'var(--accent)'};"></div></div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // LAYOUT 7: Editorial Data Deck (Magazine Split Hero + Dual Wave + Floating Bottom Ask WB2 Dock)
+    function renderEditorialDeck(d) {
+      return `
+        <div class="space-y-6 pb-16">
+          <!-- Full-width Magazine Split Hero -->
+          <div class="surface p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div class="lg:col-span-5 space-y-4">
+              <span class="inline-block px-3 py-1 rounded-full text-xs font-bold" style="background:var(--accent);color:var(--accent-ink);">${d.kicker}</span>
+              <h1 class="display-type text-5xl sm:text-6xl">Win By Two.</h1>
+              <p class="text-sm muted leading-relaxed">Your Fitbod strength progression and Google Health recovery biometrics in one local-first deck—zero synthetic scores.</p>
+              <div class="grid grid-cols-3 gap-4 pt-4 border-t border-line">
+                <div><div class="text-xs muted">Strength</div><div class="stat-num text-3xl mt-1">${d.strength}</div></div>
+                <div><div class="text-xs muted">Sleep</div><div class="stat-num text-3xl mt-1">${d.sleep}</div></div>
+                <div><div class="text-xs muted">HRV</div><div class="stat-num text-3xl mt-1">${d.hrv}<span class="text-sm ml-0.5">ms</span></div></div>
+              </div>
+            </div>
+            <div class="lg:col-span-7 surface-subtle p-5">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-bold">Volume vs. HRV Recovery Curve</span>
+                <span class="text-xs muted num">${fmtVol(d.volumeLbs)} total</span>
+              </div>
+              ${buildWaveSvg(d)}
+            </div>
+          </div>
+
+          <!-- 3-Column Editorial Bento -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div class="lg:col-span-5 surface p-5">
+              <h3 class="text-sm font-extrabold mb-3">Recent Workouts &amp; Activities</h3>
+              <div class="space-y-2.5">${buildTimelineHtml()}</div>
+            </div>
+            <div class="lg:col-span-4 surface p-5 space-y-4">
+              <div class="flex justify-between items-center"><h3 class="text-sm font-extrabold">Muscle Balance</h3><span class="text-xs font-bold" style="color:var(--danger);">Legs 54%</span></div>
+              <div class="space-y-2.5">
+                ${MUSCLE_BALANCE.map(m => `
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-xs"><span class="font-semibold">${m.group}</span><span class="num muted">${m.sets} sets</span></div>
+                    <div class="h-2.5 rounded-full overflow-hidden" style="background:var(--bg-elev-2);"><div class="h-full rounded-full" style="width:${m.pct}%;background:${m.neglected ? 'var(--danger)' : 'var(--accent)'};"></div></div>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="pt-3 border-t border-line">
+                <div class="text-xs font-extrabold mb-2">Body Composition</div>
+                <div class="flex items-baseline gap-2 mb-1"><span class="stat-num text-2xl">${fmtWeight(d.weightLbs)}</span><span class="text-xs font-bold" style="color:var(--accent-2);">${d.bf}% BF</span></div>
+                ${buildBodyChartSvg(d)}
+              </div>
+            </div>
+            <div class="lg:col-span-3 space-y-5">
+              <div class="accent-block p-5 space-y-3">
+                <div class="text-xs font-bold opacity-80">Weekly Targets</div>
+                <div class="space-y-2 text-xs font-bold">
+                  <div class="flex justify-between"><span>Workouts</span><span class="num">${d.workoutsDone} / ${state.targets.workouts}</span></div>
+                  <div class="flex justify-between"><span>Steps Avg</span><span class="num">${d.stepsAvg.toLocaleString()}</span></div>
+                  <div class="flex justify-between"><span>Weekly AZM</span><span class="num">${d.azm} / ${state.targets.azm}</span></div>
+                </div>
+              </div>
+              <div class="surface p-5">
+                <h3 class="text-sm font-extrabold mb-3">Recent PRs</h3>
+                <div class="space-y-2.5">
+                  ${PRS.map(pr => `<div class="text-xs flex justify-between"><span class="font-bold">${pr.exercise}</span><span class="num font-bold" style="color:var(--accent-2);">${fmtWeight(pr.weightLbs)}×${pr.reps}</span></div>`).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Floating Bottom Ask WB2 Dock -->
+          <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-2xl">
+            <button onclick="openDrawer()" class="w-full px-5 py-3 rounded-full flex items-center justify-between gap-3 border border-strong transition hover:scale-[1.01]" style="background: var(--invert-bg); color: var(--invert-ink); box-shadow: var(--shadow-elev);">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold shrink-0" style="background:var(--accent);color:var(--accent-ink);">Ask WB2</span>
+                <span class="text-xs opacity-80 truncate">Ask about sleep before best Workouts, PRs, or recovery flags...</span>
+              </span>
+              <span class="text-xs font-bold shrink-0" style="color:var(--accent);">Open →</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 7. MASTER RENDER
+    // =========================================================================
+    function applyTheme() {
+      const theme = THEMES[state.themeIdx];
+      const t = theme[state.mode];
+      const r = document.documentElement.style;
+      r.setProperty('--bg', t.bg);
+      r.setProperty('--bg-elev', t.elev);
+      r.setProperty('--bg-elev-2', t.elev2);
+      r.setProperty('--rail-bg', t.rail);
+      r.setProperty('--invert-bg', t.invert);
+      r.setProperty('--invert-ink', t.invertInk);
+      r.setProperty('--ink', t.ink);
+      r.setProperty('--ink-muted', t.muted);
+      r.setProperty('--line', t.line);
+      r.setProperty('--line-strong', t.lineStrong);
+      r.setProperty('--accent', t.accent);
+      r.setProperty('--accent-ink', t.accentInk);
+      r.setProperty('--accent-2', t.accent2);
+      r.setProperty('--accent-2-ink', t.accent2Ink);
+      r.setProperty('--accent-soft', t.accentSoft);
+      r.setProperty('--accent-2-soft', t.accent2Soft);
+      r.setProperty('--tag-push', t.tagPush); r.setProperty('--tag-push-ink', t.tagPushInk);
+      r.setProperty('--tag-pull', t.tagPull); r.setProperty('--tag-pull-ink', t.tagPullInk);
+      r.setProperty('--tag-legs', t.tagLegs); r.setProperty('--tag-legs-ink', t.tagLegsInk);
+      r.setProperty('--tag-cardio', t.tagCardio); r.setProperty('--tag-cardio-ink', t.tagCardioInk);
+      r.setProperty('--tag-rest', t.tagRest); r.setProperty('--tag-rest-ink', t.tagRestInk);
+
+      document.getElementById('mode-dark').className = `px-2.5 py-1 text-xs rounded-md transition ${state.mode === 'dark' ? 'seg-active' : 'seg-idle'}`;
+      document.getElementById('mode-light').className = `px-2.5 py-1 text-xs rounded-md transition ${state.mode === 'light' ? 'seg-active' : 'seg-idle'}`;
+
+      document.getElementById('theme-strip').innerHTML = THEMES.map((th, i) => {
+        const sw = th[state.mode].swatches;
+        return `
+          <button onclick="selectTheme(${i})" data-active="${i === state.themeIdx}" class="theme-pill px-2.5 py-1 rounded-lg flex items-center gap-1.5 text-xs">
+            <span class="flex items-center -space-x-1">
+              <span class="w-3 h-3 rounded-full border border-black/20" style="background:${sw[0]}"></span>
+              <span class="w-3 h-3 rounded-full border border-black/20" style="background:${sw[2]}"></span>
+              <span class="w-3 h-3 rounded-full border border-black/20" style="background:${sw[3]}"></span>
+            </span>
+            <span class="font-semibold">${th.name}</span>
+          </button>
+        `;
+      }).join('');
+
+      document.getElementById('hex-readout').innerHTML =
+        `<span class="font-bold" style="color:var(--ink)">${theme.name} (${state.mode}):</span>` +
+        t.swatches.map(h => `<span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm border border-strong" style="background:${h}"></span>${h}</span>`).join('');
+    }
+
+    function renderAll() {
+      const d = RANGE_DATA[state.range];
+      document.getElementById('export-range-lbl').textContent = state.range;
+
+      document.querySelectorAll('.layout-btn').forEach(btn => {
+        btn.className = `layout-btn px-2.5 py-1 text-xs rounded-lg border border-line transition ${btn.dataset.layout === state.layout ? 'seg-active' : 'seg-idle'}`;
+      });
+      document.querySelectorAll('.range-btn').forEach(btn => {
+        btn.className = `range-btn px-2.5 py-1 text-xs rounded-lg num transition ${btn.dataset.range === state.range ? 'seg-active' : 'seg-idle'}`;
+      });
+
+      document.getElementById('tabs-nav').classList.toggle('hidden', state.layout !== 'tabs');
+      document.getElementById('command-bar-strip').classList.toggle('hidden', state.layout !== 'overlay');
+
+      if (state.layout === 'tabs') {
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+          const act = btn.dataset.tab === state.activeTab;
+          btn.style.borderColor = act ? 'var(--accent)' : 'transparent';
+          btn.style.color = act ? 'var(--ink)' : 'var(--ink-muted)';
+        });
+      }
+
+      const stage = document.getElementById('app-stage');
+      if (state.layout === 'split') {
+        stage.innerHTML = `<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"><div class="lg:col-span-8 min-w-0">${buildAthleticOverview(d)}</div><aside class="lg:col-span-4 min-w-0 lg:sticky lg:top-36">${buildAskHtml(false)}</aside></div>`;
+      } else if (state.layout === 'tabs') {
+        if (state.activeTab === 'dashboard') stage.innerHTML = buildAthleticOverview(d);
+        else if (state.activeTab === 'ask') stage.innerHTML = `<div class="max-w-3xl mx-auto">${buildAskHtml(false)}</div>`;
+        else stage.innerHTML = `<div class="surface p-6 space-y-5"><h2 class="display-type text-3xl">Workouts &amp; Biometrics</h2><div class="grid grid-cols-2 sm:grid-cols-4 gap-4 pb-4 border-b border-line"><div><div class="text-xs muted">SpO2</div><div class="stat-num text-3xl mt-1">97.4%</div></div><div><div class="text-xs muted">Resp Rate</div><div class="stat-num text-3xl mt-1">14.2</div></div><div><div class="text-xs muted">Skin Temp</div><div class="stat-num text-3xl mt-1">+0.1°F</div></div><div><div class="text-xs muted">VO2 Max</div><div class="stat-num text-3xl mt-1">48.5</div></div></div><div class="space-y-2.5">${buildTimelineHtml()}</div></div>`;
+      } else if (state.layout === 'overlay') {
+        stage.innerHTML = buildAthleticOverview(d);
+      } else if (state.layout === 'wave') {
+        stage.innerHTML = renderWaveStudio(d);
+      } else if (state.layout === 'hub') {
+        stage.innerHTML = renderAthletesHub(d);
+      } else if (state.layout === 'cockpit') {
+        stage.innerHTML = renderPulseCockpit(d);
+      } else if (state.layout === 'deck') {
+        stage.innerHTML = renderEditorialDeck(d);
+      }
+
+      // Sync drawer content if open
+      if (!document.getElementById('overlay-drawer-wrap').classList.contains('hidden')) {
+        document.getElementById('overlay-drawer-body').innerHTML = buildAskHtml(true);
+      }
+    }
+
+    // =========================================================================
+    // 8. INTERACTIONS
+    // =========================================================================
+    function selectTheme(i) {
+      state.themeIdx = (i + THEMES.length) % THEMES.length;
+      // Gently align mode for explicitly light/dark requested schemes on click
+      const th = THEMES[state.themeIdx];
+      if (th.id === 'mint-gold-white') state.mode = 'light';
+      else if (th.id === 'mint-gold-black') state.mode = 'dark';
+      applyTheme();
+      renderAll();
+    }
+
+    function setMode(m) { state.mode = m; applyTheme(); renderAll(); }
+    function toggleWorkout(id) { state.expandedWorkouts[id] = !state.expandedWorkouts[id]; renderAll(); }
+    function toggleNoLlm() {
+      state.noLlm = !state.noLlm;
+      document.getElementById('label-nollm').textContent = state.noLlm ? 'No-LLM Mode' : 'AI Connected';
+      document.getElementById('dot-nollm').style.background = state.noLlm ? 'var(--ink-muted)' : 'var(--ok)';
+      renderAll();
+    }
+    function toggleOauth() {
+      state.oauthExpired = !state.oauthExpired;
+      document.getElementById('oauth-banner').classList.toggle('hidden', !state.oauthExpired);
+      document.getElementById('label-oauth').textContent = state.oauthExpired ? 'OAuth Expired' : 'OAuth Healthy';
+      document.getElementById('dot-oauth').style.background = state.oauthExpired ? 'var(--danger)' : 'var(--ok)';
+      document.getElementById('gh-dot').style.background = state.oauthExpired ? 'var(--danger)' : 'var(--ok)';
+      document.getElementById('gh-age').textContent = state.oauthExpired ? '6h (expired)' : '4m';
+    }
+    function askBenchmark(i) {
+      const bq = BENCHMARK_QUESTIONS[i];
+      state.messages.push({ role: 'user', text: bq.q });
+      state.messages.push({ role: 'assistant', text: bq.a, citations: ['Fitbod MCP (cache)', 'Google Health API v4'] });
+      renderAll();
+    }
+    function handleAskSubmit(e) {
+      e.preventDefault();
+      const inp = e.target.querySelector('input');
+      const v = inp.value.trim();
+      if (!v) return;
+      const d = RANGE_DATA[state.range];
+      state.messages.push({ role: 'user', text: v });
+      state.messages.push({ role: 'assistant', text: `From your ${state.range} cache: ${d.workoutsDone} Fitbod Workouts (${fmtVol(d.volumeLbs)}), Sleep ${d.sleep}, HRV ${d.hrv} ms, RHR ${d.rhr} bpm, Strength Score ${d.strength}.`, citations: [`Range: ${state.range}`, 'Local Cache'] });
+      inp.value = '';
+      renderAll();
+    }
+    function clearConversation() {
+      state.messages = [{ role: 'assistant', text: 'Started a fresh Conversation. Pick a benchmark prompt above or ask anything across Fitbod Workouts and Google Health Metrics.' }];
+      renderAll();
+    }
+    function openDrawer() {
+      document.getElementById('overlay-drawer-body').innerHTML = buildAskHtml(true);
+      document.getElementById('overlay-drawer-wrap').classList.remove('hidden');
+    }
+    function closeDrawer() { document.getElementById('overlay-drawer-wrap').classList.add('hidden'); }
+    function openExport() { const m = document.getElementById('modal-export'); m.classList.remove('hidden'); m.classList.add('flex'); }
+    function openSettings() { const m = document.getElementById('modal-settings'); m.classList.remove('hidden'); m.classList.add('flex'); }
+    function closeModals() {
+      ['modal-export', 'modal-settings'].forEach(id => {
+        const el = document.getElementById(id); el.classList.add('hidden'); el.classList.remove('flex');
+      });
+    }
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.classList.remove('hidden');
+      clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.add('hidden'), 2400);
+    }
+
+    document.getElementById('mode-dark').addEventListener('click', () => setMode('dark'));
+    document.getElementById('mode-light').addEventListener('click', () => setMode('light'));
+    document.querySelectorAll('.layout-btn').forEach(b => b.addEventListener('click', () => { state.layout = b.dataset.layout; renderAll(); }));
+    document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => { state.activeTab = b.dataset.tab; renderAll(); }));
+    document.querySelectorAll('.range-btn').forEach(b => b.addEventListener('click', () => { state.range = b.dataset.range; renderAll(); }));
+    document.getElementById('toggle-nollm').addEventListener('click', toggleNoLlm);
+    document.getElementById('toggle-oauth').addEventListener('click', toggleOauth);
+    document.getElementById('btn-reconnect-gh').addEventListener('click', () => { toggleOauth(); showToast('Google Health OAuth reconnected'); });
+    document.getElementById('toggle-units').addEventListener('click', () => {
+      state.units = state.units === 'imperial' ? 'metric' : 'imperial';
+      document.getElementById('toggle-units').textContent = state.units === 'imperial' ? 'Imperial (lbs/mi)' : 'Metric (kg/km)';
+      renderAll();
+    });
+    document.getElementById('btn-sync').addEventListener('click', () => {
+      const l = document.getElementById('btn-sync-label'); l.textContent = 'Syncing...';
+      setTimeout(() => { l.textContent = 'Sync Now'; document.getElementById('fitbod-age').textContent = 'now'; if (!state.oauthExpired) document.getElementById('gh-age').textContent = 'now'; showToast('Synced Fitbod MCP & Google Health cache'); }, 400);
+    });
+    document.getElementById('btn-export').addEventListener('click', openExport);
+    document.getElementById('confirm-export').addEventListener('click', () => { closeModals(); showToast(`Exported wb2-${state.range.toLowerCase()}.xlsx`); });
+    document.getElementById('btn-settings').addEventListener('click', openSettings);
+    document.getElementById('save-settings').addEventListener('click', () => {
+      state.targets.workouts = Number(document.getElementById('input-target-workouts').value) || 5;
+      state.targets.steps = Number(document.getElementById('input-target-steps').value) || 10000;
+      state.targets.sleep = Number(document.getElementById('input-target-sleep').value) || 8;
+      state.targets.azm = Number(document.getElementById('input-target-azm').value) || 150;
+      closeModals(); renderAll(); showToast('Saved local targets');
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === '[') selectTheme(state.themeIdx - 1);
+      if (e.key === ']') selectTheme(state.themeIdx + 1);
+    });
+
+    applyTheme();
+    renderAll();
+  </script>
+</body>
+</html>

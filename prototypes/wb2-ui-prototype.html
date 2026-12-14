@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Win By Two (WB2) — Locked UI Candidate (Icon Rail + Wave × Pulse Cockpit)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --bg: #050606;
+      --bg-elev: #101312;
+      --bg-elev-2: #181E1C;
+      --rail-bg: #000000;
+      --invert-bg: #000000;
+      --invert-ink: #FFFFFF;
+      --ink: #F8FAFC;
+      --ink-muted: #95A59F;
+      --line: rgba(248, 250, 252, 0.12);
+      --line-strong: rgba(248, 250, 252, 0.24);
+      --accent: #2EE59D;
+      --accent-ink: #04120C;
+      --accent-2: #FACC15;
+      --accent-2-ink: #141002;
+      --accent-soft: rgba(46, 229, 157, 0.18);
+      --accent-2-soft: rgba(250, 204, 21, 0.18);
+      --danger: #F43F5E;
+      --danger-soft: rgba(244, 63, 94, 0.16);
+      --ok: #22C55E;
+      --ok-soft: rgba(34, 197, 94, 0.16);
+      --shadow-elev: 0 20px 48px rgba(0, 0, 0, 0.34);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 180ms ease, color 180ms ease;
+    }
+
+    .display-type {
+      font-family: "Arial Narrow", "Impact", "Helvetica Neue", -apple-system, sans-serif;
+      font-weight: 900;
+      letter-spacing: -0.03em;
+      line-height: 0.96;
+      text-transform: uppercase;
+    }
+
+    .stat-num {
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+
+    .num { font-variant-numeric: tabular-nums; }
+
+    .surface {
+      background-color: var(--bg-elev);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      transition: background-color 180ms ease, border-color 180ms ease;
+    }
+
+    .surface-subtle {
+      background-color: var(--bg-elev-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+
+    .accent-block {
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      border-radius: 18px;
+    }
+
+    .invert-block {
+      background-color: var(--invert-bg);
+      color: var(--invert-ink);
+      border-radius: 18px;
+      border: 1px solid var(--line);
+    }
+
+    .btn-accent {
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+      border: 1px solid transparent;
+      transition: transform 120ms ease, opacity 120ms ease;
+    }
+    .btn-accent:hover { opacity: 0.92; transform: translateY(-1px); }
+
+    .btn-outline {
+      background-color: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      font-weight: 600;
+      transition: background-color 120ms ease;
+    }
+    .btn-outline:hover { background-color: var(--bg-elev-2); }
+
+    .muted { color: var(--ink-muted); }
+    .border-line { border-color: var(--line); }
+    .border-strong { border-color: var(--line-strong); }
+
+    .seg-active {
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+    }
+    .seg-idle {
+      color: var(--ink-muted);
+      font-weight: 500;
+    }
+    .seg-idle:hover { color: var(--ink); }
+
+    .backdrop {
+      background: rgba(5, 6, 8, 0.62);
+      backdrop-filter: blur(4px);
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- =======================================================================
+       SLIM SIMULATION STRIP (Only prototype-only toggles; theme switcher lives IN-APP!)
+       ======================================================================= -->
+  <div class="border-b border-line" style="background: var(--bg-elev);">
+    <div class="max-w-[1520px] mx-auto px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+      <div class="flex items-center gap-2">
+        <span class="px-2 py-0.5 rounded font-bold" style="background: var(--accent); color: var(--accent-ink);">WB2 CANDIDATE v4</span>
+        <span class="muted">Icon Rail + Wave × Pulse Cockpit · In-app 2-theme + Light/Dark switchers live in the top bar</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="toggle-nollm" class="px-2 py-0.5 rounded border border-strong flex items-center gap-1.5" style="background: var(--bg-elev-2);">
+          <span id="dot-nollm" class="w-1.5 h-1.5 rounded-full" style="background: var(--ok);"></span>
+          <span id="label-nollm">AI Connected</span>
+        </button>
+        <button id="toggle-oauth" class="px-2 py-0.5 rounded border border-strong flex items-center gap-1.5" style="background: var(--bg-elev-2);">
+          <span id="dot-oauth" class="w-1.5 h-1.5 rounded-full" style="background: var(--ok);"></span>
+          <span id="label-oauth">OAuth Healthy</span>
+        </button>
+        <button id="toggle-units" class="px-2 py-0.5 rounded border border-strong num" style="background: var(--bg-elev-2);">
+          Imperial (lbs/mi)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       APP SHELL (Real WB2 Top Header w/ In-App Theme & Dark/Light Switcher)
+       ======================================================================= -->
+  <header class="sticky top-0 z-30 border-b border-line" style="background: var(--bg);">
+    <div class="max-w-[1520px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Left: Brand + Range Pills -->
+      <div class="flex flex-wrap items-center gap-4">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl flex items-center justify-center font-black text-xs" style="background: var(--accent); color: var(--accent-ink);">W2</div>
+          <div>
+            <div class="display-type text-lg tracking-tight">Win By Two</div>
+            <div class="text-[11px] muted leading-none">Fitbod + Google Health</div>
+          </div>
+        </div>
+
+        <div class="inline-flex items-center p-0.5 rounded-xl border border-line" style="background: var(--bg-elev);">
+          <button data-range="7D" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">7D</button>
+          <button data-range="30D" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">30D</button>
+          <button data-range="90D" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">90D</button>
+          <button data-range="YTD" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">YTD</button>
+          <button data-range="All" class="range-btn px-2.5 py-1 text-xs rounded-lg num transition">All</button>
+        </div>
+      </div>
+
+      <!-- Right: In-App 2-Theme Switcher + Dark/Light + Sync + Export -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- IN-APP 2-COLOR THEME SWITCHER -->
+        <div class="inline-flex items-center p-0.5 rounded-xl border border-strong" style="background: var(--bg-elev);">
+          <button id="theme-mint-gold" class="px-2.5 py-1 rounded-lg text-xs flex items-center gap-1.5 transition">
+            <span class="flex -space-x-1">
+              <span class="w-2.5 h-2.5 rounded-full border border-black/30" style="background:#2EE59D;"></span>
+              <span class="w-2.5 h-2.5 rounded-full border border-black/30" style="background:#FACC15;"></span>
+            </span>
+            <span>Mint · Gold</span>
+          </button>
+          <button id="theme-gold-black" class="px-2.5 py-1 rounded-lg text-xs flex items-center gap-1.5 transition">
+            <span class="flex -space-x-1">
+              <span class="w-2.5 h-2.5 rounded-full border border-black/30" style="background:#FACC15;"></span>
+              <span class="w-2.5 h-2.5 rounded-full border border-white/30" style="background:#050505;"></span>
+            </span>
+            <span>Gold · Black</span>
+          </button>
+        </div>
+
+        <!-- IN-APP DARK / LIGHT TOGGLE -->
+        <div class="inline-flex items-center p-0.5 rounded-xl border border-strong" style="background: var(--bg-elev);">
+          <button id="mode-dark" class="px-2.5 py-1 rounded-lg text-xs transition">Dark</button>
+          <button id="mode-light" class="px-2.5 py-1 rounded-lg text-xs transition">Light</button>
+        </div>
+
+        <!-- Per-Source Sync Status -->
+        <div class="hidden xl:flex items-center gap-2 text-xs px-3 py-1.5 rounded-xl border border-line" style="background: var(--bg-elev);">
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full" style="background: var(--ok);"></span><span class="muted">Fitbod</span><strong id="fitbod-age" class="num">12m</strong></span>
+          <span class="w-px h-3.5" style="background: var(--line-strong);"></span>
+          <span class="flex items-center gap-1.5"><span id="gh-dot" class="w-2 h-2 rounded-full" style="background: var(--ok);"></span><span class="muted">Google Health</span><strong id="gh-age" class="num">4m</strong></span>
+        </div>
+
+        <button id="btn-sync" class="btn-outline px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <span id="btn-sync-label">Sync</span>
+        </button>
+
+        <button id="btn-export" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export Excel
+        </button>
+      </div>
+    </div>
+
+    <!-- Non-blocking OAuth Expired Reconnect Banner -->
+    <div id="oauth-banner" class="hidden border-t border-line" style="background: var(--danger-soft);">
+      <div class="max-w-[1520px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div>
+          <strong style="color: var(--danger);">Google Health OAuth token expired (7-day Testing mode)</strong>
+          <span class="muted ml-1">Showing cached Health Metrics from 6h ago. Fitbod Workouts keep syncing normally.</span>
+        </div>
+        <button id="btn-reconnect-gh" class="px-3 py-1 rounded-lg font-bold text-xs" style="background: var(--danger); color: #FFFFFF;">
+          Reconnect Google Health
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- =======================================================================
+       MAIN HYBRID WORKSPACE (Icon Rail + Wave × Pulse Cockpit)
+       ======================================================================= -->
+  <main id="app-stage" class="flex-1 max-w-[1520px] w-full mx-auto px-4 sm:px-6 py-5"></main>
+
+  <!-- =======================================================================
+       SLIDE-OVER FULL CONVERSATION DRAWER
+       ======================================================================= -->
+  <div id="overlay-drawer-wrap" class="fixed inset-0 z-50 hidden">
+    <div onclick="closeDrawer()" class="absolute inset-0 backdrop"></div>
+    <div class="absolute top-0 right-0 bottom-0 w-full max-w-lg flex flex-col border-l border-strong" style="background: var(--bg); box-shadow: var(--shadow-elev);">
+      <div class="px-5 py-4 border-b border-line flex items-center justify-between" style="background: var(--bg-elev);">
+        <div class="flex items-center gap-2.5">
+          <span class="px-2.5 py-0.5 rounded-md text-xs font-bold" style="background: var(--accent); color: var(--accent-ink);">Ask WB2</span>
+          <span class="text-sm font-bold">Full Conversation</span>
+        </div>
+        <button onclick="closeDrawer()" class="btn-outline px-3 py-1 rounded-lg text-xs">Close</button>
+      </div>
+      <div id="overlay-drawer-body" class="flex-1 overflow-y-auto p-5"></div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       EXCEL EXPORT MODAL
+       ======================================================================= -->
+  <div id="modal-export" class="fixed inset-0 z-50 hidden items-center justify-center p-4">
+    <div class="absolute inset-0 backdrop" onclick="closeModals()"></div>
+    <div class="relative surface max-w-md w-full p-6 space-y-4" style="box-shadow: var(--shadow-elev);">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">Export WB2 Workbook (.xlsx)</h3>
+        <button onclick="closeModals()" class="muted text-xs hover:underline">Close</button>
+      </div>
+      <p class="text-xs muted">Works offline with <strong>No-LLM</strong>. Exports your local cache for <strong id="export-range-lbl" style="color: var(--ink);">7D</strong>.</p>
+      <div class="space-y-2 text-xs">
+        <label class="flex items-center justify-between p-3 surface-subtle"><span><input type="checkbox" checked class="mr-2" />Summary &amp; Local Targets</span><span class="muted num">1 sheet</span></label>
+        <label class="flex items-center justify-between p-3 surface-subtle"><span><input type="checkbox" checked class="mr-2" />Fitbod Workouts &amp; Sets</span><span class="muted num">48 rows</span></label>
+        <label class="flex items-center justify-between p-3 surface-subtle"><span><input type="checkbox" checked class="mr-2" />Google Health Daily Rollups</span><span class="muted num">daily</span></label>
+        <label class="flex items-center justify-between p-3 surface-subtle"><span><input type="checkbox" checked class="mr-2" />Activities (Deduped) &amp; PRs</span><span class="muted num">2 sheets</span></label>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button onclick="closeModals()" class="btn-outline px-3.5 py-2 rounded-xl text-xs">Cancel</button>
+        <button id="confirm-export" class="btn-accent px-4 py-2 rounded-xl text-xs">Download .xlsx</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       SETTINGS & LOCAL TARGETS MODAL
+       ======================================================================= -->
+  <div id="modal-settings" class="fixed inset-0 z-50 hidden items-center justify-center p-4">
+    <div class="absolute inset-0 backdrop" onclick="closeModals()"></div>
+    <div class="relative surface max-w-md w-full p-6 space-y-4" style="box-shadow: var(--shadow-elev);">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">Local Targets &amp; Settings</h3>
+        <button onclick="closeModals()" class="muted text-xs hover:underline">Close</button>
+      </div>
+      <div class="grid grid-cols-2 gap-3 text-xs">
+        <label class="space-y-1"><span class="muted">Weekly Workouts</span><input id="input-target-workouts" type="number" value="5" min="1" max="14" class="w-full px-3 py-2 rounded-xl border border-strong num" style="background: var(--bg); color: var(--ink);" /></label>
+        <label class="space-y-1"><span class="muted">Daily Steps</span><input id="input-target-steps" type="number" value="10000" step="500" class="w-full px-3 py-2 rounded-xl border border-strong num" style="background: var(--bg); color: var(--ink);" /></label>
+        <label class="space-y-1"><span class="muted">Daily Sleep (hrs)</span><input id="input-target-sleep" type="number" value="8" step="0.5" min="4" max="12" class="w-full px-3 py-2 rounded-xl border border-strong num" style="background: var(--bg); color: var(--ink);" /></label>
+        <label class="space-y-1"><span class="muted">Weekly AZM</span><input id="input-target-azm" type="number" value="150" step="15" class="w-full px-3 py-2 rounded-xl border border-strong num" style="background: var(--bg); color: var(--ink);" /></label>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button onclick="closeModals()" class="btn-outline px-3.5 py-2 rounded-xl text-xs">Cancel</button>
+        <button id="save-settings" class="btn-accent px-4 py-2 rounded-xl text-xs">Save Targets</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl text-xs font-bold" style="background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow-elev);"></div>
+
+  <script>
+    // =========================================================================
+    // 1. TWO LOCKED IN-APP COLOR THEMES (Both Support Dark + Light Mode)
+    // =========================================================================
+    const THEMES = {
+      'mint-gold': {
+        name: 'Mint · Gold · Black',
+        dark: {
+          bg: '#050606', elev: '#101312', elev2: '#181E1C', rail: '#000000', invert: '#000000', invertInk: '#FFFFFF',
+          ink: '#F8FAFC', muted: '#95A59F', line: 'rgba(248,250,252,0.12)', lineStrong: 'rgba(248,250,252,0.24)',
+          accent: '#2EE59D', accentInk: '#04120C', accent2: '#FACC15', accent2Ink: '#141002',
+          accentSoft: 'rgba(46,229,157,0.18)', accent2Soft: 'rgba(250,204,21,0.18)'
+        },
+        light: {
+          bg: '#F3F8F5', elev: '#FFFFFF', elev2: '#E6F1EC', rail: '#050606', invert: '#050606', invertInk: '#FFFFFF',
+          ink: '#070B09', muted: '#4B5E57', line: 'rgba(7,11,9,0.11)', lineStrong: 'rgba(7,11,9,0.24)',
+          accent: '#059669', accentInk: '#FFFFFF', accent2: '#CA8A04', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(5,150,105,0.14)', accent2Soft: 'rgba(202,138,4,0.16)'
+        }
+      },
+      'gold-black': {
+        name: 'Gold · Black · White',
+        dark: {
+          bg: '#050505', elev: '#111111', elev2: '#1C1C1C', rail: '#000000', invert: '#000000', invertInk: '#FFFFFF',
+          ink: '#FFFFFF', muted: '#A3A3A3', line: 'rgba(255,255,255,0.13)', lineStrong: 'rgba(255,255,255,0.26)',
+          accent: '#FACC15', accentInk: '#050505', accent2: '#FFFFFF', accent2Ink: '#050505',
+          accentSoft: 'rgba(250,204,21,0.18)', accent2Soft: 'rgba(255,255,255,0.12)'
+        },
+        light: {
+          bg: '#F7F7F7', elev: '#FFFFFF', elev2: '#EBEBEB', rail: '#050505', invert: '#050505', invertInk: '#FFFFFF',
+          ink: '#050505', muted: '#525252', line: 'rgba(5,5,5,0.12)', lineStrong: 'rgba(5,5,5,0.26)',
+          accent: '#D4A017', accentInk: '#FFFFFF', accent2: '#050505', accent2Ink: '#FFFFFF',
+          accentSoft: 'rgba(212,160,23,0.18)', accent2Soft: 'rgba(5,5,5,0.09)'
+        }
+      }
+    };
+
+    // =========================================================================
+    // 2. DATA MODEL
+    // =========================================================================
+    const RANGE_DATA = {
+      '7D': {
+        kicker: '7D · Current Training Week',
+        sleep: '7h 42m', sleepEff: '91% eff', hrv: 68, rhr: 54,
+        workoutsDone: 4, volumeLbs: 32480, stepsAvg: 9840, azm: 186, cals: 2640,
+        strength: 78, strengthDelta: '+3', weightLbs: 182.4, weightDeltaLbs: -1.2, bf: 15.8,
+        waveVol: [28, 52, 34, 72, 46, 84, 62], waveHrv: [58, 62, 65, 61, 66, 68, 70]
+      },
+      '30D': {
+        kicker: '30D · Monthly Progress',
+        sleep: '7h 28m', sleepEff: '89% eff', hrv: 65, rhr: 55,
+        workoutsDone: 17, volumeLbs: 138900, stepsAvg: 9420, azm: 710, cals: 2590,
+        strength: 78, strengthDelta: '+6', weightLbs: 182.4, weightDeltaLbs: -2.8, bf: 15.8,
+        waveVol: [36, 48, 64, 58, 74, 68, 82], waveHrv: [60, 61, 63, 64, 63, 66, 68]
+      },
+      '90D': {
+        kicker: '90D · Quarterly Block',
+        sleep: '7h 21m', sleepEff: '88% eff', hrv: 63, rhr: 56,
+        workoutsDone: 52, volumeLbs: 412600, stepsAvg: 9110, azm: 2040, cals: 2550,
+        strength: 78, strengthDelta: '+11', weightLbs: 182.4, weightDeltaLbs: -5.4, bf: 15.8,
+        waveVol: [32, 45, 51, 66, 60, 76, 86], waveHrv: [56, 59, 60, 62, 63, 65, 68]
+      },
+      'YTD': {
+        kicker: 'YTD · 2026 Season',
+        sleep: '7h 24m', sleepEff: '88% eff', hrv: 64, rhr: 55,
+        workoutsDone: 188, volumeLbs: 1510400, stepsAvg: 9280, azm: 7420, cals: 2575,
+        strength: 78, strengthDelta: '+14', weightLbs: 182.4, weightDeltaLbs: -8.1, bf: 15.8,
+        waveVol: [30, 42, 56, 62, 70, 75, 84], waveHrv: [55, 58, 60, 61, 64, 65, 68]
+      },
+      'All': {
+        kicker: 'All Time · Complete History',
+        sleep: '7h 19m', sleepEff: '87% eff', hrv: 62, rhr: 56,
+        workoutsDone: 312, volumeLbs: 2498200, stepsAvg: 8960, azm: 12180, cals: 2540,
+        strength: 78, strengthDelta: '+21', weightLbs: 182.4, weightDeltaLbs: -11.6, bf: 15.8,
+        waveVol: [26, 38, 49, 58, 67, 74, 86], waveHrv: [54, 57, 59, 60, 62, 64, 68]
+      }
+    };
+
+    const MUSCLE_BALANCE = [
+      { group: 'Upper Push', pct: 92, sets: 18 },
+      { group: 'Upper Pull', pct: 88, sets: 16 },
+      { group: 'Posterior Chain', pct: 79, sets: 12 },
+      { group: 'Core & Stability', pct: 71, sets: 9 },
+      { group: 'Legs (Under-hit)', pct: 54, sets: 6, neglected: true }
+    ];
+
+    const FEED_ITEMS = [
+      {
+        id: 'w1', type: 'Workout', source: 'Fitbod', title: 'Upper Push & Core', date: 'Today, 7:15 AM',
+        duration: '52m', volumeLbs: 9420, deduped: true,
+        sets: [
+          { ex: 'Barbell Bench Press', detail: '4 × 5', weightLbs: 225, pr: true },
+          { ex: 'Incline Dumbbell Press', detail: '3 × 10', weightLbs: 70 },
+          { ex: 'Overhead Cable Tricep Ext', detail: '3 × 12', weightLbs: 55 },
+          { ex: 'Hanging Leg Raise', detail: '3 × 15', weightLbs: 0 }
+        ]
+      },
+      {
+        id: 'a1', type: 'Activity', source: 'Google Health', title: 'Outdoor Tempo Run', date: 'Yesterday, 5:40 PM',
+        duration: '28m', distanceMi: 3.4, avgHr: 154, azm: 34
+      },
+      {
+        id: 'w2', type: 'Workout', source: 'Fitbod', title: 'Back & Posterior Chain', date: '2d ago, 6:50 AM',
+        duration: '58m', volumeLbs: 11840,
+        sets: [
+          { ex: 'Romanian Deadlift', detail: '4 × 8', weightLbs: 275, pr: true },
+          { ex: 'Weighted Pull-Up', detail: '4 × 6', weightLbs: 35 },
+          { ex: 'Seated Cable Row', detail: '3 × 10', weightLbs: 150 }
+        ]
+      },
+      {
+        id: 'a2', type: 'Activity', source: 'Google Health', title: 'Recovery Walk', date: '3d ago, 12:15 PM',
+        duration: '35m', distanceMi: 2.1, avgHr: 102, azm: 14
+      }
+    ];
+
+    const BENCHMARK_QUESTIONS = [
+      {
+        short: 'Sleep & HRV before best vs worst Workouts',
+        q: 'How did my sleep (duration / deep + REM) and HRV look the night before my best vs. worst Workouts this month?',
+        a: 'Across 17 Fitbod Workouts in 30D, your top 5 volume/PR Workouts followed nights averaging 7h 54m sleep (3h 28m Deep+REM) and 69 ms HRV. Your 4 lowest-output Workouts followed 6h 22m sleep and 55 ms HRV.'
+      },
+      {
+        short: 'Am I overtraining? (7D volume vs HRV/RHR)',
+        q: 'Am I overtraining or under-recovered? Compare my last 7 days of training volume & muscle balance against my HRV and Resting HR trends.',
+        a: 'Recovery looks strong: 7D Fitbod volume is 32,480 lbs across 4 Workouts while HRV rose +4 ms to 68 ms and RHR dipped -1 bpm to 54 bpm (both inside personal ranges). Favor Legs (54%) next.'
+      },
+      {
+        short: 'PRs & Bench Press progression (30/90D)',
+        q: 'What PRs did I hit in the last 30/90 days, and how has my weight/volume progressed on Barbell Bench Press?',
+        a: '3 PRs in 30D: Bench Press (225×5, +10 lbs), Romanian Deadlift (275×8, +15 lbs), and Weighted Pull-Up (+35×6). Estimated Bench 1RM climbed 241 → 253 lbs over 90D.'
+      },
+      {
+        short: 'Neglected muscles vs AZM & step goals',
+        q: 'Which muscle groups have I neglected this training week, and how does my Workout cadence line up with my Active Zone Minutes and step goals?',
+        a: 'Legs (54%, 6 sets) is the only neglected muscle group. Activity targets are strong: 186 / 150 weekly AZM and 9,840 / 10,000 steps—one Lower-body Workout hits your 5/5 goal.'
+      },
+      {
+        short: 'Weight / body fat vs Strength Score (90D)',
+        q: 'How has my weight / body fat trended alongside my weekly training volume and Strength Score over the last 90 days?',
+        a: 'Clean recomposition over 90D: weight moved 187.8 → 182.4 lbs (-5.4 lbs) and body fat 17.4% → 15.8% (-1.6%), while Fitbod Strength Score climbed +11 pts (67 → 78).'
+      },
+      {
+        short: 'Weekly recap across Fitbod & Google Health',
+        q: 'Give me a weekly recap across Fitbod Workouts and Google Health Metrics (highlights, PRs, sleep average, recovery flags).',
+        a: 'Weekly Recap: 4/5 Fitbod Workouts (32,480 lbs) + 2 deduped Google Health Activities. Bench Press 225×5 PR, Strength Score 78 (+3), 186 AZM, 7h 42m sleep (91% eff). Zero recovery flags.'
+      }
+    ];
+
+    // =========================================================================
+    // 3. STATE
+    // =========================================================================
+    const state = {
+      themeKey: 'mint-gold',   // 'mint-gold' | 'gold-black'
+      mode: 'dark',            // 'dark' | 'light'
+      activeRail: 'dashboard', // 'dashboard' | 'log'
+      range: '7D',
+      units: 'imperial',
+      noLlm: false,
+      oauthExpired: false,
+      expandedWorkouts: { w1: false, w2: false },
+      targets: { workouts: 5, steps: 10000, sleep: 8, azm: 150 },
+      messages: [
+        { role: 'user', text: BENCHMARK_QUESTIONS[1].q },
+        { role: 'assistant', text: BENCHMARK_QUESTIONS[1].a, citations: ['Fitbod · 4 Workouts', 'Google Health · HRV & RHR'] }
+      ]
+    };
+
+    const fmtWeight = (lbs) => state.units === 'imperial'
+      ? `${lbs.toLocaleString(undefined, { maximumFractionDigits: 1 })} lbs`
+      : `${(lbs * 0.453592).toLocaleString(undefined, { maximumFractionDigits: 1 })} kg`;
+    const fmtWeightDelta = (lbs) => {
+      const v = state.units === 'imperial' ? lbs : lbs * 0.453592;
+      return `${v > 0 ? '+' : ''}${v.toFixed(1)} ${state.units === 'imperial' ? 'lbs' : 'kg'}`;
+    };
+    const fmtVol = (lbs) => state.units === 'imperial'
+      ? `${Math.round(lbs).toLocaleString()} lbs`
+      : `${Math.round(lbs * 0.453592).toLocaleString()} kg`;
+    const fmtDist = (mi) => state.units === 'imperial'
+      ? `${mi.toFixed(1)} mi`
+      : `${(mi * 1.60934).toFixed(1)} km`;
+
+    // =========================================================================
+    // 4. SVG & COMPONENT BUILDERS
+    // =========================================================================
+    function buildRingSvg(pct, valText, strokeColor = 'var(--accent)', size = 76) {
+      const r = 31, circ = 2 * Math.PI * r;
+      const off = circ * (1 - Math.min(1, pct));
+      return `
+        <div class="relative flex items-center justify-center shrink-0" style="width:${size}px;height:${size}px;">
+          <svg viewBox="0 0 80 80" class="w-full h-full -rotate-90">
+            <circle cx="40" cy="40" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.16" stroke-width="7" />
+            <circle cx="40" cy="40" r="${r}" fill="none" stroke="${strokeColor}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" />
+          </svg>
+          <div class="absolute inset-0 flex items-center justify-center">
+            <span class="stat-num text-sm">${valText}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildWaveSvg(d) {
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const pts1 = d.waveVol.map((v, i) => [24 + i * 74, 148 - (v / 100) * 114]);
+      const pts2 = d.waveHrv.map((v, i) => [24 + i * 74, 148 - ((v - 45) / 35) * 114]);
+      const smooth = (pts) => {
+        let p = `M ${pts[0][0]},${pts[0][1]}`;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const cx = (pts[i][0] + pts[i + 1][0]) / 2;
+          p += ` C ${cx},${pts[i][1]} ${cx},${pts[i + 1][1]} ${pts[i + 1][0]},${pts[i + 1][1]}`;
+        }
+        return p;
+      };
+      const path1 = smooth(pts1);
+      const area1 = `${path1} L ${pts1[pts1.length - 1][0]},154 L ${pts1[0][0]},154 Z`;
+      const path2 = smooth(pts2);
+      const peak = pts1[5];
+      return `
+        <svg viewBox="0 0 500 178" class="w-full h-44 overflow-visible">
+          <line x1="20" y1="38" x2="480" y2="38" stroke="var(--line)" stroke-dasharray="3 4" />
+          <line x1="20" y1="94" x2="480" y2="94" stroke="var(--line)" stroke-dasharray="3 4" />
+          <line x1="20" y1="150" x2="480" y2="150" stroke="var(--line)" />
+          <path d="${area1}" fill="var(--accent-soft)" />
+          <path d="${path1}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" />
+          <path d="${path2}" fill="none" stroke="var(--accent-2)" stroke-width="2.4" stroke-linecap="round" />
+          <line x1="${peak[0]}" y1="${peak[1]}" x2="${peak[0]}" y2="150" stroke="var(--accent)" stroke-dasharray="3 3" />
+          <circle cx="${peak[0]}" cy="${peak[1]}" r="5.5" fill="var(--accent)" stroke="var(--bg-elev)" stroke-width="2.5" />
+          <rect x="${peak[0] - 32}" y="${peak[1] - 30}" width="64" height="22" rx="8" fill="var(--accent)" />
+          <text x="${peak[0]}" y="${peak[1] - 15}" text-anchor="middle" fill="var(--accent-ink)" font-size="11" font-weight="800">${d.hrv} ms</text>
+          ${days.map((day, i) => `<text x="${24 + i * 74}" y="170" text-anchor="middle" fill="var(--ink-muted)" font-size="11">${day}</text>`).join('')}
+        </svg>
+      `;
+    }
+
+    function buildTimelineHtml() {
+      return FEED_ITEMS.map(item => {
+        const isW = item.type === 'Workout';
+        const open = !!state.expandedWorkouts[item.id];
+        return `
+          <div class="surface-subtle p-3 ${isW ? 'cursor-pointer' : ''}" ${isW ? `onclick="toggleWorkout('${item.id}')"` : ''}>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md shrink-0" style="background: ${isW ? 'var(--accent)' : 'var(--accent-2-soft)'}; color: ${isW ? 'var(--accent-ink)' : 'var(--accent-2)'};">${item.type}</span>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold truncate">${item.title}</div>
+                  <div class="text-[11px] muted">${item.date} · ${item.source}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 text-xs num font-semibold">
+                ${item.deduped ? `<span class="text-[10px] px-1.5 py-0.5 rounded border border-line muted">Deduped</span>` : ''}
+                ${isW
+                  ? `<span>${fmtVol(item.volumeLbs)}</span><span class="muted">${open ? '▲' : '▼'}</span>`
+                  : `<span>${fmtDist(item.distanceMi)}</span><span class="muted">${item.azm} AZM</span>`
+                }
+              </div>
+            </div>
+            ${isW && open ? `
+              <div class="mt-2.5 pt-2.5 border-t border-line grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                ${item.sets.map(s => `
+                  <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg" style="background: var(--bg);">
+                    <span class="font-medium truncate">${s.ex} ${s.pr ? '<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-bold" style="background:var(--accent);color:var(--accent-ink);">PR</span>' : ''}</span>
+                    <span class="num muted shrink-0 ml-2">${s.detail}${s.weightLbs ? ' @ ' + fmtWeight(s.weightLbs) : ' BW'}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function buildAskHtml(isDrawer) {
+      if (state.noLlm) {
+        return `
+          <div class="${isDrawer ? 'space-y-4' : 'surface p-5 space-y-3.5'}">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-extrabold">Ask WB2</h3>
+              <span class="text-[11px] px-2 py-0.5 rounded-full surface-subtle muted">No-LLM Mode</span>
+            </div>
+            <div class="surface-subtle p-4 text-center space-y-2.5">
+              <div class="text-xs font-bold">Connect Ollama or add an API key in Settings</div>
+              <p class="text-[11px] muted leading-relaxed">Dashboard &amp; Excel Exports work 100% locally without an LLM.</p>
+              <button onclick="toggleNoLlm()" class="btn-accent px-3 py-1.5 rounded-xl text-xs">Simulate Connecting AI</button>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${BENCHMARK_QUESTIONS.slice(0, isDrawer ? 6 : 3).map(bq => `<span class="text-[11px] px-2 py-1 rounded-lg surface-subtle muted">${bq.short}</span>`).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="${isDrawer ? 'flex flex-col h-full gap-3.5' : 'surface p-5 flex flex-col gap-3'}">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <h3 class="text-sm font-extrabold">Ask WB2</h3>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full" style="background: var(--ok-soft); color: var(--ok);">Ollama Local</span>
+            </div>
+            ${isDrawer
+              ? `<button onclick="clearConversation()" class="text-xs muted hover:underline">New Conversation</button>`
+              : `<button onclick="openDrawer()" class="text-xs font-bold hover:underline" style="color:var(--accent);">Expand →</button>`
+            }
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            ${BENCHMARK_QUESTIONS.slice(0, isDrawer ? 6 : 3).map((bq, i) => `
+              <button onclick="askBenchmark(${i})" class="text-left text-[11px] px-2 py-1 rounded-lg border border-line hover:opacity-90 transition" style="background: var(--bg-elev-2); color: var(--ink);">
+                ${bq.short}
+              </button>
+            `).join('')}
+          </div>
+          <div class="space-y-2.5 ${isDrawer ? 'flex-1' : 'max-h-[210px]'} overflow-y-auto pr-1">
+            ${state.messages.map(m => m.role === 'user' ? `
+              <div class="ml-6 p-2.5 rounded-2xl text-xs leading-relaxed font-medium" style="background: var(--accent); color: var(--accent-ink);">${m.text}</div>
+            ` : `
+              <div class="mr-3 p-3 rounded-2xl text-xs surface-subtle space-y-1.5 leading-relaxed">
+                <div>${m.text}</div>
+                ${m.citations ? `<div class="flex flex-wrap gap-1">${m.citations.map(c => `<span class="text-[10px] px-1.5 py-0.5 rounded border border-line muted num">${c}</span>`).join('')}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+          <form onsubmit="handleAskSubmit(event)" class="flex items-center gap-2 pt-2 border-t border-line">
+            <input type="text" placeholder="Ask about Workouts, Sleep, HRV, PRs..." class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-strong text-xs" style="background: var(--bg); color: var(--ink);" />
+            <button type="submit" class="btn-accent px-3.5 py-2 rounded-xl text-xs shrink-0">Ask</button>
+          </form>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 5. APPLY THEME + RENDER COMBINED LAYOUT
+    // =========================================================================
+    function applyTheme() {
+      const t = THEMES[state.themeKey][state.mode];
+      const r = document.documentElement.style;
+      r.setProperty('--bg', t.bg);
+      r.setProperty('--bg-elev', t.elev);
+      r.setProperty('--bg-elev-2', t.elev2);
+      r.setProperty('--rail-bg', t.rail);
+      r.setProperty('--invert-bg', t.invert);
+      r.setProperty('--invert-ink', t.invertInk);
+      r.setProperty('--ink', t.ink);
+      r.setProperty('--ink-muted', t.muted);
+      r.setProperty('--line', t.line);
+      r.setProperty('--line-strong', t.lineStrong);
+      r.setProperty('--accent', t.accent);
+      r.setProperty('--accent-ink', t.accentInk);
+      r.setProperty('--accent-2', t.accent2);
+      r.setProperty('--accent-2-ink', t.accent2Ink);
+      r.setProperty('--accent-soft', t.accentSoft);
+      r.setProperty('--accent-2-soft', t.accent2Soft);
+
+      document.getElementById('theme-mint-gold').className = `px-2.5 py-1 rounded-lg text-xs flex items-center gap-1.5 transition ${state.themeKey === 'mint-gold' ? 'seg-active' : 'seg-idle'}`;
+      document.getElementById('theme-gold-black').className = `px-2.5 py-1 rounded-lg text-xs flex items-center gap-1.5 transition ${state.themeKey === 'gold-black' ? 'seg-active' : 'seg-idle'}`;
+      document.getElementById('mode-dark').className = `px-2.5 py-1 rounded-lg text-xs transition ${state.mode === 'dark' ? 'seg-active' : 'seg-idle'}`;
+      document.getElementById('mode-light').className = `px-2.5 py-1 rounded-lg text-xs transition ${state.mode === 'light' ? 'seg-active' : 'seg-idle'}`;
+    }
+
+    function renderAll() {
+      const d = RANGE_DATA[state.range];
+      document.getElementById('export-range-lbl').textContent = state.range;
+      document.querySelectorAll('.range-btn').forEach(btn => {
+        btn.className = `range-btn px-2.5 py-1 text-xs rounded-lg num transition ${btn.dataset.range === state.range ? 'seg-active' : 'seg-idle'}`;
+      });
+
+      const calDays = Array.from({ length: 30 }, (_, i) => i + 1);
+      const hitDays = new Set([1, 3, 5, 7, 8, 9, 11, 13, 14]);
+      const cardioDays = new Set([2, 6, 10]);
+
+      const railHtml = `
+        <aside class="hidden md:flex flex-col items-center py-5 px-2.5 gap-3.5 rounded-2xl shrink-0" style="background: var(--rail-bg); color: #FFFFFF; width: 64px;">
+          <button onclick="setRail('dashboard')" title="Dashboard" class="w-10 h-10 rounded-xl flex items-center justify-center transition" style="${state.activeRail === 'dashboard' ? 'background: var(--accent); color: var(--accent-ink);' : 'color: rgba(255,255,255,0.62);'}">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          </button>
+          <button onclick="setRail('log')" title="Workouts &amp; Biometrics" class="w-10 h-10 rounded-xl flex items-center justify-center transition" style="${state.activeRail === 'log' ? 'background: var(--accent); color: var(--accent-ink);' : 'color: rgba(255,255,255,0.62);'}">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          </button>
+          <button onclick="openDrawer()" title="Ask WB2 Conversation" class="w-10 h-10 rounded-xl flex items-center justify-center transition" style="color: rgba(255,255,255,0.62);">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </button>
+          <button onclick="openExport()" title="Export Excel" class="w-10 h-10 rounded-xl flex items-center justify-center transition" style="color: rgba(255,255,255,0.62);">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </button>
+          <button onclick="openSettings()" title="Local Targets &amp; Settings" class="mt-auto w-10 h-10 rounded-xl flex items-center justify-center transition" style="color: rgba(255,255,255,0.62);">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </aside>
+      `;
+
+      const centerHtml = state.activeRail === 'log' ? `
+        <div class="xl:col-span-8 space-y-5 min-w-0">
+          <div class="surface p-6 space-y-5">
+            <div class="flex items-center justify-between">
+              <div>
+                <h1 class="display-type text-3xl">Workouts &amp; Biometrics</h1>
+                <p class="text-xs muted mt-1">Secondary Google Health vitals + full expandable Fitbod Workout log</p>
+              </div>
+              <button onclick="setRail('dashboard')" class="btn-outline px-3 py-1.5 rounded-xl text-xs">← Back to Cockpit</button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 pb-5 border-b border-line">
+              <div><div class="text-xs muted">SpO2 (Sleep)</div><div class="stat-num text-3xl mt-1">97.4%</div></div>
+              <div><div class="text-xs muted">Resp Rate</div><div class="stat-num text-3xl mt-1">14.2</div></div>
+              <div><div class="text-xs muted">Skin Temp Dev.</div><div class="stat-num text-3xl mt-1">+0.1°F</div></div>
+              <div><div class="text-xs muted">Cardio VO2 Max</div><div class="stat-num text-3xl mt-1">48.5</div></div>
+            </div>
+            <div class="space-y-2.5">${buildTimelineHtml()}</div>
+          </div>
+        </div>
+      ` : `
+        <div class="xl:col-span-8 space-y-5 min-w-0">
+          <!-- TOP ROW: Pulse Cockpit 3-Ring Inverted Hero + 2x2 Daily Target Tiles -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div class="lg:col-span-7 invert-block p-6 flex flex-col justify-between gap-5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="text-xs font-semibold opacity-70">${d.kicker}</div>
+                  <div class="text-sm font-extrabold mt-0.5">Training &amp; Recovery Overview</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full text-xs font-extrabold" style="background:var(--accent);color:var(--accent-ink);">Score ${d.strength} (${d.strengthDelta})</span>
+              </div>
+              <div class="text-center space-y-1">
+                <div class="text-xs opacity-70">Fitbod Total Volume · Weight ${fmtWeightDelta(d.weightDeltaLbs)}</div>
+                <div class="stat-num text-4xl sm:text-5xl">${fmtVol(d.volumeLbs)}</div>
+              </div>
+              <div class="grid grid-cols-3 gap-3 pt-1 justify-items-center">
+                <div class="flex flex-col items-center gap-1.5">${buildRingSvg(d.workoutsDone / state.targets.workouts, `${d.workoutsDone}/${state.targets.workouts}`, 'var(--accent)', 74)}<span class="text-[11px] opacity-75">Workouts</span></div>
+                <div class="flex flex-col items-center gap-1.5">${buildRingSvg(d.stepsAvg / state.targets.steps, '98%', 'var(--accent-2)', 74)}<span class="text-[11px] opacity-75">Steps Goal</span></div>
+                <div class="flex flex-col items-center gap-1.5">${buildRingSvg(d.azm / state.targets.azm, '100%', '#22C55E', 74)}<span class="text-[11px] opacity-75">AZM Goal</span></div>
+              </div>
+            </div>
+
+            <div class="lg:col-span-5 grid grid-cols-2 gap-3.5">
+              <div class="surface p-4 flex flex-col justify-between">
+                <div class="flex items-center justify-between"><span class="text-xs font-bold">Sleep</span><span class="w-7 h-7 rounded-full flex items-center justify-center text-xs" style="background:var(--accent-soft);color:var(--accent);">☾</span></div>
+                <div class="mt-3"><div class="text-[11px] muted">${d.sleepEff} · Target ${state.targets.sleep}h</div><div class="stat-num text-2xl mt-1">${d.sleep}</div></div>
+              </div>
+              <div class="surface p-4 flex flex-col justify-between">
+                <div class="flex items-center justify-between"><span class="text-xs font-bold">HRV / RHR</span><span class="w-7 h-7 rounded-full flex items-center justify-center text-xs" style="background:var(--ok-soft);color:var(--ok);">♥</span></div>
+                <div class="mt-3"><div class="text-[11px] muted">Both in personal range</div><div class="stat-num text-2xl mt-1">${d.hrv}<span class="text-xs muted"> / ${d.rhr}</span></div></div>
+              </div>
+              <div class="surface p-4 flex flex-col justify-between">
+                <div class="flex items-center justify-between"><span class="text-xs font-bold">Weight</span><span class="w-7 h-7 rounded-full flex items-center justify-center text-xs" style="background:var(--accent-2-soft);color:var(--accent-2);">⚖</span></div>
+                <div class="mt-3"><div class="text-[11px] muted">${d.bf}% Body Fat</div><div class="stat-num text-2xl mt-1">${fmtWeight(d.weightLbs)}</div></div>
+              </div>
+              <div class="surface p-4 flex flex-col justify-between">
+                <div class="flex items-center justify-between"><span class="text-xs font-bold">Calories</span><span class="w-7 h-7 rounded-full flex items-center justify-center text-xs" style="background:var(--accent-soft);color:var(--accent);">⚡</span></div>
+                <div class="mt-3"><div class="text-[11px] muted">780 active kcal</div><div class="stat-num text-2xl mt-1">${d.cals.toLocaleString()}</div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- MIDDLE ROW: Icon Rail + Wave Smooth Dual-Wave Chart -->
+          <div class="surface p-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div>
+                <h2 class="text-sm font-extrabold">Workout Volume &amp; HRV Recovery Wave</h2>
+                <p class="text-xs muted">Cross-source trend combining Fitbod lifting volume with Google Health HRV</p>
+              </div>
+              <div class="flex items-center gap-3 text-xs muted">
+                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:var(--accent);"></span>Fitbod Volume</span>
+                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:var(--accent-2);"></span>HRV (ms)</span>
+              </div>
+            </div>
+            ${buildWaveSvg(d)}
+          </div>
+
+          <!-- BOTTOM ROW: Pulse Cockpit 3 Bold Color-Blocked Focus Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="accent-block p-5 flex flex-col justify-between min-h-[156px]">
+              <div>
+                <div class="text-base font-black leading-tight">Bench Press PR</div>
+                <p class="text-xs opacity-85 mt-1.5 num">${fmtWeight(225)} × 5 (${fmtWeightDelta(10)}) logged in Upper Push.</p>
+              </div>
+              <div class="flex items-center justify-between pt-3">
+                <span class="text-xs font-bold">Fitbod PRs</span>
+                <button onclick="askBenchmark(2); openDrawer();" class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm" style="background:rgba(0,0,0,0.16);">→</button>
+              </div>
+            </div>
+
+            <div class="surface p-5 flex flex-col justify-between min-h-[156px]">
+              <div>
+                <div class="text-base font-black leading-tight">Legs Under-Hit</div>
+                <p class="text-xs muted mt-1.5">6 sets (54%) vs 18 sets Upper Push. One Lower-body Workout closes 5/5.</p>
+              </div>
+              <div class="flex items-center justify-between pt-3">
+                <span class="text-xs font-bold" style="color:var(--danger);">Muscle Balance</span>
+                <button onclick="askBenchmark(3); openDrawer();" class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm" style="background:var(--accent);color:var(--accent-ink);">→</button>
+              </div>
+            </div>
+
+            <div class="invert-block p-5 flex flex-col justify-between min-h-[156px]">
+              <div>
+                <div class="text-base font-black leading-tight">Recovery In Range</div>
+                <p class="text-xs opacity-75 mt-1.5">HRV ${d.hrv} ms (54–72) &amp; RHR ${d.rhr} bpm (52–58). Ready to push.</p>
+              </div>
+              <div class="flex items-center justify-between pt-3">
+                <span class="text-xs font-bold" style="color:var(--accent);">Google Health</span>
+                <button onclick="askBenchmark(1); openDrawer();" class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm" style="background:var(--accent);color:var(--accent-ink);">→</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- RECENT WORKOUTS & ACTIVITIES FEED -->
+          <div class="surface p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-extrabold">Recent Workouts &amp; Activities</h3>
+              <button onclick="setRail('log')" class="text-xs font-bold hover:underline" style="color:var(--accent);">Full Biometrics →</button>
+            </div>
+            <div class="space-y-2">${buildTimelineHtml()}</div>
+          </div>
+        </div>
+      `;
+
+      const rightRailHtml = `
+        <div class="xl:col-span-4 space-y-5 min-w-0">
+          <!-- Attendance Calendar (from Icon Rail + Wave) -->
+          <div class="surface p-5 space-y-3.5">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-sm font-extrabold">Training Attendance</h3>
+                <p class="text-[11px] muted">Fitbod Workouts vs. Google Health Activities</p>
+              </div>
+              <span class="text-xs font-bold muted">Dec 2026</span>
+            </div>
+            <div class="grid grid-cols-7 gap-1 text-center text-[11px] num">
+              ${['S','M','T','W','T','F','S'].map(x => `<span class="muted font-bold py-1">${x}</span>`).join('')}
+              ${calDays.map(day => {
+                let st = '';
+                if (hitDays.has(day)) st = 'background:var(--accent);color:var(--accent-ink);font-weight:800;';
+                else if (cardioDays.has(day)) st = 'background:var(--accent-2);color:var(--accent-2-ink);font-weight:800;';
+                return `<span class="w-7 h-7 mx-auto rounded-full flex items-center justify-center" style="${st}">${day}</span>`;
+              }).join('')}
+            </div>
+            <div class="flex items-center gap-4 pt-2 border-t border-line text-[11px] muted">
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:var(--accent);"></span>Fitbod Workout</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full" style="background:var(--accent-2);"></span>Cardio Activity</span>
+            </div>
+          </div>
+
+          <!-- Muscle Load Analysis (from Pulse Cockpit) -->
+          <div class="surface p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-extrabold">Muscle Load Analysis</h3>
+              <span class="text-xs muted">Current Week</span>
+            </div>
+            <div class="space-y-2.5">
+              ${MUSCLE_BALANCE.map(m => `
+                <div class="space-y-1">
+                  <div class="flex justify-between text-xs"><span class="font-medium">${m.group}</span><strong class="num">${m.pct}%</strong></div>
+                  <div class="h-2 rounded-full overflow-hidden" style="background:var(--bg-elev-2);"><div class="h-full rounded-full" style="width:${m.pct}%;background:${m.neglected ? 'var(--danger)' : 'var(--accent)'};"></div></div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Docked Compact Ask WB2 -->
+          ${buildAskHtml(false)}
+        </div>
+      `;
+
+      document.getElementById('app-stage').innerHTML = `
+        <div class="flex gap-5 items-stretch">
+          ${railHtml}
+          <div class="flex-1 grid grid-cols-1 xl:grid-cols-12 gap-5 min-w-0">
+            ${centerHtml}
+            ${rightRailHtml}
+          </div>
+        </div>
+      `;
+
+      if (!document.getElementById('overlay-drawer-wrap').classList.contains('hidden')) {
+        document.getElementById('overlay-drawer-body').innerHTML = buildAskHtml(true);
+      }
+    }
+
+    // =========================================================================
+    // 6. INTERACTIONS
+    // =========================================================================
+    function setTheme(k) { state.themeKey = k; applyTheme(); renderAll(); }
+    function setMode(m) { state.mode = m; applyTheme(); renderAll(); }
+    function setRail(r) { state.activeRail = r; renderAll(); }
+    function toggleWorkout(id) { state.expandedWorkouts[id] = !state.expandedWorkouts[id]; renderAll(); }
+    function toggleNoLlm() {
+      state.noLlm = !state.noLlm;
+      document.getElementById('label-nollm').textContent = state.noLlm ? 'No-LLM Mode' : 'AI Connected';
+      document.getElementById('dot-nollm').style.background = state.noLlm ? 'var(--ink-muted)' : 'var(--ok)';
+      renderAll();
+    }
+    function toggleOauth() {
+      state.oauthExpired = !state.oauthExpired;
+      document.getElementById('oauth-banner').classList.toggle('hidden', !state.oauthExpired);
+      document.getElementById('label-oauth').textContent = state.oauthExpired ? 'OAuth Expired' : 'OAuth Healthy';
+      document.getElementById('dot-oauth').style.background = state.oauthExpired ? 'var(--danger)' : 'var(--ok)';
+      document.getElementById('gh-dot').style.background = state.oauthExpired ? 'var(--danger)' : 'var(--ok)';
+      document.getElementById('gh-age').textContent = state.oauthExpired ? '6h (expired)' : '4m';
+    }
+    function askBenchmark(i) {
+      const bq = BENCHMARK_QUESTIONS[i];
+      state.messages.push({ role: 'user', text: bq.q });
+      state.messages.push({ role: 'assistant', text: bq.a, citations: ['Fitbod MCP (cache)', 'Google Health API v4'] });
+      renderAll();
+    }
+    function handleAskSubmit(e) {
+      e.preventDefault();
+      const inp = e.target.querySelector('input');
+      const v = inp.value.trim();
+      if (!v) return;
+      const d = RANGE_DATA[state.range];
+      state.messages.push({ role: 'user', text: v });
+      state.messages.push({ role: 'assistant', text: `From your ${state.range} cache: ${d.workoutsDone} Fitbod Workouts (${fmtVol(d.volumeLbs)}), Sleep ${d.sleep}, HRV ${d.hrv} ms, RHR ${d.rhr} bpm, Strength Score ${d.strength}.`, citations: [`Range: ${state.range}`, 'Local Cache'] });
+      inp.value = '';
+      renderAll();
+    }
+    function clearConversation() {
+      state.messages = [{ role: 'assistant', text: 'Started a fresh Conversation. Pick a benchmark prompt above or ask anything across Fitbod Workouts and Google Health Metrics.' }];
+      renderAll();
+    }
+    function openDrawer() {
+      document.getElementById('overlay-drawer-body').innerHTML = buildAskHtml(true);
+      document.getElementById('overlay-drawer-wrap').classList.remove('hidden');
+    }
+    function closeDrawer() { document.getElementById('overlay-drawer-wrap').classList.add('hidden'); }
+    function openExport() { const m = document.getElementById('modal-export'); m.classList.remove('hidden'); m.classList.add('flex'); }
+    function openSettings() { const m = document.getElementById('modal-settings'); m.classList.remove('hidden'); m.classList.add('flex'); }
+    function closeModals() {
+      ['modal-export', 'modal-settings'].forEach(id => {
+        const el = document.getElementById(id); el.classList.add('hidden'); el.classList.remove('flex');
+      });
+    }
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.classList.remove('hidden');
+      clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.add('hidden'), 2400);
+    }
+
+    document.getElementById('theme-mint-gold').addEventListener('click', () => setTheme('mint-gold'));
+    document.getElementById('theme-gold-black').addEventListener('click', () => setTheme('gold-black'));
+    document.getElementById('mode-dark').addEventListener('click', () => setMode('dark'));
+    document.getElementById('mode-light').addEventListener('click', () => setMode('light'));
+    document.querySelectorAll('.range-btn').forEach(b => b.addEventListener('click', () => { state.range = b.dataset.range; renderAll(); }));
+    document.getElementById('toggle-nollm').addEventListener('click', toggleNoLlm);
+    document.getElementById('toggle-oauth').addEventListener('click', toggleOauth);
+    document.getElementById('btn-reconnect-gh').addEventListener('click', () => { toggleOauth(); showToast('Google Health OAuth reconnected'); });
+    document.getElementById('toggle-units').addEventListener('click', () => {
+      state.units = state.units === 'imperial' ? 'metric' : 'imperial';
+      document.getElementById('toggle-units').textContent = state.units === 'imperial' ? 'Imperial (lbs/mi)' : 'Metric (kg/km)';
+      renderAll();
+    });
+    document.getElementById('btn-sync').addEventListener('click', () => {
+      const l = document.getElementById('btn-sync-label'); l.textContent = 'Syncing...';
+      setTimeout(() => { l.textContent = 'Sync'; document.getElementById('fitbod-age').textContent = 'now'; if (!state.oauthExpired) document.getElementById('gh-age').textContent = 'now'; showToast('Synced Fitbod MCP & Google Health cache'); }, 400);
+    });
+    document.getElementById('btn-export').addEventListener('click', openExport);
+    document.getElementById('confirm-export').addEventListener('click', () => { closeModals(); showToast(`Exported wb2-${state.range.toLowerCase()}.xlsx`); });
+    document.getElementById('save-settings').addEventListener('click', () => {
+      state.targets.workouts = Number(document.getElementById('input-target-workouts').value) || 5;
+      state.targets.steps = Number(document.getElementById('input-target-steps').value) || 10000;
+      state.targets.sleep = Number(document.getElementById('input-target-sleep').value) || 8;
+      state.targets.azm = Number(document.getElementById('input-target-azm').value) || 150;
+      closeModals(); renderAll(); showToast('Saved local targets');
+    });
+
+    applyTheme();
+    renderAll();
+  </script>
+</body>
+</html>
