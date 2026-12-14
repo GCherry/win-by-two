@@ -1,0 +1,16 @@
+{
+  "client_id": "https://gcherry.github.io/win-by-two/oauth-client.json",
+  "client_name": "Win By Two (WB2)",
+  "client_uri": "https://github.com/GCherry/win-by-two",
+  "redirect_uris": [
+    "http://127.0.0.1:8765/auth/fitbod/callback"
+  ],
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none"
+}
