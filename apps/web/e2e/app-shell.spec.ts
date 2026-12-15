@@ -26,6 +26,7 @@ test.describe('WB2 App Shell Happy Path', () => {
       await page.screenshot({
         path: path.join(screenshotDir, 'wb2_mint_gold_dark.png'),
         fullPage: false,
+        animations: 'disabled',
       });
     }
   });
@@ -49,6 +50,7 @@ test.describe('WB2 App Shell Happy Path', () => {
       await page.screenshot({
         path: path.join(screenshotDir, 'wb2_gold_black_light.png'),
         fullPage: false,
+        animations: 'disabled',
       });
     }
   });
