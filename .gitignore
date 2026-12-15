@@ -41,4 +41,6 @@ dist/
 .vite/
 coverage/
 *.tsbuildinfo
+playwright-report/
+test-results/
 

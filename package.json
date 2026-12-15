@@ -11,7 +11,8 @@
     "build": "pnpm --filter @wb2/core build && pnpm --filter @wb2/server build && pnpm --filter @wb2/web build",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
-    "test": "pnpm -r test"
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter @wb2/web test:e2e"
   },
   "devDependencies": {
     "@eslint/js": "^9.24.0",
