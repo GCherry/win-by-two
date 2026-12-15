@@ -1,0 +1,154 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root,
+[data-palette="mint-gold-black"][data-theme="dark"] {
+  color-scheme: dark;
+  --wb2-bg: #050606;
+  --wb2-surface: #101312;
+  --wb2-surface-2: #181e1c;
+  --wb2-rail-bg: #000000;
+  --wb2-invert-bg: #000000;
+  --wb2-invert-ink: #ffffff;
+  --wb2-ink: #f8fafc;
+  --wb2-muted: #95a59f;
+  --wb2-line: rgba(248, 250, 252, 0.12);
+  --wb2-line-strong: rgba(248, 250, 252, 0.24);
+  --wb2-accent: #2ee59d;
+  --wb2-accent-ink: #04120c;
+  --wb2-accent-2: #facc15;
+  --wb2-accent-2-ink: #141002;
+  --wb2-accent-soft: rgba(46, 229, 157, 0.18);
+  --wb2-accent-2-soft: rgba(250, 204, 21, 0.18);
+  --wb2-ok: #22c55e;
+  --wb2-ok-soft: rgba(34, 197, 94, 0.16);
+  --wb2-danger: #f43f5e;
+  --wb2-danger-soft: rgba(244, 63, 94, 0.16);
+}
+
+[data-palette="mint-gold-black"][data-theme="light"] {
+  color-scheme: light;
+  --wb2-bg: #f3f8f5;
+  --wb2-surface: #ffffff;
+  --wb2-surface-2: #e6f1ec;
+  --wb2-rail-bg: #050606;
+  --wb2-invert-bg: #050606;
+  --wb2-invert-ink: #ffffff;
+  --wb2-ink: #070b09;
+  --wb2-muted: #4b5e57;
+  --wb2-line: rgba(7, 11, 9, 0.11);
+  --wb2-line-strong: rgba(7, 11, 9, 0.24);
+  --wb2-accent: #059669;
+  --wb2-accent-ink: #ffffff;
+  --wb2-accent-2: #ca8a04;
+  --wb2-accent-2-ink: #ffffff;
+  --wb2-accent-soft: rgba(5, 150, 105, 0.14);
+  --wb2-accent-2-soft: rgba(202, 138, 4, 0.16);
+}
+
+[data-palette="gold-black-white"][data-theme="dark"] {
+  color-scheme: dark;
+  --wb2-bg: #050505;
+  --wb2-surface: #111111;
+  --wb2-surface-2: #1c1c1c;
+  --wb2-rail-bg: #000000;
+  --wb2-invert-bg: #000000;
+  --wb2-invert-ink: #ffffff;
+  --wb2-ink: #ffffff;
+  --wb2-muted: #a3a3a3;
+  --wb2-line: rgba(255, 255, 255, 0.13);
+  --wb2-line-strong: rgba(255, 255, 255, 0.26);
+  --wb2-accent: #facc15;
+  --wb2-accent-ink: #050505;
+  --wb2-accent-2: #ffffff;
+  --wb2-accent-2-ink: #050505;
+  --wb2-accent-soft: rgba(250, 204, 21, 0.18);
+  --wb2-accent-2-soft: rgba(255, 255, 255, 0.12);
+}
+
+[data-palette="gold-black-white"][data-theme="light"] {
+  color-scheme: light;
+  --wb2-bg: #f7f7f7;
+  --wb2-surface: #ffffff;
+  --wb2-surface-2: #ebebeb;
+  --wb2-rail-bg: #050505;
+  --wb2-invert-bg: #050505;
+  --wb2-invert-ink: #ffffff;
+  --wb2-ink: #050505;
+  --wb2-muted: #525252;
+  --wb2-line: rgba(5, 5, 5, 0.12);
+  --wb2-line-strong: rgba(5, 5, 5, 0.26);
+  --wb2-accent: #d4a017;
+  --wb2-accent-ink: #ffffff;
+  --wb2-accent-2: #050505;
+  --wb2-accent-2-ink: #ffffff;
+  --wb2-accent-soft: rgba(212, 160, 23, 0.18);
+  --wb2-accent-2-soft: rgba(5, 5, 5, 0.09);
+}
+
+@theme inline {
+  --color-bg: var(--wb2-bg);
+  --color-surface: var(--wb2-surface);
+  --color-surface-2: var(--wb2-surface-2);
+  --color-rail: var(--wb2-rail-bg);
+  --color-invert: var(--wb2-invert-bg);
+  --color-invert-ink: var(--wb2-invert-ink);
+  --color-ink: var(--wb2-ink);
+  --color-muted: var(--wb2-muted);
+  --color-line: var(--wb2-line);
+  --color-line-strong: var(--wb2-line-strong);
+  --color-accent: var(--wb2-accent);
+  --color-accent-ink: var(--wb2-accent-ink);
+  --color-accent-2: var(--wb2-accent-2);
+  --color-accent-2-ink: var(--wb2-accent-2-ink);
+  --color-accent-soft: var(--wb2-accent-soft);
+  --color-accent-2-soft: var(--wb2-accent-2-soft);
+  --color-ok: var(--wb2-ok);
+  --color-danger: var(--wb2-danger);
+}
+
+html,
+body {
+  background-color: var(--wb2-bg);
+  color: var(--wb2-ink);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.display-type {
+  font-family: "Arial Narrow", "Impact", "Helvetica Neue", -apple-system, sans-serif;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  line-height: 0.96;
+  text-transform: uppercase;
+}
+
+.stat-num {
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+:where(a:any-link, button, [tabindex]):focus-visible {
+  outline: 3px solid var(--wb2-accent);
+  outline-offset: 2px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
