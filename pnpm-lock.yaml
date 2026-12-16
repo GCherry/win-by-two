@@ -34,7 +34,7 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: ^1.14.1
-        version: 1.19.19(hono@4.13.27)
+        version: 1.19.19(hono@5.0.2)
       '@wb2/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -45,8 +45,8 @@ importers:
         specifier: ^0.45.4
         version: 0.45.4(@types/better-sqlite3@9.6.0)(better-sqlite3@13.2.0)
       hono:
-        specifier: ^4.7.7
-        version: 4.13.27
+        specifier: ^5.0.2
+        version: 5.0.2
     devDependencies:
       '@types/better-sqlite3':
         specifier: ^9.6.0
@@ -1752,9 +1752,9 @@ packages:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
     engines: {node: '>=8'}
 
-  hono@4.13.27:
-    resolution: {integrity: sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==}
-    engines: {node: '>=16.9.0'}
+  hono@5.0.2:
+    resolution: {integrity: sha512-vaAqPgcBs82Oe037YZbFX8gzufCZ6iUQWuRRbAdOI1Gw2CWXaJ0Ytdi0BAFyiKfMn6t7HimkOWtpldE9ne547w==}
+    engines: {node: '>=22.12.0'}
 
   html-encoding-sniffer@4.0.0:
     resolution: {integrity: sha512-Y22oTqIU4uuPgEemfz7NDJz6OeKf12Lsu+QC+s3BVpda64lTiMYCyGwg5ki4vFxkMwQdeZDl2adZoqUgdFuTgQ==}
@@ -2899,9 +2899,9 @@ snapshots:
       '@eslint/core': 0.17.0
       levn: 0.4.1
 
-  '@hono/node-server@1.19.19(hono@4.13.27)':
+  '@hono/node-server@1.19.19(hono@5.0.2)':
     dependencies:
-      hono: 4.13.27
+      hono: 5.0.2
 
   '@humanfs/core@0.19.2':
     dependencies:
@@ -3791,7 +3791,7 @@ snapshots:
 
   has-flag@4.0.0: {}
 
-  hono@4.13.27: {}
+  hono@5.0.2: {}
 
   html-encoding-sniffer@4.0.0:
     dependencies:
