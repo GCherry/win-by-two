@@ -107,7 +107,7 @@ jobs:
         run: pnpm --filter @wb2/web exec playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests
-        run: pnpm test:e2e -- --reporter=list,html
+        run: pnpm --filter @wb2/web exec playwright test --reporter=list,html
 
       - name: Upload Playwright report & traces on failure
         if: failure()
