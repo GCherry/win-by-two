@@ -14,6 +14,7 @@ import {
   formatCalories,
   formatDistance,
   formatDuration,
+  formatSleepHours,
   formatTimeRangeLabel,
   formatWeight,
   hoursToSleepSec,
@@ -42,6 +43,8 @@ describe('@wb2/core formatters', () => {
     expect(displayWeightToKg(80, 'metric')).toBe(80);
     expect(sleepSecToHours(28800)).toBe(8);
     expect(hoursToSleepSec(7.5)).toBe(27000);
+    expect(formatSleepHours(28800)).toBe('8.0h');
+    expect(formatSleepHours(27000)).toBe('7.5h');
     expect(formatBodyFat(15.25)).toBe('15.3%');
     expect(formatCalories(2450)).toBe('2,450 kcal');
   });

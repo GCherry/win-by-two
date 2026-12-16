@@ -117,7 +117,7 @@ function TargetsForm({
       if (weightKg < 20 || weightKg > 350) {
         setValidationError(
           settings.unitSystem === 'imperial'
-            ? 'Target weight must be between 44 and 770 lb.'
+            ? 'Target weight must be between 44.1 and 771.6 lb.'
             : 'Target weight must be between 20 and 350 kg.',
         );
         return;

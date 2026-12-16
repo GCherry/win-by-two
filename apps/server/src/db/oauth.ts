@@ -58,6 +58,18 @@ export function upsertOAuthToken(
 ): OAuthTokenRecord {
   const now = new Date().toISOString();
   return db.transaction((tx) => {
+    const updateSet: Partial<typeof oauthTokens.$inferInsert> = {
+      accessToken: input.accessToken,
+      tokenType: input.tokenType ?? 'Bearer',
+      scope: input.scope ?? null,
+      expiresAt: input.expiresAt ?? null,
+      refreshTokenExpiresAt: input.refreshTokenExpiresAt ?? null,
+      updatedAt: now,
+    };
+    if (input.refreshToken !== undefined) {
+      updateSet.refreshToken = input.refreshToken;
+    }
+
     tx.insert(oauthTokens)
       .values({
         source: input.source,
@@ -71,15 +83,7 @@ export function upsertOAuthToken(
       })
       .onConflictDoUpdate({
         target: oauthTokens.source,
-        set: {
-          accessToken: input.accessToken,
-          refreshToken: input.refreshToken ?? null,
-          tokenType: input.tokenType ?? 'Bearer',
-          scope: input.scope ?? null,
-          expiresAt: input.expiresAt ?? null,
-          refreshTokenExpiresAt: input.refreshTokenExpiresAt ?? null,
-          updatedAt: now,
-        },
+        set: updateSet,
       })
       .run();
 

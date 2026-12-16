@@ -39,7 +39,12 @@ export function createDb(explicitPath?: string): Wb2DbHandle {
   sqlite.pragma('foreign_keys = ON');
 
   const db = drizzle(sqlite, { schema });
-  migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+  try {
+    migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+  } catch (err) {
+    sqlite.close();
+    throw err;
+  }
 
   return {
     db,

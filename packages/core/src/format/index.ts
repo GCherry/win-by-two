@@ -61,6 +61,10 @@ export function formatCalories(kcal: number): string {
   return `${Math.round(kcal).toLocaleString('en-US')} kcal`;
 }
 
+export function formatSleepHours(sleepSec: number): string {
+  return `${sleepSecToHours(sleepSec).toFixed(1)}h`;
+}
+
 export function formatDuration(durationSec: number): string {
   const totalMinutes = Math.max(0, Math.round(durationSec / 60));
   const hours = Math.floor(totalMinutes / 60);

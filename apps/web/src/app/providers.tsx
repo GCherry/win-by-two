@@ -64,7 +64,7 @@ export function createTestQueryClient(): QueryClient {
 }
 
 function normalizeSettings(candidate?: Partial<AppSettings> | null): AppSettings {
-  const defaults = getDefaultAppSettings();
+  const defaults = getDefaultAppSettings('');
   if (!candidate) {
     return defaults;
   }
@@ -94,7 +94,7 @@ function mergeSettings(
       ...current.targets,
       ...(patch.targets ?? {}),
     },
-    updatedAt: new Date().toISOString(),
+    updatedAt: current.updatedAt,
   };
 }
 
@@ -118,8 +118,10 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
       queryClient.setQueryData(wb2Keys.settings(), normalizeSettings(updated));
     },
     onError: (_error, _input, context) => {
-      if (context?.prev) {
+      if (context?.prev !== undefined) {
         queryClient.setQueryData(wb2Keys.settings(), context.prev);
+      } else {
+        queryClient.removeQueries({ queryKey: wb2Keys.settings(), exact: true });
       }
     },
   });
@@ -140,9 +142,6 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
   }, [palette, mode]);
 
   const applyPatch = (patch: UpdateAppSettingsInput) => {
-    void queryClient.cancelQueries({ queryKey: wb2Keys.settings() });
-    const optimistic = mergeSettings(settings, patch);
-    queryClient.setQueryData(wb2Keys.settings(), optimistic);
     mutation.mutate(patch);
   };
 

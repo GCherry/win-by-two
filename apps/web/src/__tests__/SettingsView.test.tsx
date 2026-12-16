@@ -145,4 +145,55 @@ describe('SettingsView', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/Daily steps must be a whole number/i);
     expect(backend.putBodies).toHaveLength(0);
   });
+
+  it('retains user draft and shows error alert when PUT /api/settings fails', async () => {
+    const hydratedSettings: AppSettings = {
+      ...getDefaultAppSettings('2026-12-15T12:00:00.000Z'),
+      targets: {
+        ...getDefaultAppSettings('2026-12-15T12:00:00.000Z').targets,
+        dailySteps: 9500,
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input === '/api/settings' && init?.method === 'PUT') {
+          return new Response(JSON.stringify({ error: 'Disk full' }), { status: 500 });
+        }
+        if (input === '/api/settings') {
+          return new Response(JSON.stringify(hydratedSettings), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            status: 'ok',
+            service: 'wb2-server',
+            version: '0.1.0',
+            timestamp: '2026-12-15T12:00:00.000Z',
+            sources: [],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const queryClient = createTestQueryClient();
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Daily Steps/i)).toHaveValue(9500);
+    });
+
+    fireEvent.change(screen.getByLabelText(/Daily Steps/i), { target: { value: '14000' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Targets/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/WB2 API request failed \(500\)/i);
+    });
+    expect(screen.getByLabelText(/Daily Steps/i)).toHaveValue(14000);
+  });
 });
