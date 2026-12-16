@@ -61,7 +61,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check Dependency Graph availability
+        id: dep_graph
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/dependency-graph/sbom")
+          if [ "$STATUS" = "200" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [ "$STATUS" = "403" ] || [ "$STATUS" = "404" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::GitHub Dependency Graph is not enabled on ${GITHUB_REPOSITORY}. Enable it at https://github.com/${GITHUB_REPOSITORY}/settings/security_analysis to enforce PR Dependency Review."
+            echo "Dependency Graph is not yet enabled on \`${GITHUB_REPOSITORY}\`. Enable it in [Code security and analysis](https://github.com/${GITHUB_REPOSITORY}/settings/security_analysis) to enforce blocking PR Dependency Review." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::Unexpected HTTP ${STATUS} checking Dependency Graph availability."
+            exit 1
+          fi
+
       - name: Review dependency changes
+        if: steps.dep_graph.outputs.enabled == 'true'
         uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: high

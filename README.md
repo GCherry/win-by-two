@@ -26,7 +26,7 @@ GitHub Actions workflows live in `.github/workflows/` and run on Node.js `22` wi
   - `E2E Tests (Playwright)` — `pnpm test:e2e` against the local dev server in headless Chromium (uploads Playwright reports/traces on failure)
 - **Security (`.github/workflows/security.yml`):** Runs on pull requests, pushes to `main`, and every Monday at `08:00 UTC`.
   - `Dependency Audit` — `pnpm audit --prod --audit-level=high` (blocking) plus full workspace advisory summary
-  - `PR Dependency Review` — `actions/dependency-review-action` (`fail-on-severity: high`) on pull requests
+  - `PR Dependency Review` — `actions/dependency-review-action` (`fail-on-severity: high`) on pull requests (automatically enforced once **Dependency graph** is enabled in GitHub **Settings → Code security and analysis**)
   - `CodeQL SAST (JavaScript / TypeScript)` — static security analysis (`security-extended`)
   - `Secret Scan (Gitleaks)` — full-history secret detection to guard `.env`, `client_secret.json`, OAuth tokens, and personal health exports
 - **Dependabot (`.github/dependabot.yml`):** Weekly grouped updates for workspace `npm` packages and `github-actions`.
