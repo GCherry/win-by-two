@@ -115,14 +115,14 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 - **`pnpm lint`:** `eslint .` — exit `0`.
 - **`pnpm typecheck`:** `pnpm -r typecheck` (`@wb2/core`, `@wb2/server`, `@wb2/web`) — exit `0`.
 - **`pnpm build`:** `@wb2/core`, `@wb2/server`, `@wb2/web` (`vite build` 4.77s) — exit `0`.
-- **`pnpm test`:** Vitest across all 3 packages — exit `0` (6/6 test files, 23/23 tests passed: `@wb2/core` 7/7, `@wb2/server` 9/9, `@wb2/web` 7/7).
+- **`pnpm test` (clean checkout):** After deleting `dist/` and `*.tsbuildinfo`, ran `pnpm --filter @wb2/core build && pnpm test` — exit `0` (6/6 test files, 23/23 tests passed: `@wb2/core` 7/7, `@wb2/server` 9/9, `@wb2/web` 7/7).
 - **`pnpm audit --prod --audit-level=high`:** exit `0` (0 high/critical; 1 moderate). Note: full `pnpm audit --audit-level=high` reports 2 critical dev-only advisories in `vitest@3.2.7 > tinypool@1.1.1`; `security.yml` enforces `--prod --audit-level=high` as blocking and prints full dev+prod audit output to `$GITHUB_STEP_SUMMARY` while Dependabot manages devDependency upgrades.
 - **Release bundle packaging (`tar -czf`):** Verified all bundle paths (`packages/core/dist`, `apps/server/dist`, `apps/server/drizzle`, `apps/web/dist`, root manifests) pack cleanly into a `157K` tarball — exit `0`.
 - **CI-deferred live verification:** `pnpm test:e2e` (Playwright Chromium), `actions/dependency-review-action`, CodeQL (`javascript-typescript`), and `gitleaks/gitleaks-action` will be verified live on the GitHub PR before merge.
 
 #### Phase Summary
 
-Authored `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.github/workflows/release.yml`, `.github/dependabot.yml`, and the `## CI/CD & Quality Gates` section in `README.md`. All YAML parsing, lint, typecheck, build, unit/integration test, production audit, and release packaging checks passed locally.
+Authored `.github/workflows/ci.yml`, `.github/workflows/security.yml`, `.github/workflows/release.yml`, `.github/dependabot.yml`, and the `## CI/CD & Quality Gates` section in `README.md`. Following Reviewer Round 1 feedback, added `pnpm --filter @wb2/core build` to `ci.yml`'s `test` and `e2e` jobs, enabled `--reporter=list,html` (`PLAYWRIGHT_HTML_OPEN: never`) for Playwright failure reports, and moved `archive_name` interpolations in `release.yml` to step `env:` variables. All YAML parsing, clean-checkout tests, lint, typecheck, build, production audit, and release packaging checks passed locally.
 
 ## Final Recap
 

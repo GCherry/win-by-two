@@ -60,9 +60,11 @@ jobs:
           echo "archive_name=${ARCHIVE_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Package compiled workspace artifacts
+        env:
+          ARCHIVE_NAME: ${{ steps.meta.outputs.archive_name }}
         run: |
           mkdir -p release-dist
-          tar -czf "release-dist/${{ steps.meta.outputs.archive_name }}" \
+          tar -czf "release-dist/${ARCHIVE_NAME}" \
             package.json \
             pnpm-workspace.yaml \
             pnpm-lock.yaml \
@@ -73,7 +75,7 @@ jobs:
             apps/server/drizzle \
             apps/web/package.json \
             apps/web/dist
-          (cd release-dist && sha256sum "${{ steps.meta.outputs.archive_name }}" > "${{ steps.meta.outputs.archive_name }}.sha256")
+          (cd release-dist && sha256sum "${ARCHIVE_NAME}" > "${ARCHIVE_NAME}.sha256")
           ls -lh release-dist
 
       - name: Upload release bundle artifact
@@ -104,9 +106,10 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCHIVE_NAME: ${{ needs.verify-and-package.outputs.archive_name }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
-            "release-dist/${{ needs.verify-and-package.outputs.archive_name }}" \
-            "release-dist/${{ needs.verify-and-package.outputs.archive_name }}.sha256" \
+            "release-dist/${ARCHIVE_NAME}" \
+            "release-dist/${ARCHIVE_NAME}.sha256" \
             --title "Win By Two ${GITHUB_REF_NAME}" \
             --generate-notes

@@ -68,6 +68,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build @wb2/core
+        run: pnpm --filter @wb2/core build
+
       - name: Run Vitest suite
         run: pnpm test
 
@@ -77,6 +80,7 @@ jobs:
     timeout-minutes: 20
     env:
       CI: "true"
+      PLAYWRIGHT_HTML_OPEN: never
       WB2_DB_PATH: /tmp/wb2-e2e.sqlite
     steps:
       - name: Checkout repository
@@ -96,11 +100,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build @wb2/core
+        run: pnpm --filter @wb2/core build
+
       - name: Install Playwright Chromium
         run: pnpm --filter @wb2/web exec playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests
-        run: pnpm test:e2e
+        run: pnpm test:e2e -- --reporter=list,html
 
       - name: Upload Playwright report & traces on failure
         if: failure()
