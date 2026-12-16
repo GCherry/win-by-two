@@ -1,0 +1,85 @@
+export type UnitSystem = 'imperial' | 'metric';
+
+export type TimeRange = '7D' | '30D' | '90D' | 'YTD' | 'All';
+
+export type ThemePalette = 'mint-gold-black' | 'gold-black-white';
+
+export type ThemeMode = 'dark' | 'light';
+
+export type NavDestination =
+  | 'dashboard'
+  | 'workouts-biometrics'
+  | 'ask-wb2'
+  | 'export-excel'
+  | 'settings';
+
+export type DataSourceId = 'fitbod' | 'google-health';
+
+export type SyncConnectionState =
+  | 'connected'
+  | 'syncing'
+  | 'needs-reconnect'
+  | 'disconnected'
+  | 'error';
+
+export interface SyncSourceStatus {
+  source: DataSourceId;
+  label: string;
+  state: SyncConnectionState;
+  lastSyncedAt: string | null;
+  detail: string | null;
+}
+
+export interface HealthResponse {
+  status: 'ok';
+  service: 'wb2-server';
+  version: string;
+  timestamp: string;
+  sources: SyncSourceStatus[];
+}
+
+export interface WorkoutSet {
+  id: string;
+  workoutId: string;
+  exerciseName: string;
+  reps: number | null;
+  weightKg: number | null;
+  durationSec: number | null;
+  distanceM: number | null;
+}
+
+export interface Workout {
+  id: string;
+  startedAt: string;
+  endedAt: string;
+  durationSec: number;
+  totalVolumeKg: number;
+  muscleGroups: string[];
+}
+
+export interface Activity {
+  id: string;
+  source: DataSourceId;
+  name: string;
+  startedAt: string;
+  endedAt: string;
+  durationSec: number;
+  distanceM: number | null;
+  caloriesKcal: number | null;
+}
+
+export interface HealthMetric {
+  date: string;
+  steps: number | null;
+  activeZoneMinutes: number | null;
+  restingHeartRateBpm: number | null;
+  hrvMs: number | null;
+  bodyWeightKg: number | null;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}

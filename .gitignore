@@ -30,6 +30,17 @@ Thumbs.db
 .worktrees/
 decisions.tsv
 .audit/
-.agents/skills
+.agents/skills/*
+!.agents/skills/wb2-react/
 .claude/skills
 .cursor/skills
+
+# Dependencies & build outputs
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
