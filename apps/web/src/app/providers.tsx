@@ -1,12 +1,25 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { createWb2Client } from '@wb2/core/api';
-import { getInitialShellPreferences } from '@wb2/core/domain';
+import { getDefaultAppSettings } from '@wb2/core/domain';
+import {
+  settingsQueryOptions,
+  updateSettingsMutationOptions,
+  wb2Keys,
+} from '@wb2/core/hooks';
 import type {
+  AppSettings,
   NavDestination,
   ThemeMode,
   ThemePalette,
   TimeRange,
   UnitSystem,
+  UpdateAppSettingsInput,
 } from '@wb2/core/types';
 import { createContext, use, useEffect, useState, type ReactNode } from 'react';
 
@@ -21,6 +34,11 @@ export interface ShellContextValue {
   setUnits: (units: UnitSystem) => void;
   timeRange: TimeRange;
   setTimeRange: (range: TimeRange) => void;
+  settings: AppSettings;
+  isSettingsLoading: boolean;
+  isSavingSettings: boolean;
+  settingsError: Error | null;
+  saveSettings: (input: UpdateAppSettingsInput) => Promise<AppSettings>;
 }
 
 const ShellContext = createContext<ShellContextValue | null>(null);
@@ -45,20 +63,71 @@ export function createTestQueryClient(): QueryClient {
   });
 }
 
-export function AppProviders({
-  children,
-  queryClient,
-}: {
-  children: ReactNode;
-  queryClient?: QueryClient;
-}) {
-  const [client] = useState(() => queryClient ?? new QueryClient());
-  const [initial] = useState(() => getInitialShellPreferences());
+function normalizeSettings(candidate?: Partial<AppSettings> | null): AppSettings {
+  const defaults = getDefaultAppSettings();
+  if (!candidate) {
+    return defaults;
+  }
+  return {
+    unitSystem: candidate.unitSystem ?? defaults.unitSystem,
+    themePalette: candidate.themePalette ?? defaults.themePalette,
+    themeMode: candidate.themeMode ?? defaults.themeMode,
+    timeRange: candidate.timeRange ?? defaults.timeRange,
+    targets: {
+      ...defaults.targets,
+      ...(candidate.targets ?? {}),
+    },
+    updatedAt: candidate.updatedAt ?? defaults.updatedAt,
+  };
+}
+
+function mergeSettings(
+  current: AppSettings,
+  patch: UpdateAppSettingsInput,
+): AppSettings {
+  return {
+    unitSystem: patch.unitSystem ?? current.unitSystem,
+    themePalette: patch.themePalette ?? current.themePalette,
+    themeMode: patch.themeMode ?? current.themeMode,
+    timeRange: patch.timeRange ?? current.timeRange,
+    targets: {
+      ...current.targets,
+      ...(patch.targets ?? {}),
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function ShellStateProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [activeNav, setActiveNav] = useState<NavDestination>('dashboard');
-  const [palette, setPalette] = useState<ThemePalette>(initial.palette);
-  const [mode, setMode] = useState<ThemeMode>(initial.mode);
-  const [units, setUnits] = useState<UnitSystem>(initial.units);
-  const [timeRange, setTimeRange] = useState<TimeRange>(initial.timeRange);
+
+  const settingsQuery = useQuery(settingsQueryOptions(wb2Client));
+  const settings = normalizeSettings(settingsQuery.data);
+
+  const mutation = useMutation({
+    ...updateSettingsMutationOptions(wb2Client),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: wb2Keys.settings() });
+      const prev = queryClient.getQueryData<AppSettings>(wb2Keys.settings());
+      const optimistic = mergeSettings(normalizeSettings(prev), input);
+      queryClient.setQueryData(wb2Keys.settings(), optimistic);
+      return { prev };
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(wb2Keys.settings(), normalizeSettings(updated));
+    },
+    onError: (_error, _input, context) => {
+      if (context?.prev) {
+        queryClient.setQueryData(wb2Keys.settings(), context.prev);
+      }
+    },
+  });
+
+  const palette = settings.themePalette;
+  const mode = settings.themeMode;
+  const units = settings.unitSystem;
+  const timeRange = settings.timeRange;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -70,24 +139,55 @@ export function AppProviders({
     }
   }, [palette, mode]);
 
+  const applyPatch = (patch: UpdateAppSettingsInput) => {
+    void queryClient.cancelQueries({ queryKey: wb2Keys.settings() });
+    const optimistic = mergeSettings(settings, patch);
+    queryClient.setQueryData(wb2Keys.settings(), optimistic);
+    mutation.mutate(patch);
+  };
+
+  const saveSettings = async (input: UpdateAppSettingsInput): Promise<AppSettings> => {
+    const updated = await mutation.mutateAsync(input);
+    return normalizeSettings(updated);
+  };
+
+  return (
+    <ShellContext
+      value={{
+        activeNav,
+        setActiveNav,
+        palette,
+        setPalette: (next) => applyPatch({ themePalette: next }),
+        mode,
+        setMode: (next) => applyPatch({ themeMode: next }),
+        units,
+        setUnits: (next) => applyPatch({ unitSystem: next }),
+        timeRange,
+        setTimeRange: (next) => applyPatch({ timeRange: next }),
+        settings,
+        isSettingsLoading: settingsQuery.isLoading,
+        isSavingSettings: mutation.isPending,
+        settingsError: (mutation.error ?? settingsQuery.error) as Error | null,
+        saveSettings,
+      }}
+    >
+      {children}
+    </ShellContext>
+  );
+}
+
+export function AppProviders({
+  children,
+  queryClient,
+}: {
+  children: ReactNode;
+  queryClient?: QueryClient;
+}) {
+  const [client] = useState(() => queryClient ?? new QueryClient());
+
   return (
     <QueryClientProvider client={client}>
-      <ShellContext
-        value={{
-          activeNav,
-          setActiveNav,
-          palette,
-          setPalette,
-          mode,
-          setMode,
-          units,
-          setUnits,
-          timeRange,
-          setTimeRange,
-        }}
-      >
-        {children}
-      </ShellContext>
+      <ShellStateProvider>{children}</ShellStateProvider>
     </QueryClientProvider>
   );
 }

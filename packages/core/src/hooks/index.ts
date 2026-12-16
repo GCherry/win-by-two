@@ -1,9 +1,11 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { Wb2Client } from '../api/index.js';
+import type { UpdateAppSettingsInput } from '../types/index.js';
 
 export const wb2Keys = {
   all: ['wb2'] as const,
   health: () => [...wb2Keys.all, 'health'] as const,
+  settings: () => [...wb2Keys.all, 'settings'] as const,
 };
 
 export function healthQueryOptions(client: Wb2Client) {
@@ -13,4 +15,19 @@ export function healthQueryOptions(client: Wb2Client) {
     staleTime: 30_000,
     retry: 1,
   });
+}
+
+export function settingsQueryOptions(client: Wb2Client) {
+  return queryOptions({
+    queryKey: wb2Keys.settings(),
+    queryFn: ({ signal }) => client.getSettings({ signal }),
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function updateSettingsMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (input: UpdateAppSettingsInput) => client.updateSettings(input),
+  };
 }

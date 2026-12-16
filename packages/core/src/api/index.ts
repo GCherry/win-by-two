@@ -1,4 +1,8 @@
-import type { HealthResponse } from '../types/index.js';
+import type {
+  AppSettings,
+  HealthResponse,
+  UpdateAppSettingsInput,
+} from '../types/index.js';
 
 export interface Wb2AbortSignal {
   readonly aborted: boolean;
@@ -13,6 +17,7 @@ export interface Wb2FetchResponse {
 export interface Wb2FetchInit {
   method?: string;
   headers?: Record<string, string>;
+  body?: string;
   signal?: Wb2AbortSignal;
 }
 
@@ -37,26 +42,47 @@ export interface Wb2ClientConfig {
 
 export interface Wb2Client {
   getHealth(options?: { signal?: Wb2AbortSignal }): Promise<HealthResponse>;
+  getSettings(options?: { signal?: Wb2AbortSignal }): Promise<AppSettings>;
+  updateSettings(
+    input: UpdateAppSettingsInput,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<AppSettings>;
 }
 
 export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
-  const defaultFetch = (globalThis as unknown as { fetch?: Wb2Fetch }).fetch;
-  const candidateFetch = config.fetch ?? defaultFetch;
-  if (!candidateFetch) {
-    throw new Error('createWb2Client requires a fetch implementation');
-  }
-  const fetchFn: Wb2Fetch = candidateFetch;
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
+
+  function getFetch(): Wb2Fetch {
+    const candidateFetch =
+      config.fetch ?? (globalThis as unknown as { fetch?: Wb2Fetch }).fetch;
+    if (!candidateFetch) {
+      throw new Error('createWb2Client requires a fetch implementation');
+    }
+    return candidateFetch;
+  }
 
   async function requestJson<T>(
     path: string,
-    options?: { signal?: Wb2AbortSignal },
+    options?: {
+      method?: 'GET' | 'PUT' | 'POST' | 'PATCH' | 'DELETE';
+      body?: unknown;
+      signal?: Wb2AbortSignal;
+    },
   ): Promise<T> {
+    const fetchFn = getFetch();
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    let serializedBody: string | undefined;
+    if (options?.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      serializedBody = JSON.stringify(options.body);
+    }
+
     const response = await fetchFn(`${baseUrl}${path}`, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
+      method: options?.method ?? 'GET',
+      headers,
+      body: serializedBody,
       signal: options?.signal,
     });
 
@@ -70,6 +96,16 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
   return {
     getHealth(options) {
       return requestJson<HealthResponse>('/api/health', options);
+    },
+    getSettings(options) {
+      return requestJson<AppSettings>('/api/settings', options);
+    },
+    updateSettings(input, options) {
+      return requestJson<AppSettings>('/api/settings', {
+        method: 'PUT',
+        body: input,
+        signal: options?.signal,
+      });
     },
   };
 }

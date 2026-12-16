@@ -4,13 +4,25 @@ import {
   DEFAULT_THEME_MODE,
   DEFAULT_THEME_PALETTE,
   DEFAULT_TIME_RANGE,
+  DEFAULT_USER_TARGETS,
+  getDefaultAppSettings,
   getInitialShellPreferences,
 } from '../domain/index.js';
 import {
+  displayWeightToKg,
+  formatBodyFat,
+  formatCalories,
   formatDistance,
   formatDuration,
   formatTimeRangeLabel,
   formatWeight,
+  hoursToSleepSec,
+  kgToDisplayWeight,
+  kgToLb,
+  lbToKg,
+  metersToMiles,
+  milesToMeters,
+  sleepSecToHours,
 } from '../format/index.js';
 
 describe('@wb2/core formatters', () => {
@@ -21,6 +33,19 @@ describe('@wb2/core formatters', () => {
     expect(formatDistance(5000, 'imperial')).toBe('3.11 mi');
   });
 
+  it('round-trips imperial and metric weight, distance, and sleep conversions', () => {
+    expect(lbToKg(kgToLb(80))).toBeCloseTo(80, 6);
+    expect(milesToMeters(metersToMiles(10000))).toBeCloseTo(10000, 6);
+    expect(kgToDisplayWeight(80, 'metric')).toBe(80);
+    expect(kgToDisplayWeight(80, 'imperial')).toBe(176.4);
+    expect(displayWeightToKg(176.4, 'imperial')).toBeCloseTo(80.0137, 3);
+    expect(displayWeightToKg(80, 'metric')).toBe(80);
+    expect(sleepSecToHours(28800)).toBe(8);
+    expect(hoursToSleepSec(7.5)).toBe(27000);
+    expect(formatBodyFat(15.25)).toBe('15.3%');
+    expect(formatCalories(2450)).toBe('2,450 kcal');
+  });
+
   it('formats durations and time ranges', () => {
     expect(formatDuration(2700)).toBe('45m');
     expect(formatDuration(5400)).toBe('1h 30m');
@@ -29,11 +54,19 @@ describe('@wb2/core formatters', () => {
 });
 
 describe('@wb2/core domain defaults', () => {
-  it('defaults to Mint Gold Black dark mode and 7D range', () => {
+  it('defaults to Mint Gold Black dark mode, 7D range, and locked target defaults', () => {
     const prefs = getInitialShellPreferences();
     expect(prefs.palette).toBe(DEFAULT_THEME_PALETTE);
     expect(prefs.mode).toBe(DEFAULT_THEME_MODE);
     expect(prefs.timeRange).toBe(DEFAULT_TIME_RANGE);
+
+    const settings = getDefaultAppSettings('2026-12-15T12:00:00.000Z');
+    expect(settings.targets).toEqual(DEFAULT_USER_TARGETS);
+    expect(settings.targets.workoutsPerWeek).toBe(4);
+    expect(settings.targets.dailySteps).toBe(10000);
+    expect(settings.targets.weeklyAzm).toBe(150);
+    expect(settings.targets.sleepSec).toBe(28800);
+    expect(settings.targets.weightKg).toBeNull();
   });
 });
 
@@ -55,6 +88,37 @@ describe('@wb2/core API client', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:8765/api/health',
       expect.objectContaining({ signal: controller.signal }),
+    );
+  });
+
+  it('fetches and updates settings via GET/PUT /api/settings', async () => {
+    const defaultSettings = getDefaultAppSettings('2026-12-15T12:00:00.000Z');
+    const updatedSettings = {
+      ...defaultSettings,
+      unitSystem: 'metric' as const,
+      targets: { ...defaultSettings.targets, dailySteps: 12000 },
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(defaultSettings), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(updatedSettings), { status: 200 }));
+
+    const client = createWb2Client({ baseUrl: '', fetch: fetchMock });
+    const loaded = await client.getSettings();
+    expect(loaded.unitSystem).toBe('imperial');
+
+    const saved = await client.updateSettings({
+      unitSystem: 'metric',
+      targets: { dailySteps: 12000 },
+    });
+    expect(saved.unitSystem).toBe('metric');
+    expect(saved.targets.dailySteps).toBe(12000);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/settings',
+      expect.objectContaining({
+        method: 'PUT',
+        headers: expect.objectContaining({ 'Content-Type': 'application/json' }),
+      }),
     );
   });
 

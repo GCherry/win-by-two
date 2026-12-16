@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../app/AppShell.js';
 import { AppProviders, createTestQueryClient } from '../app/providers.js';
@@ -9,10 +9,40 @@ afterEach(() => {
 });
 
 function renderShell() {
+  let settingsState = {
+    unitSystem: 'imperial',
+    themePalette: 'mint-gold-black',
+    themeMode: 'dark',
+    timeRange: '7D',
+    targets: {
+      workoutsPerWeek: 4,
+      dailySteps: 10000,
+      weeklyAzm: 150,
+      sleepSec: 28800,
+      weightKg: null,
+      bodyFatPct: null,
+      dailyCaloriesKcal: null,
+    },
+    updatedAt: '2026-12-15T11:25:00.000Z',
+  };
+
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () =>
-      new Response(
+    vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/settings') {
+        if (init?.method === 'PUT' && init.body) {
+          const patch = JSON.parse(String(init.body)) as Partial<typeof settingsState>;
+          settingsState = {
+            ...settingsState,
+            ...patch,
+            targets: { ...settingsState.targets, ...(patch.targets ?? {}) },
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return new Response(JSON.stringify(settingsState), { status: 200 });
+      }
+
+      return new Response(
         JSON.stringify({
           status: 'ok',
           service: 'wb2-server',
@@ -36,8 +66,8 @@ function renderShell() {
           ],
         }),
         { status: 200 },
-      ),
-    ),
+      );
+    }),
   );
 
   const queryClient = createTestQueryClient();
@@ -62,20 +92,28 @@ describe('AppShell', () => {
     expect(screen.getByText('220.5 lb')).toBeInTheDocument();
   });
 
-  it('switches palettes, Dark/Light mode, time-range pills, and units live without reload', () => {
+  it('switches palettes, Dark/Light mode, time-range pills, and units live without reload', async () => {
     renderShell();
 
     fireEvent.click(screen.getByRole('button', { name: 'Gold · Black · White' }));
-    expect(document.documentElement.getAttribute('data-palette')).toBe('gold-black-white');
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute('data-palette')).toBe('gold-black-white');
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Light mode' }));
-    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    });
 
     fireEvent.click(screen.getByRole('button', { name: '30D' }));
-    expect(screen.getByRole('button', { name: '30D' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '30D' })).toHaveAttribute('aria-pressed', 'true');
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Metric' }));
-    expect(screen.getByText('100.0 kg')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('100.0 kg')).toBeInTheDocument();
+    });
   });
 
   it('navigates across all 5 Icon Rail destinations', () => {

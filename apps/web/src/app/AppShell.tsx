@@ -16,6 +16,7 @@ import {
   Settings,
   Sun,
 } from 'lucide-react';
+import { SettingsView } from '../features/settings/SettingsView.js';
 import { useShellPreferences, wb2Client } from './providers.js';
 
 interface NavItem {
@@ -311,33 +312,37 @@ export function AppShell() {
 
         {/* Main Content Area */}
         <main id="main-content" tabIndex={-1} className="flex-1 p-6 space-y-6">
-          <section className="rounded-[18px] border border-line bg-surface p-6 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h1 className="display-type text-3xl text-ink">{activeItem.label}</h1>
-              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-surface-2 text-ink num">
-                {formatTimeRangeLabel(timeRange)} · {units === 'imperial' ? 'US Imperial' : 'Metric'}
-              </span>
-            </div>
-            <p className="text-sm text-muted max-w-2xl">{activeItem.description}</p>
-            <div className="pt-2 grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="rounded-xl border border-line bg-surface-2 p-4">
-                <div className="text-xs uppercase tracking-wider text-muted">Active Window</div>
-                <div className="stat-num text-2xl text-ink mt-1">{timeRange}</div>
+          {activeNav === 'settings' ? (
+            <SettingsView />
+          ) : (
+            <section className="rounded-[18px] border border-line bg-surface p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h1 className="display-type text-3xl text-ink">{activeItem.label}</h1>
+                <span className="text-xs font-semibold px-3 py-1 rounded-full bg-surface-2 text-ink num">
+                  {formatTimeRangeLabel(timeRange)} · {units === 'imperial' ? 'US Imperial' : 'Metric'}
+                </span>
               </div>
-              <div className="rounded-xl border border-line bg-surface-2 p-4">
-                <div className="text-xs uppercase tracking-wider text-muted">Sample Weight Unit</div>
-                <div className="stat-num text-2xl text-ink mt-1">
-                  {formatWeight(100, units)}
+              <p className="text-sm text-muted max-w-2xl">{activeItem.description}</p>
+              <div className="pt-2 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="rounded-xl border border-line bg-surface-2 p-4">
+                  <div className="text-xs uppercase tracking-wider text-muted">Active Window</div>
+                  <div className="stat-num text-2xl text-ink mt-1">{timeRange}</div>
+                </div>
+                <div className="rounded-xl border border-line bg-surface-2 p-4">
+                  <div className="text-xs uppercase tracking-wider text-muted">Sample Weight Unit</div>
+                  <div className="stat-num text-2xl text-ink mt-1">
+                    {formatWeight(100, units)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-line bg-surface-2 p-4">
+                  <div className="text-xs uppercase tracking-wider text-muted">Theme</div>
+                  <div className="stat-num text-lg text-ink mt-1">
+                    {palette === 'mint-gold-black' ? 'Mint · Gold' : 'Gold · Black'} ({mode})
+                  </div>
                 </div>
               </div>
-              <div className="rounded-xl border border-line bg-surface-2 p-4">
-                <div className="text-xs uppercase tracking-wider text-muted">Theme</div>
-                <div className="stat-num text-lg text-ink mt-1">
-                  {palette === 'mint-gold-black' ? 'Mint · Gold' : 'Gold · Black'} ({mode})
-                </div>
-              </div>
-            </div>
-          </section>
+            </section>
+          )}
         </main>
       </div>
     </div>
