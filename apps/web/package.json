@@ -14,7 +14,7 @@
   "dependencies": {
     "@tanstack/react-query": "^5.74.4",
     "@wb2/core": "workspace:*",
-    "lucide-react": "^0.503.0",
+    "lucide-react": "^1.91.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-is": "^19.1.0",
