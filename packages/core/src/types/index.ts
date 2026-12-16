@@ -83,3 +83,30 @@ export interface Conversation {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface UserTargets {
+  workoutsPerWeek: number | null;
+  dailySteps: number | null;
+  weeklyAzm: number | null;
+  sleepSec: number | null;
+  weightKg: number | null;
+  bodyFatPct: number | null;
+  dailyCaloriesKcal: number | null;
+}
+
+export interface AppSettings {
+  unitSystem: UnitSystem;
+  themePalette: ThemePalette;
+  themeMode: ThemeMode;
+  timeRange: TimeRange;
+  targets: UserTargets;
+  updatedAt: string;
+}
+
+export interface UpdateAppSettingsInput {
+  unitSystem?: UnitSystem;
+  themePalette?: ThemePalette;
+  themeMode?: ThemeMode;
+  timeRange?: TimeRange;
+  targets?: Partial<UserTargets>;
+}

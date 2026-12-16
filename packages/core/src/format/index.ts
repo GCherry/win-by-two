@@ -7,8 +7,33 @@ export function kgToLb(kg: number): number {
   return kg * KG_TO_LB;
 }
 
+export function lbToKg(lb: number): number {
+  return lb / KG_TO_LB;
+}
+
 export function metersToMiles(meters: number): number {
   return meters * METERS_TO_MILES;
+}
+
+export function milesToMeters(miles: number): number {
+  return miles / METERS_TO_MILES;
+}
+
+export function kgToDisplayWeight(weightKg: number, units: UnitSystem): number {
+  const raw = units === 'imperial' ? kgToLb(weightKg) : weightKg;
+  return Math.round(raw * 10) / 10;
+}
+
+export function displayWeightToKg(displayWeight: number, units: UnitSystem): number {
+  return units === 'imperial' ? lbToKg(displayWeight) : displayWeight;
+}
+
+export function sleepSecToHours(sleepSec: number): number {
+  return Math.round((sleepSec / 3600) * 10) / 10;
+}
+
+export function hoursToSleepSec(hours: number): number {
+  return Math.round(hours * 3600);
 }
 
 export function formatWeight(weightKg: number, units: UnitSystem): string {
@@ -26,6 +51,18 @@ export function formatDistance(distanceM: number, units: UnitSystem): string {
   }
   const km = distanceM / 1000;
   return `${km.toFixed(2)} km`;
+}
+
+export function formatBodyFat(bodyFatPct: number): string {
+  return `${bodyFatPct.toFixed(1)}%`;
+}
+
+export function formatCalories(kcal: number): string {
+  return `${Math.round(kcal).toLocaleString('en-US')} kcal`;
+}
+
+export function formatSleepHours(sleepSec: number): string {
+  return `${sleepSecToHours(sleepSec).toFixed(1)}h`;
 }
 
 export function formatDuration(durationSec: number): string {

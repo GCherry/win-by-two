@@ -1,0 +1,199 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { getDefaultAppSettings } from '@wb2/core/domain';
+import type { AppSettings, UpdateAppSettingsInput } from '@wb2/core/types';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppShell } from '../app/AppShell.js';
+import { AppProviders, createTestQueryClient } from '../app/providers.js';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function createMockBackend(initial?: Partial<AppSettings>) {
+  let state: AppSettings = {
+    ...getDefaultAppSettings('2026-12-15T12:00:00.000Z'),
+    ...initial,
+    targets: {
+      ...getDefaultAppSettings('2026-12-15T12:00:00.000Z').targets,
+      ...(initial?.targets ?? {}),
+    },
+  };
+
+  const putBodies: UpdateAppSettingsInput[] = [];
+
+  const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input === '/api/health') {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          service: 'wb2-server',
+          version: '0.1.0',
+          timestamp: '2026-12-15T12:00:00.000Z',
+          sources: [],
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (input === '/api/settings' && (!init?.method || init.method === 'GET')) {
+      return new Response(JSON.stringify(state), { status: 200 });
+    }
+
+    if (input === '/api/settings' && init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body)) as UpdateAppSettingsInput;
+      putBodies.push(body);
+      state = {
+        ...state,
+        ...(body.unitSystem ? { unitSystem: body.unitSystem } : {}),
+        ...(body.themePalette ? { themePalette: body.themePalette } : {}),
+        ...(body.themeMode ? { themeMode: body.themeMode } : {}),
+        ...(body.timeRange ? { timeRange: body.timeRange } : {}),
+        targets: {
+          ...state.targets,
+          ...(body.targets ?? {}),
+        },
+        updatedAt: new Date(Date.now() + putBodies.length * 1000).toISOString(),
+      };
+      return new Response(JSON.stringify(state), { status: 200 });
+    }
+
+    return new Response('Not Found', { status: 404 });
+  });
+
+  vi.stubGlobal('fetch', fetchMock);
+  return { fetchMock, putBodies, getState: () => state };
+}
+
+describe('SettingsView', () => {
+  it('hydrates targets from SQLite API, converts target weight to SI kg on save, and persists changes', async () => {
+    const backend = createMockBackend({
+      unitSystem: 'imperial',
+      targets: {
+        workoutsPerWeek: 4,
+        dailySteps: 10000,
+        weeklyAzm: 150,
+        sleepSec: 28800,
+        weightKg: 80,
+        bodyFatPct: 16,
+        dailyCaloriesKcal: 2300,
+      },
+    });
+
+    const queryClient = createTestQueryClient();
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Target Weight \(lb\)/i)).toHaveValue(176.4);
+    });
+
+    fireEvent.change(screen.getByLabelText(/Daily Steps/i), { target: { value: '12500' } });
+    fireEvent.change(screen.getByLabelText(/Target Weight \(lb\)/i), { target: { value: '180' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Targets/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/Targets saved to local SQLite/i);
+    });
+
+    const lastPut = backend.putBodies.at(-1);
+    expect(lastPut?.targets?.dailySteps).toBe(12500);
+    expect(lastPut?.targets?.weightKg).toBeCloseTo(81.647, 2);
+  });
+
+  it('switches unit system and theme preferences via PUT /api/settings', async () => {
+    const backend = createMockBackend();
+    const queryClient = createTestQueryClient();
+
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Metric (kg / km)' }));
+
+    await waitFor(() => {
+      expect(backend.getState().unitSystem).toBe('metric');
+    });
+
+    expect(screen.getByLabelText(/Target Weight \(kg\)/i)).toBeInTheDocument();
+  });
+
+  it('shows validation alert for out-of-range target inputs without calling API', async () => {
+    const backend = createMockBackend();
+    const queryClient = createTestQueryClient();
+
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+
+    const stepsInput = await screen.findByLabelText(/Daily Steps/i);
+    fireEvent.change(stepsInput, { target: { value: '-50' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Targets/i }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Daily steps must be a whole number/i);
+    expect(backend.putBodies).toHaveLength(0);
+  });
+
+  it('retains user draft and shows error alert when PUT /api/settings fails', async () => {
+    const hydratedSettings: AppSettings = {
+      ...getDefaultAppSettings('2026-12-15T12:00:00.000Z'),
+      targets: {
+        ...getDefaultAppSettings('2026-12-15T12:00:00.000Z').targets,
+        dailySteps: 9500,
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input === '/api/settings' && init?.method === 'PUT') {
+          return new Response(JSON.stringify({ error: 'Disk full' }), { status: 500 });
+        }
+        if (input === '/api/settings') {
+          return new Response(JSON.stringify(hydratedSettings), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            status: 'ok',
+            service: 'wb2-server',
+            version: '0.1.0',
+            timestamp: '2026-12-15T12:00:00.000Z',
+            sources: [],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const queryClient = createTestQueryClient();
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Daily Steps/i)).toHaveValue(9500);
+    });
+
+    fireEvent.change(screen.getByLabelText(/Daily Steps/i), { target: { value: '14000' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Targets/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/WB2 API request failed \(500\)/i);
+    });
+    expect(screen.getByLabelText(/Daily Steps/i)).toHaveValue(14000);
+  });
+});

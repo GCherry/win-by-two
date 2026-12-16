@@ -1,8 +1,10 @@
 import type {
+  AppSettings,
   ThemeMode,
   ThemePalette,
   TimeRange,
   UnitSystem,
+  UserTargets,
 } from '../types/index.js';
 
 export const TIME_RANGES: readonly TimeRange[] = ['7D', '30D', '90D', 'YTD', 'All'];
@@ -22,6 +24,16 @@ export const DEFAULT_THEME_MODE: ThemeMode = 'dark';
 
 export const DEFAULT_UNIT_SYSTEM: UnitSystem = 'imperial';
 
+export const DEFAULT_USER_TARGETS: UserTargets = {
+  workoutsPerWeek: 4,
+  dailySteps: 10000,
+  weeklyAzm: 150,
+  sleepSec: 28800,
+  weightKg: null,
+  bodyFatPct: null,
+  dailyCaloriesKcal: null,
+};
+
 export interface ShellPreferences {
   palette: ThemePalette;
   mode: ThemeMode;
@@ -35,5 +47,16 @@ export function getInitialShellPreferences(): ShellPreferences {
     mode: DEFAULT_THEME_MODE,
     units: DEFAULT_UNIT_SYSTEM,
     timeRange: DEFAULT_TIME_RANGE,
+  };
+}
+
+export function getDefaultAppSettings(updatedAt = new Date().toISOString()): AppSettings {
+  return {
+    unitSystem: DEFAULT_UNIT_SYSTEM,
+    themePalette: DEFAULT_THEME_PALETTE,
+    themeMode: DEFAULT_THEME_MODE,
+    timeRange: DEFAULT_TIME_RANGE,
+    targets: { ...DEFAULT_USER_TARGETS },
+    updatedAt,
   };
 }
