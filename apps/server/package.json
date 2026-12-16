@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
-    "@types/node": "^22.14.1",
+    "@types/node": "^26.6.12",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
