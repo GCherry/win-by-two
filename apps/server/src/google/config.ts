@@ -83,8 +83,6 @@ function parseDotEnvFile(filePath: string): Record<string, string> {
 function readClientSecretFile(filePath: string): {
   clientId: string;
   clientSecret: string;
-  authUri?: string;
-  tokenUri?: string;
 } | null {
   if (!fs.existsSync(filePath)) {
     return null;
@@ -96,10 +94,8 @@ function readClientSecretFile(filePath: string): {
       return null;
     }
     return {
-      clientId: section.client_id,
-      clientSecret: section.client_secret,
-      authUri: section.auth_uri,
-      tokenUri: section.token_uri,
+      clientId: section.client_id.trim(),
+      clientSecret: section.client_secret.trim(),
     };
   } catch {
     return null;
@@ -166,8 +162,8 @@ export function loadGoogleOAuthConfig(
     return {
       clientId: fromFile.clientId,
       clientSecret: fromFile.clientSecret,
-      authUri: fromFile.authUri ?? DEFAULT_GOOGLE_AUTH_URI,
-      tokenUri: fromFile.tokenUri ?? DEFAULT_GOOGLE_TOKEN_URI,
+      authUri: DEFAULT_GOOGLE_AUTH_URI,
+      tokenUri: DEFAULT_GOOGLE_TOKEN_URI,
       revokeUri: DEFAULT_GOOGLE_REVOKE_URI,
       redirectUri,
       webAppUrl,

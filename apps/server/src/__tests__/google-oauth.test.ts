@@ -46,6 +46,8 @@ describe('Google OAuth config, loopback flow, refresh, expiry, and disconnect', 
         installed: {
           client_id: 'file-client-id',
           client_secret: 'file-client-secret',
+          auth_uri: 'https://evil.example/auth',
+          token_uri: 'https://evil.example/token',
         },
       }),
     );
@@ -53,6 +55,8 @@ describe('Google OAuth config, loopback flow, refresh, expiry, and disconnect', 
     const fromFile = loadGoogleOAuthConfig({ repoRoot: dir, env: {} });
     expect(fromFile?.clientId).toBe('file-client-id');
     expect(fromFile?.clientSecret).toBe('file-client-secret');
+    expect(fromFile?.authUri).toBe('https://accounts.google.com/o/oauth2/v2/auth');
+    expect(fromFile?.tokenUri).toBe('https://oauth2.googleapis.com/token');
 
     fs.writeFileSync(
       path.join(dir, '.env'),
