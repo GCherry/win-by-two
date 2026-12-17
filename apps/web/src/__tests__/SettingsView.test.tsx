@@ -196,4 +196,108 @@ describe('SettingsView', () => {
     });
     expect(screen.getByLabelText(/Daily Steps/i)).toHaveValue(14000);
   });
+
+  it('displays Google Health connection panel with expiry badge, Sync Now, and Disconnect actions', async () => {
+    const nowIso = new Date().toISOString();
+    const soonIso = new Date(Date.now() + 10 * 60 * 60 * 1000).toISOString();
+    let googleState: 'connected' | 'disconnected' = 'connected';
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/settings') {
+        return new Response(
+          JSON.stringify(getDefaultAppSettings('2026-12-15T12:00:00.000Z')),
+          { status: 200 },
+        );
+      }
+      if (input === '/api/sync/google-health' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            source: 'google-health',
+            mode: 'incremental',
+            status: {
+              source: 'google-health',
+              label: 'Google Health',
+              state: 'connected',
+              lastSyncedAt: nowIso,
+              refreshTokenExpiresAt: soonIso,
+              expiringSoon: true,
+              detail: 'Synced',
+              oauthConfigured: true,
+            },
+            counts: { dailyMetrics: 1, sleepSessions: 0, activities: 0, bodyMeasurements: 0 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (input === '/auth/google/disconnect' && init?.method === 'POST') {
+        googleState = 'disconnected';
+        return new Response(
+          JSON.stringify({
+            source: 'google-health',
+            label: 'Google Health',
+            state: 'disconnected',
+            lastSyncedAt: nowIso,
+            detail: 'Not connected yet',
+            oauthConfigured: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          service: 'wb2-server',
+          version: '0.1.0',
+          timestamp: nowIso,
+          sources: [
+            {
+              source: 'google-health',
+              label: 'Google Health',
+              state: googleState,
+              lastSyncedAt: nowIso,
+              refreshTokenExpiresAt: googleState === 'connected' ? soonIso : null,
+              expiringSoon: googleState === 'connected',
+              detail: googleState === 'connected' ? 'Synced' : 'Not connected yet',
+              oauthConfigured: true,
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const queryClient = createTestQueryClient();
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+
+    expect(await screen.findByText(/Expires in ≤ 24h/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Sync Now/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/sync/google-health',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Disconnect/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/auth/google/disconnect',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+
+    expect(await screen.findByRole('link', { name: /Connect Google Health/i })).toHaveAttribute(
+      'href',
+      '/auth/google/start?returnTo=/',
+    );
+  });
 });

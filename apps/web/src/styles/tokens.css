@@ -105,7 +105,9 @@
   --color-accent-soft: var(--wb2-accent-soft);
   --color-accent-2-soft: var(--wb2-accent-2-soft);
   --color-ok: var(--wb2-ok);
+  --color-ok-soft: var(--wb2-ok-soft);
   --color-danger: var(--wb2-danger);
+  --color-danger-soft: var(--wb2-danger-soft);
 }
 
 html,

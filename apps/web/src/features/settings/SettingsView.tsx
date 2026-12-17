@@ -18,6 +18,7 @@ import type {
 import { Check, Moon, Save, Sun } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useShellPreferences } from '../../app/providers.js';
+import { DataSourcesPanel } from './DataSourcesPanel.js';
 
 interface TargetFormDraft {
   workoutsPerWeek: string;
@@ -372,6 +373,8 @@ export function SettingsView() {
           All values are stored in canonical SI units in your local SQLite database.
         </p>
       </section>
+
+      <DataSourcesPanel />
 
       <section
         aria-labelledby="preferences-heading"

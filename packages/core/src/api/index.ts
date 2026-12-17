@@ -1,6 +1,9 @@
 import type {
   AppSettings,
+  DataSourceId,
   HealthResponse,
+  SyncRunResult,
+  SyncSourceStatus,
   UpdateAppSettingsInput,
 } from '../types/index.js';
 
@@ -47,6 +50,18 @@ export interface Wb2Client {
     input: UpdateAppSettingsInput,
     options?: { signal?: Wb2AbortSignal },
   ): Promise<AppSettings>;
+  triggerSync(
+    source: DataSourceId,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<SyncRunResult>;
+  disconnectSource(
+    source: DataSourceId,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<SyncSourceStatus>;
+}
+
+function authRouteSegment(source: DataSourceId): string {
+  return source === 'google-health' ? 'google' : source;
 }
 
 export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
@@ -104,6 +119,18 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
       return requestJson<AppSettings>('/api/settings', {
         method: 'PUT',
         body: input,
+        signal: options?.signal,
+      });
+    },
+    triggerSync(source, options) {
+      return requestJson<SyncRunResult>(`/api/sync/${source}`, {
+        method: 'POST',
+        signal: options?.signal,
+      });
+    },
+    disconnectSource(source, options) {
+      return requestJson<SyncSourceStatus>(`/auth/${authRouteSegment(source)}/disconnect`, {
+        method: 'POST',
         signal: options?.signal,
       });
     },

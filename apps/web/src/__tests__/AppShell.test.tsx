@@ -8,7 +8,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderShell() {
+function renderShell(customSources?: unknown[]) {
   let settingsState = {
     unitSystem: 'imperial',
     themePalette: 'mint-gold-black',
@@ -26,56 +26,78 @@ function renderShell() {
     updatedAt: '2026-12-15T11:25:00.000Z',
   };
 
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: string, init?: RequestInit) => {
-      if (input === '/api/settings') {
-        if (init?.method === 'PUT' && init.body) {
-          const patch = JSON.parse(String(init.body)) as Partial<typeof settingsState>;
-          settingsState = {
-            ...settingsState,
-            ...patch,
-            targets: { ...settingsState.targets, ...(patch.targets ?? {}) },
-            updatedAt: new Date().toISOString(),
-          };
-        }
-        return new Response(JSON.stringify(settingsState), { status: 200 });
-      }
+  const defaultSources = [
+    {
+      source: 'fitbod',
+      label: 'Fitbod MCP',
+      state: 'disconnected',
+      lastSyncedAt: null,
+      detail: 'Not connected yet',
+    },
+    {
+      source: 'google-health',
+      label: 'Google Health',
+      state: 'disconnected',
+      lastSyncedAt: null,
+      detail: 'Not connected yet',
+    },
+  ];
 
+  const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input === '/api/settings') {
+      if (init?.method === 'PUT' && init.body) {
+        const patch = JSON.parse(String(init.body)) as Partial<typeof settingsState>;
+        settingsState = {
+          ...settingsState,
+          ...patch,
+          targets: { ...settingsState.targets, ...(patch.targets ?? {}) },
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return new Response(JSON.stringify(settingsState), { status: 200 });
+    }
+
+    if (input === '/api/sync/google-health' && init?.method === 'POST') {
       return new Response(
         JSON.stringify({
-          status: 'ok',
-          service: 'wb2-server',
-          version: '0.1.0',
-          timestamp: '2026-12-15T11:25:00.000Z',
-          sources: [
-            {
-              source: 'fitbod',
-              label: 'Fitbod MCP',
-              state: 'disconnected',
-              lastSyncedAt: null,
-              detail: 'Not connected yet',
-            },
-            {
-              source: 'google-health',
-              label: 'Google Health',
-              state: 'disconnected',
-              lastSyncedAt: null,
-              detail: 'Not connected yet',
-            },
-          ],
+          source: 'google-health',
+          mode: 'incremental',
+          status: {
+            source: 'google-health',
+            label: 'Google Health',
+            state: 'connected',
+            lastSyncedAt: new Date().toISOString(),
+            detail: 'Synced',
+          },
+          counts: { dailyMetrics: 1, sleepSessions: 0, activities: 0, bodyMeasurements: 0 },
         }),
         { status: 200 },
       );
-    }),
-  );
+    }
+
+    return new Response(
+      JSON.stringify({
+        status: 'ok',
+        service: 'wb2-server',
+        version: '0.1.0',
+        timestamp: '2026-12-15T11:25:00.000Z',
+        sources: customSources ?? defaultSources,
+      }),
+      { status: 200 },
+    );
+  });
+
+  vi.stubGlobal('fetch', fetchMock);
 
   const queryClient = createTestQueryClient();
-  return render(
-    <AppProviders queryClient={queryClient}>
-      <AppShell />
-    </AppProviders>,
-  );
+  return {
+    fetchMock,
+    ...render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    ),
+  };
 }
 
 describe('AppShell', () => {
@@ -127,5 +149,81 @@ describe('AppShell', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+  });
+
+  it('shows proactive <= 24h expiry badge in Top Bar when Google Health refresh token is expiring soon', async () => {
+    const nowIso = new Date().toISOString();
+    const soonIso = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+    renderShell([
+      {
+        source: 'fitbod',
+        label: 'Fitbod MCP',
+        state: 'disconnected',
+        lastSyncedAt: null,
+        detail: 'Not connected yet',
+      },
+      {
+        source: 'google-health',
+        label: 'Google Health',
+        state: 'connected',
+        lastSyncedAt: nowIso,
+        refreshTokenExpiresAt: soonIso,
+        expiringSoon: true,
+        detail: 'Synced',
+      },
+    ]);
+
+    const expiryLink = await screen.findByRole('link', { name: /Expires ≤ 24h/i });
+    expect(expiryLink).toHaveAttribute('href', '/auth/google/start?returnTo=/');
+  });
+
+  it('renders non-blocking Reconnect banner with classified 401/invalid_grant reason and keeps navigation usable', async () => {
+    renderShell([
+      {
+        source: 'google-health',
+        label: 'Google Health',
+        state: 'needs-reconnect',
+        lastSyncedAt: '2026-12-14T12:00:00.000Z',
+        lastAttemptAt: '2026-12-15T12:00:00.000Z',
+        errorCode: 'auth_revoked',
+        detail: 'Auth revoked (401/invalid_grant) — Reconnect required',
+      },
+    ]);
+
+    const banner = await screen.findByTestId('reconnect-banner-google-health');
+    expect(banner).toHaveTextContent(/401\/invalid_grant/i);
+    expect(screen.getByRole('link', { name: /Reconnect Google Health/i })).toHaveAttribute(
+      'href',
+      '/auth/google/start?returnTo=/',
+    );
+
+    // App stays 100% usable while banner is displayed
+    fireEvent.click(screen.getByRole('button', { name: 'Workouts & Biometrics' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Workouts & Biometrics' })).toBeInTheDocument();
+  });
+
+  it('renders non-blocking Retry Sync banner for 429 rate-limit errors and triggers POST /api/sync/google-health', async () => {
+    const { fetchMock } = renderShell([
+      {
+        source: 'google-health',
+        label: 'Google Health',
+        state: 'error',
+        lastSyncedAt: '2026-12-14T12:00:00.000Z',
+        lastAttemptAt: '2026-12-15T12:00:00.000Z',
+        errorCode: 'rate_limited',
+        detail: 'Rate limited (429)',
+      },
+    ]);
+
+    const banner = await screen.findByTestId('reconnect-banner-google-health');
+    expect(banner).toHaveTextContent(/Rate limited \(429\)/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /Retry Sync/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/sync/google-health',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
   });
 });

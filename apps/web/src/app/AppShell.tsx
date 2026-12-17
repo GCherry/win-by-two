@@ -1,11 +1,16 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  isSourceStale,
   THEME_PALETTES,
   TIME_RANGES,
 } from '@wb2/core/domain';
 import { formatTimeRangeLabel, formatWeight } from '@wb2/core/format';
-import { healthQueryOptions } from '@wb2/core/hooks';
-import type { NavDestination, SyncSourceStatus } from '@wb2/core/types';
+import {
+  healthQueryOptions,
+  triggerSyncMutationOptions,
+  wb2Keys,
+} from '@wb2/core/hooks';
+import type { DataSourceId, NavDestination, SyncSourceStatus } from '@wb2/core/types';
 import {
   Activity,
   Download,
@@ -16,7 +21,10 @@ import {
   Settings,
   Sun,
 } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { SettingsView } from '../features/settings/SettingsView.js';
+import { ReconnectBanner } from '../features/sync/ReconnectBanner.js';
+import { SourceStatusPills } from '../features/sync/SourceStatusPills.js';
 import { useShellPreferences, wb2Client } from './providers.js';
 
 interface NavItem {
@@ -90,9 +98,49 @@ export function AppShell() {
     setTimeRange,
   } = useShellPreferences();
 
+  const queryClient = useQueryClient();
   const healthQuery = useQuery(healthQueryOptions(wb2Client));
   const sources = healthQuery.data?.sources ?? DEFAULT_SOURCES;
   const activeItem = NAV_ITEMS.find((item) => item.id === activeNav) ?? NAV_ITEMS[0]!;
+
+  const syncMutation = useMutation({
+    ...triggerSyncMutationOptions(wb2Client),
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
+    },
+  });
+
+  const autoSyncTriggeredRef = useRef(false);
+  const googleSource = sources.find((s) => s.source === 'google-health');
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('oauth') === 'google-health') {
+      params.delete('oauth');
+      params.delete('status');
+      params.delete('reason');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+      void queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
+    }
+  }, [queryClient]);
+
+  useEffect(() => {
+    if (
+      !autoSyncTriggeredRef.current &&
+      healthQuery.isSuccess &&
+      googleSource?.state === 'connected' &&
+      isSourceStale(googleSource.lastSyncedAt)
+    ) {
+      autoSyncTriggeredRef.current = true;
+      syncMutation.mutate('google-health');
+    }
+  }, [healthQuery.isSuccess, googleSource?.state, googleSource?.lastSyncedAt, syncMutation]);
+
+  const isSyncingSource = (source: DataSourceId) =>
+    (syncMutation.isPending && syncMutation.variables === source) ||
+    sources.some((s) => s.source === source && s.state === 'syncing');
 
   return (
     <div className="min-h-screen flex bg-bg text-ink">
@@ -275,28 +323,7 @@ export function AppShell() {
             </div>
 
             {/* Per-Source Sync Status Slots */}
-            <div
-              aria-label="Data source sync status"
-              className="hidden xl:flex items-center gap-2 text-xs px-3 py-1.5 rounded-xl border border-line bg-bg"
-            >
-              {sources.map((src, index) => (
-                <div key={src.source} className="flex items-center gap-1.5">
-                  {index > 0 && (
-                    <span className="w-px h-3.5 bg-line-strong mr-0.5" aria-hidden="true" />
-                  )}
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      src.state === 'connected' ? 'bg-ok' : 'bg-muted'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span className="text-muted">{src.label}</span>
-                  <span className="font-semibold text-ink num">
-                    {src.state === 'connected' ? 'Synced' : 'Setup'}
-                  </span>
-                </div>
-              ))}
-            </div>
+            <SourceStatusPills sources={sources} />
 
             {/* Export Button */}
             <button
@@ -309,6 +336,13 @@ export function AppShell() {
             </button>
           </div>
         </header>
+
+        {/* Non-blocking Reconnect & Sync Error Banner */}
+        <ReconnectBanner
+          sources={sources}
+          isSyncingSource={isSyncingSource}
+          onRetrySync={(source) => syncMutation.mutate(source)}
+        />
 
         {/* Main Content Area */}
         <main id="main-content" tabIndex={-1} className="flex-1 p-6 space-y-6">
