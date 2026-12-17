@@ -120,15 +120,15 @@ export function loadGoogleOAuthConfig(
     ...(options?.env ?? process.env),
   };
 
-  const port = mergedEnv.PORT ?? '8765';
+  const port = mergedEnv.PORT?.trim() || '8765';
   const defaultRedirectUri = `http://127.0.0.1:${port}/auth/google/callback`;
   const redirectUri =
-    options?.explicitConfig?.redirectUri ??
-    mergedEnv.GOOGLE_REDIRECT_URI ??
+    options?.explicitConfig?.redirectUri?.trim() ||
+    mergedEnv.GOOGLE_REDIRECT_URI?.trim() ||
     defaultRedirectUri;
   const webAppUrl = (
-    options?.explicitConfig?.webAppUrl ??
-    mergedEnv.WB2_WEB_URL ??
+    options?.explicitConfig?.webAppUrl?.trim() ||
+    mergedEnv.WB2_WEB_URL?.trim() ||
     DEFAULT_WEB_APP_URL
   ).replace(/\/+$/, '');
 

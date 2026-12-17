@@ -115,8 +115,9 @@ export function DataSourcesPanel() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {!isConnectedOrErrored ? (
             <a
-              href="/auth/google/start?returnTo=/"
+              href={isConfigured ? '/auth/google/start?returnTo=/' : undefined}
               aria-disabled={!isConfigured}
+              tabIndex={isConfigured ? undefined : -1}
               className={`min-h-9 px-3.5 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90 ${
                 !isConfigured ? 'opacity-50 pointer-events-none' : ''
               }`}

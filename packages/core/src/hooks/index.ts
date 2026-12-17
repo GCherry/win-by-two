@@ -14,6 +14,8 @@ export function healthQueryOptions(client: Wb2Client) {
     queryFn: ({ signal }) => client.getHealth({ signal }),
     staleTime: 30_000,
     retry: 1,
+    refetchInterval: (query) =>
+      query.state.data?.sources.some((s) => s.state === 'syncing') ? 2_000 : false,
   });
 }
 

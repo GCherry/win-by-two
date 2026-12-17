@@ -134,17 +134,21 @@ export function createApp(options?: CreateAppOptions) {
     }
 
     const oauthError = c.req.query('error');
+    const state = c.req.query('state');
     if (oauthError) {
-      const nowIso = getNow().toISOString();
-      recordGoogleSyncState(dbHandle.db, {
-        status: 'needs-reconnect',
-        lastAttemptAt: nowIso,
-        lastErrorCode: 'auth_revoked',
-        lastErrorMessage: `Google OAuth denied (${oauthError}) — Reconnect required`,
-        updatedAt: nowIso,
-      });
+      const validPending = state ? stateStore.consume(state, getNow().getTime()) : null;
+      if (validPending) {
+        const nowIso = getNow().toISOString();
+        recordGoogleSyncState(dbHandle.db, {
+          status: 'needs-reconnect',
+          lastAttemptAt: nowIso,
+          lastErrorCode: 'auth_revoked',
+          lastErrorMessage: `Google OAuth denied (${oauthError}) — Reconnect required`,
+          updatedAt: nowIso,
+        });
+      }
       return c.redirect(
-        buildWebRedirectUrl(googleConfig.webAppUrl, '/', {
+        buildWebRedirectUrl(googleConfig.webAppUrl, validPending?.returnPath ?? '/', {
           oauth: 'google-health',
           status: 'error',
           reason: oauthError,
@@ -154,17 +158,27 @@ export function createApp(options?: CreateAppOptions) {
     }
 
     const code = c.req.query('code');
-    const state = c.req.query('state');
     if (!code || !state) {
       return c.json({ error: 'Missing OAuth code or state parameter' }, 400);
+    }
+
+    const pending = stateStore.consume(state, getNow().getTime());
+    if (!pending) {
+      return c.redirect(
+        buildWebRedirectUrl(googleConfig.webAppUrl, '/', {
+          oauth: 'google-health',
+          status: 'error',
+          reason: 'invalid_state',
+        }),
+        302,
+      );
     }
 
     try {
       const { returnPath } = await exchangeGoogleAuthCode(
         dbHandle.db,
         googleConfig,
-        { code, state },
-        stateStore,
+        { code, pending },
         {
           fetchFn: options?.fetchFn,
           now: getNow,
@@ -198,7 +212,7 @@ export function createApp(options?: CreateAppOptions) {
         updatedAt: nowIso,
       });
       return c.redirect(
-        buildWebRedirectUrl(googleConfig.webAppUrl, '/', {
+        buildWebRedirectUrl(googleConfig.webAppUrl, pending.returnPath, {
           oauth: 'google-health',
           status: 'error',
         }),

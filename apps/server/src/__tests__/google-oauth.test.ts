@@ -147,12 +147,21 @@ describe('Google OAuth config, loopback flow, refresh, expiry, and disconnect', 
     expect(googleStatus.expiringSoon).toBe(false);
     expect(googleStatus.oauthConfigured).toBe(true);
 
-    // Replaying the same state must fail and not succeed again
+    // Replaying the same state must redirect with error and NOT corrupt the connected session
     const replayRes = await app.request(
       `/auth/google/callback?code=auth-code-123&state=${encodeURIComponent(state)}`,
     );
     expect(replayRes.status).toBe(302);
     expect(replayRes.headers.get('location')).toContain('status=error');
+
+    // Unauthenticated ?error=access_denied without valid state must NOT clobber connected state
+    const spoofedErrorRes = await app.request('/auth/google/callback?error=access_denied');
+    expect(spoofedErrorRes.status).toBe(302);
+    expect(spoofedErrorRes.headers.get('location')).toContain('status=error');
+
+    const healthAfterRes = await app.request('/api/health');
+    const healthAfter = (await healthAfterRes.json()) as HealthResponse;
+    expect(healthAfter.sources.find((s) => s.source === 'google-health')?.state).toBe('connected');
   });
 
   it('surfaces proactive <= 24h expiry badge and elevates expired refresh tokens to needs-reconnect', async () => {

@@ -27,7 +27,7 @@ export interface GoogleOAuthDeps {
   now?: () => Date;
 }
 
-interface PendingAuthEntry {
+export interface PendingAuthEntry {
   codeVerifier: string;
   redirectUri: string;
   returnPath: string;
@@ -183,22 +183,13 @@ export function recordGoogleSyncState(
 export async function exchangeGoogleAuthCode(
   db: Wb2Database,
   config: GoogleOAuthConfig,
-  params: { code: string; state: string },
-  stateStore: PendingOAuthStateStore,
+  params: { code: string; pending: PendingAuthEntry },
   deps?: GoogleOAuthDeps,
 ): Promise<{ token: OAuthTokenRecord; returnPath: string }> {
   const nowDate = deps?.now ? deps.now() : new Date();
   const nowMs = nowDate.getTime();
   const nowIso = nowDate.toISOString();
-  const pending = stateStore.consume(params.state, nowMs);
-  if (!pending) {
-    throw new GoogleSyncError({
-      code: 'auth_revoked',
-      userMessage: 'Invalid or expired OAuth state — please try connecting again',
-      retryable: false,
-      requiresReconnect: true,
-    });
-  }
+  const { pending } = params;
 
   const fetchFn = deps?.fetchFn ?? fetch;
   const body = new URLSearchParams({

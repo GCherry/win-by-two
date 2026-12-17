@@ -194,29 +194,36 @@ Added semantic status soft tokens in `tokens.css`, created `SourceStatusPills.ts
 
 ## Wave 3: Verification, Review, PR & Closeout <!-- serial -->
 
-**Triggered by:** Coordinator (Reviewer / Planner / Release) — _(pending Wave 2)_
+**Triggered by:** Coordinator (Reviewer / Planner / Release) — Dec 17, 2026 03:40:28 AM PST
 
 ### Phase 5: Code Review, Acceptance Check, PR & Plan Archival
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Coordinator — _(pending Wave 2)_
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Reviewer / Planner / Release) — Dec 17, 2026 03:40:28 AM PST
 
-- [ ] Run fresh read-only `Reviewer` pass (`code-review`: Standards + Spec)
-- [ ] Run read-only `Planner` `Acceptance Check` against Issue #14 and this plan
-- [ ] Update Issue #14 acceptance checkboxes (`- [x]`), archive this plan to `plans/archive/google-health-oauth-and-sync.md`, and open PR with `Closes #14`
+- [x] Run fresh read-only `Reviewer` pass (`code-review`: Standards + Spec)
+- [x] Run read-only `Planner` `Acceptance Check` against Issue #14 and this plan
+- [x] Update Issue #14 acceptance checkboxes (`- [x]`), archive this plan to `plans/archive/google-health-oauth-and-sync.md`, and open PR with `Closes #14`
 
 #### Verification Plan
 
-- All Issue #14 acceptance criteria verified `- [x]`, CI checks green, plan archived to `plans/archive/google-health-oauth-and-sync.md`.
+- Fresh read-only `Reviewer` + `Planner` `Acceptance Check` verified AC1–AC5 (`met`) and caught 1 blocking OAuth callback state-validation finding (`app.ts`), which was fixed and regression-tested.
+- Final verification suite: `pnpm build && pnpm test && pnpm typecheck && pnpm lint` — **Passed** (`exit 0`, 36/36 tests: 9 `@wb2/core`, 16 `@wb2/server`, 11 `@wb2/web`, 0 typecheck errors, 0 lint errors).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed read-only 2-axis code review and Acceptance Check (all 5 Issue #14 acceptance criteria `met`), resolved the blocking OAuth callback state-validation finding plus non-blocking polish (syncing poll interval, empty env var fallbacks, disabled Connect link keyboard focus), archived this plan to `plans/archive/google-health-oauth-and-sync.md`, synced Issue #14 checkboxes, and opened the PR with `Closes #14`.
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **OAuth & Secret Hygiene:** Implemented single local Google OAuth 2.0 + PKCE (`S256`) loopback flow (`/auth/google/start`, `/auth/google/callback`, `POST /auth/google/disconnect`) requesting all 5 Google Health `.readonly` scopes plus `drive.file`, loading credentials from gitignored `.env` / `client_secret.json` (documented in `.env.example`), persisting tokens atomically in SQLite (`oauth_tokens` + `withTokenRefreshLock`), preserving cached SQLite rows on Disconnect, and auto-triggering a sync upon callback.
+- **Google Health `v4` Sync Engine:** Implemented `dailyRollUp` (`CivilDateTime`, `steps`/`active-zone-minutes`/`total-calories`) and `reconcile` (`sleep` with `end_time` filter & `pageSize <= 25`, `exercise` → **Activities** with `pageSize <= 25`, `weight`, `body-fat`, `daily-resting-heart-rate`, `daily-heart-rate-variability`) with 365d initial backfill, 7d rolling incremental lookback + persisted `reconcile` sync tokens in `sync_state.sync_cursor`, column-preserving daily metric merges, idempotent SI upserts with `raw_json` snapshots, and bounded retry/error classification (`401/invalid_grant`, `429`, `5xx`, network).
+- **Reconnect & Expiry UX:** Added live Top Bar freshness pills + proactive ≤ 24h expiry badge, non-blocking Reconnect / Retry Sync banner below the header displaying exact classified failure reasons, and the Settings **Data Sources & Connections** panel.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+Local-only desktop/loopback web application (`pnpm dev`). To connect a real Google account locally:
+1. Copy `.env.example` to `.env` (or place your Google Cloud Desktop OAuth `client_secret.json` at the repo root — both are gitignored).
+2. Run `pnpm dev` and click **Connect Google Health** in **Settings** (or open `http://127.0.0.1:8765/auth/google/start`).
+3. No new SQLite schema migrations are required (reuses tables from #13).
+
