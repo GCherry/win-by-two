@@ -5,6 +5,8 @@ import {
   DEFAULT_TIME_RANGE,
   DEFAULT_UNIT_SYSTEM,
   DEFAULT_USER_TARGETS,
+  isRefreshTokenExpired,
+  isRefreshTokenExpiringSoon,
   THEME_MODES,
   THEME_PALETTES,
   TIME_RANGES,
@@ -13,6 +15,7 @@ import type {
   AppSettings,
   DataSourceId,
   SyncConnectionState,
+  SyncErrorCode,
   SyncSourceStatus,
   ThemeMode,
   ThemePalette,
@@ -21,7 +24,7 @@ import type {
   UpdateAppSettingsInput,
 } from '@wb2/core/types';
 import type { Wb2Database } from './client.js';
-import { appSettings, syncState } from './schema.js';
+import { appSettings, oauthTokens, syncState } from './schema.js';
 
 const SETTINGS_ROW_ID = 1;
 const VALID_UNITS: readonly UnitSystem[] = ['imperial', 'metric'];
@@ -291,33 +294,89 @@ export function updateAppSettings(
   return getOrInitAppSettings(db);
 }
 
-export function getSyncSourceStatuses(db: Wb2Database): SyncSourceStatus[] {
+export interface SyncSourceStatusOptions {
+  nowMs?: number;
+  googleOAuthConfigured?: boolean;
+}
+
+const VALID_ERROR_CODES: readonly SyncErrorCode[] = [
+  'token_expired',
+  'auth_revoked',
+  'rate_limited',
+  'upstream_error',
+  'network_error',
+  'missing_credentials',
+];
+
+export function getSyncSourceStatuses(
+  db: Wb2Database,
+  options?: SyncSourceStatusOptions,
+): SyncSourceStatus[] {
+  const nowMs = options?.nowMs ?? Date.now();
   const rows = db.select().from(syncState).all();
+  const tokenRows = db.select().from(oauthTokens).all();
   const bySource = new Map(rows.map((r) => [r.source, r]));
+  const tokenBySource = new Map(tokenRows.map((t) => [t.source, t]));
   const sources: DataSourceId[] = ['fitbod', 'google-health'];
 
   return sources.map((source) => {
     const row = bySource.get(source);
-    if (!row) {
+    const token = tokenBySource.get(source);
+    const oauthConfigured =
+      source === 'google-health' ? options?.googleOAuthConfigured : undefined;
+    const refreshTokenExpiresAt = token?.refreshTokenExpiresAt ?? null;
+    const expired = token !== undefined && isRefreshTokenExpired(refreshTokenExpiresAt, nowMs);
+    const expiringSoon =
+      token !== undefined && !expired && isRefreshTokenExpiringSoon(refreshTokenExpiresAt, nowMs);
+
+    if (!row && !token) {
       return {
         source,
         label: SOURCE_LABELS[source],
         state: 'disconnected',
         lastSyncedAt: null,
+        lastAttemptAt: null,
+        refreshTokenExpiresAt: null,
+        expiringSoon: false,
+        errorCode: null,
         detail: 'Not connected yet',
+        ...(oauthConfigured !== undefined ? { oauthConfigured } : {}),
       };
     }
 
-    const state = VALID_SYNC_STATES.includes(row.status as SyncConnectionState)
-      ? (row.status as SyncConnectionState)
-      : 'disconnected';
+    let state: SyncConnectionState =
+      row && VALID_SYNC_STATES.includes(row.status as SyncConnectionState)
+        ? (row.status as SyncConnectionState)
+        : token
+          ? 'connected'
+          : 'disconnected';
+
+    let errorCode: SyncErrorCode | null =
+      row?.lastErrorCode && VALID_ERROR_CODES.includes(row.lastErrorCode as SyncErrorCode)
+        ? (row.lastErrorCode as SyncErrorCode)
+        : null;
+
+    let detail: string | null =
+      row?.lastErrorMessage ??
+      (state === 'connected' ? 'Synced' : state === 'syncing' ? 'Syncing…' : 'Not connected yet');
+
+    if (expired && state !== 'disconnected') {
+      state = 'needs-reconnect';
+      errorCode = 'token_expired';
+      detail = 'Token expired — Reconnect required';
+    }
 
     return {
       source,
       label: SOURCE_LABELS[source],
       state,
-      lastSyncedAt: row.lastSyncedAt,
-      detail: row.lastErrorMessage ?? (state === 'connected' ? 'Synced' : 'Not connected yet'),
+      lastSyncedAt: row?.lastSyncedAt ?? null,
+      lastAttemptAt: row?.lastAttemptAt ?? null,
+      refreshTokenExpiresAt,
+      expiringSoon: state !== 'disconnected' && state !== 'needs-reconnect' ? expiringSoon : false,
+      errorCode,
+      detail,
+      ...(oauthConfigured !== undefined ? { oauthConfigured } : {}),
     };
   });
 }

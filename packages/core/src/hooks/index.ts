@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { Wb2Client } from '../api/index.js';
-import type { UpdateAppSettingsInput } from '../types/index.js';
+import type { DataSourceId, UpdateAppSettingsInput } from '../types/index.js';
 
 export const wb2Keys = {
   all: ['wb2'] as const,
@@ -14,6 +14,8 @@ export function healthQueryOptions(client: Wb2Client) {
     queryFn: ({ signal }) => client.getHealth({ signal }),
     staleTime: 30_000,
     retry: 1,
+    refetchInterval: (query) =>
+      query.state.data?.sources.some((s) => s.state === 'syncing') ? 2_000 : false,
   });
 }
 
@@ -29,5 +31,17 @@ export function settingsQueryOptions(client: Wb2Client) {
 export function updateSettingsMutationOptions(client: Wb2Client) {
   return {
     mutationFn: (input: UpdateAppSettingsInput) => client.updateSettings(input),
+  };
+}
+
+export function triggerSyncMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (source: DataSourceId) => client.triggerSync(source),
+  };
+}
+
+export function disconnectSourceMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (source: DataSourceId) => client.disconnectSource(source),
   };
 }

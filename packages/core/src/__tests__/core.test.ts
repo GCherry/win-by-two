@@ -5,8 +5,13 @@ import {
   DEFAULT_THEME_PALETTE,
   DEFAULT_TIME_RANGE,
   DEFAULT_USER_TARGETS,
+  formatSyncFreshness,
   getDefaultAppSettings,
   getInitialShellPreferences,
+  getRefreshTokenRemainingHours,
+  isRefreshTokenExpired,
+  isRefreshTokenExpiringSoon,
+  isSourceStale,
 } from '../domain/index.js';
 import {
   displayWeightToKg,
@@ -71,6 +76,36 @@ describe('@wb2/core domain defaults', () => {
     expect(settings.targets.sleepSec).toBe(28800);
     expect(settings.targets.weightKg).toBeNull();
   });
+
+  it('classifies refresh-token expiry boundaries, staleness, and freshness labels', () => {
+    const nowMs = Date.parse('2026-12-15T12:00:00.000Z');
+    const in24h = new Date(nowMs + 24 * 60 * 60 * 1000).toISOString();
+    const in25h = new Date(nowMs + 25 * 60 * 60 * 1000).toISOString();
+    const in6h = new Date(nowMs + 6 * 60 * 60 * 1000).toISOString();
+    const past = new Date(nowMs - 1000).toISOString();
+
+    expect(isRefreshTokenExpiringSoon(in24h, nowMs)).toBe(true);
+    expect(isRefreshTokenExpiringSoon(in6h, nowMs)).toBe(true);
+    expect(isRefreshTokenExpiringSoon(in25h, nowMs)).toBe(false);
+    expect(isRefreshTokenExpiringSoon(past, nowMs)).toBe(false);
+    expect(isRefreshTokenExpiringSoon(null, nowMs)).toBe(false);
+
+    expect(isRefreshTokenExpired(past, nowMs)).toBe(true);
+    expect(isRefreshTokenExpired(new Date(nowMs).toISOString(), nowMs)).toBe(true);
+    expect(isRefreshTokenExpired(in6h, nowMs)).toBe(false);
+    expect(isRefreshTokenExpired(null, nowMs)).toBe(false);
+    expect(getRefreshTokenRemainingHours(in6h, nowMs)).toBe(6);
+
+    expect(isSourceStale(null, nowMs)).toBe(true);
+    expect(isSourceStale(new Date(nowMs - 30 * 60 * 1000).toISOString(), nowMs)).toBe(false);
+    expect(isSourceStale(new Date(nowMs - 61 * 60 * 1000).toISOString(), nowMs)).toBe(true);
+
+    expect(formatSyncFreshness(null, nowMs)).toBe('Never synced');
+    expect(formatSyncFreshness(new Date(nowMs - 30_000).toISOString(), nowMs)).toBe('Just now');
+    expect(formatSyncFreshness(new Date(nowMs - 12 * 60_000).toISOString(), nowMs)).toBe('12m ago');
+    expect(formatSyncFreshness(new Date(nowMs - 3 * 3600_000).toISOString(), nowMs)).toBe('3h ago');
+    expect(formatSyncFreshness(new Date(nowMs - 2 * 86400_000).toISOString(), nowMs)).toBe('2d ago');
+  });
 });
 
 describe('@wb2/core API client', () => {
@@ -122,6 +157,54 @@ describe('@wb2/core API client', () => {
         method: 'PUT',
         headers: expect.objectContaining({ 'Content-Type': 'application/json' }),
       }),
+    );
+  });
+
+  it('triggers sync and disconnects Google Health via POST endpoints', async () => {
+    const syncResult = {
+      source: 'google-health',
+      mode: 'backfill',
+      status: {
+        source: 'google-health',
+        label: 'Google Health',
+        state: 'connected',
+        lastSyncedAt: '2026-12-15T12:00:00.000Z',
+        detail: 'Synced',
+      },
+      counts: {
+        dailyMetrics: 7,
+        sleepSessions: 5,
+        activities: 2,
+        bodyMeasurements: 1,
+      },
+    };
+    const disconnectedStatus = {
+      source: 'google-health',
+      label: 'Google Health',
+      state: 'disconnected',
+      lastSyncedAt: null,
+      detail: 'Not connected yet',
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(syncResult), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(disconnectedStatus), { status: 200 }));
+
+    const client = createWb2Client({ baseUrl: '', fetch: fetchMock });
+    const run = await client.triggerSync('google-health');
+    expect(run.counts.dailyMetrics).toBe(7);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/sync/google-health',
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    const status = await client.disconnectSource('google-health');
+    expect(status.state).toBe('disconnected');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/auth/google/disconnect',
+      expect.objectContaining({ method: 'POST' }),
     );
   });
 

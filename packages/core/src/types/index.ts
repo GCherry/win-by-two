@@ -22,12 +22,39 @@ export type SyncConnectionState =
   | 'disconnected'
   | 'error';
 
+export type SyncErrorCode =
+  | 'token_expired'
+  | 'auth_revoked'
+  | 'rate_limited'
+  | 'upstream_error'
+  | 'network_error'
+  | 'missing_credentials';
+
 export interface SyncSourceStatus {
   source: DataSourceId;
   label: string;
   state: SyncConnectionState;
   lastSyncedAt: string | null;
   detail: string | null;
+  lastAttemptAt?: string | null;
+  refreshTokenExpiresAt?: string | null;
+  expiringSoon?: boolean;
+  errorCode?: SyncErrorCode | null;
+  oauthConfigured?: boolean;
+}
+
+export interface SyncRunCounts {
+  dailyMetrics: number;
+  sleepSessions: number;
+  activities: number;
+  bodyMeasurements: number;
+}
+
+export interface SyncRunResult {
+  source: DataSourceId;
+  mode: 'backfill' | 'incremental';
+  status: SyncSourceStatus;
+  counts: SyncRunCounts;
 }
 
 export interface HealthResponse {
