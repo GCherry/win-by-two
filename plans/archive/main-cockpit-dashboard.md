@@ -204,14 +204,14 @@ Built the full **Wave × Pulse Cockpit** dashboard in `apps/web/src/features/das
 
 ### Phase 3: Full Workspace Verification, Review, Acceptance Check & PR
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Coordinator (Engineering) — Dec 19, 2026 03:25:35 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Release) — Dec 19, 2026 03:37:50 PM PST
 
 - [x] Run full workspace suite in dependency order: `pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm audit --prod --audit-level=high`
 - [x] Run Playwright E2E smoke suite (`e2e/app-shell.spec.ts`) locally using preinstalled Chromium binary (`chromium_headless_shell-1255`) and inspect screenshots across both palettes (`mint-gold-black` Dark, `gold-black-white` Light)
-- [ ] Dispatch independent read-only `Reviewer` (`code-review`, 2-axis Standards + Spec) on `main...HEAD` (Round 2 after fixing 3 Round 1 blocking findings)
-- [ ] Run read-only `Planner` `Acceptance Check` grading all plan checkboxes and Issue `#17` acceptance criteria
-- [ ] Sync verified `- [x]` checkboxes on Issue `#17`, archive `plans/main-cockpit-dashboard.md` → `plans/archive/main-cockpit-dashboard.md` via `Release`, and open PR with `Closes #17`
+- [x] Dispatch independent read-only `Reviewer` (`code-review`, 2-axis Standards + Spec) on `main...HEAD` (Round 1 `FAIL` on `df874ea` → Round 2 `PASS`/`PASS` on `8f48c14`)
+- [x] Run read-only `Planner` `Acceptance Check` grading all plan checkboxes and Issue `#17` acceptance criteria (Run 1 on `8f48c14`: all Issue `#17` ACs, Q1–Q3, dedup, and cache invalidation `met`; Phase 3 `Reviewer` checkbox synced here)
+- [x] Sync verified `- [x]` checkboxes on Issue `#17`, archive `plans/main-cockpit-dashboard.md` → `plans/archive/main-cockpit-dashboard.md` via `Release`, and open PR with `Closes #17`
 
 #### Verification Plan
 
@@ -219,12 +219,12 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 - `pnpm audit --prod --audit-level=high` — **exit `0`**, `No known vulnerabilities found` (no dependency changes since prior run).
 - Local Playwright E2E (`WB2_DB_PATH=/tmp/wb2-e2e-local.sqlite` + preinstalled `chromium_headless_shell-1255` via temp config, cleaned up afterward) — **exit `0`**, `4 passed (13.7s)`. Screenshots inspected visually for both palettes (`mint-gold-black` Dark, `gold-black-white` Light): crisp `Steps Goal` ring contrast, single-line `ms` axis labels, combined `HRV & RHR: In range` badge.
 - Note: Playwright's bundled `chromium_headless_shell-1259` is absent on this VM; standard CI job `E2E Tests (Playwright)` will verify against bundled Chromium on the PR.
-- `Reviewer` verdict: Round 1 `FAIL` on `df874ea` (3 blocking findings fixed: `OverviewHeroCard` `> 0` target guards, `DashboardView.test.tsx` pinned clock, `query.ts` neglected muscle ranking before top-8 slice). Round 2 _(pending)_.
-- `Planner` `Acceptance Check`: _(pending)_
+- `Reviewer` verdict: Round 1 `FAIL` on `df874ea` (3 blocking findings fixed in `8f48c14`: `OverviewHeroCard` `> 0` target guards, `DashboardView.test.tsx` pinned clock, `query.ts` neglected muscle ranking before top-8 slice). **Round 2 `PASS` / `PASS` (`0` blocking findings) on `main...8f48c141124fa2ace8beb7a858044a014822bbc8`.**
+- `Planner` `Acceptance Check`: Run 1 on `8f48c14` — **all Issue `#17` ACs, Q1–Q3, dedup integrity, and cache invalidation `met`** (only bookkeeping item was ticking the Phase 3 `Reviewer` Round 2 checkbox, completed here prior to archival).
 
 #### Phase Summary
 
-All 3 Round 1 `Reviewer` blocking findings and minor hygiene items are fixed and verified (`@wb2/core` `13/13`, `@wb2/server` `42 passed | 1 skipped`, `@wb2/web` `20/20`, exit `0`). Ready to commit and dispatch Round 2 `Reviewer` (`L2` Narrowing Gate).
+All implementation, verification (`75 passed | 1 skipped` tests, local Playwright E2E `4/4`, `pnpm audit --prod` 0 vulnerabilities), Round 2 independent `Reviewer` (`PASS`/`PASS`, `0` blocking findings), and `Planner` `Acceptance Check` (`all met`) are complete. Archived to `plans/archive/main-cockpit-dashboard.md` for PR merge review.
 
 ## Final Recap
 
