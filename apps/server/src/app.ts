@@ -8,6 +8,15 @@ import {
   updateAppSettings,
   validateUpdateAppSettingsInput,
 } from './db/settings.js';
+import {
+  DedupValidationError,
+  deleteDedupOverride,
+  getDedupGroups,
+  listDedupOverrides,
+  queryUnifiedFeed,
+  upsertDedupOverride,
+  validateUpsertDedupOverrideInput,
+} from './dedup/engine.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
 import {
   loadFitbodOAuthConfig,
@@ -595,6 +604,68 @@ export function createApp(options?: CreateAppOptions) {
       }
       throw err;
     }
+  });
+
+  app.get('/api/dedup/groups', (c) => {
+    return c.json(getDedupGroups(dbHandle.db));
+  });
+
+  app.get('/api/dedup/overrides', (c) => {
+    return c.json({ overrides: listDedupOverrides(dbHandle.db) });
+  });
+
+  app.put('/api/dedup/overrides', async (c) => {
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    if (!bodyResult.data) {
+      return c.json({ error: 'Dedup override payload must be a JSON object' }, 400);
+    }
+
+    try {
+      const validated = validateUpsertDedupOverrideInput(bodyResult.data);
+      const result = upsertDedupOverride(dbHandle.db, validated, getNow());
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof DedupValidationError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.delete('/api/dedup/overrides/:id', (c) => {
+    const id = c.req.param('id');
+    const deleted = deleteDedupOverride(dbHandle.db, id);
+    if (!deleted) {
+      return c.json({ error: `Dedup override not found: ${id}` }, 404);
+    }
+    return c.json({ deleted: true, id });
+  });
+
+  app.get('/api/workouts-activities', (c) => {
+    const includeRaw = c.req.query('includeDuplicates');
+    const includeDuplicates = includeRaw === 'true' || includeRaw === '1';
+    const from = c.req.query('from');
+    const to = c.req.query('to');
+    const limitParam = c.req.query('limit');
+    let limit: number | undefined;
+    if (limitParam !== undefined) {
+      const parsed = Number.parseInt(limitParam, 10);
+      if (!Number.isFinite(parsed) || parsed < 1) {
+        return c.json({ error: 'limit must be a positive integer' }, 400);
+      }
+      limit = parsed;
+    }
+
+    const result = queryUnifiedFeed(dbHandle.db, {
+      includeDuplicates,
+      from,
+      to,
+      limit,
+    });
+    return c.json(result);
   });
 
   return app;

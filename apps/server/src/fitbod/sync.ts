@@ -10,6 +10,7 @@ import {
   workoutSets,
 } from '../db/schema.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
+import { recomputeDeduplication } from '../dedup/engine.js';
 import type { ServerFetch } from '../google/oauth.js';
 import {
   createFitbodMcpClient,
@@ -308,6 +309,8 @@ export async function syncFitbod(
           .run();
       }
     });
+
+    recomputeDeduplication(db);
 
     recordFitbodSyncState(db, {
       status: 'connected',

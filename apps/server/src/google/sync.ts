@@ -9,6 +9,7 @@ import {
   syncState,
 } from '../db/schema.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
+import { recomputeDeduplication } from '../dedup/engine.js';
 import {
   GoogleHealthClient,
   isExpiredSyncTokenError,
@@ -400,6 +401,8 @@ async function runGoogleHealthSync(
           .run();
       }
     });
+
+    recomputeDeduplication(db);
 
     recordGoogleSyncState(db, {
       status: 'connected',
