@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { SyncRunResult, SyncTriggerMode } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import {
@@ -35,6 +35,8 @@ const INCREMENTAL_LOOKBACK_DAYS = 7;
 const FULL_HISTORY_FROM_ISO = '2010-01-01T00:00:00Z';
 const MAX_WORKOUT_PAGES = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const LARGE_BACKFILL_PACING_THRESHOLD = 10;
+const DEFAULT_LARGE_BACKFILL_PACING_MS = 200;
 
 export interface FitbodSyncOptions {
   mode?: SyncTriggerMode;
@@ -43,8 +45,11 @@ export interface FitbodSyncOptions {
   sleep?: (ms: number) => Promise<void>;
   maxRetries?: number;
   detailConcurrency?: number;
+  detailPacingMs?: number;
   mcpClientFactory?: () => Promise<FitbodMcpClient>;
 }
+
+const defaultSyncSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export async function syncFitbod(
   db: Wb2Database,
@@ -126,43 +131,74 @@ export async function syncFitbod(
       cursor = nextCursor;
     }
 
-    // 2. Fetch set-level workout details capped at concurrency 2 (numeric workout_id per Fitbod MCP schema)
+    // 2. Skip already-cached unchanged historical workouts during backfill/full sync so Retry Sync resumes cleanly
+    const existingWorkoutRows = db
+      .select({
+        id: workouts.id,
+        durationSec: workouts.durationSec,
+      })
+      .from(workouts)
+      .all();
+    const existingById = new Map(existingWorkoutRows.map((row) => [row.id, row]));
+
+    const setCountRows = db
+      .select({
+        workoutId: workoutSets.workoutId,
+        count: sql<number>`count(*)`,
+      })
+      .from(workoutSets)
+      .groupBy(workoutSets.workoutId)
+      .all();
+    const setCountByWorkoutId = new Map(
+      setCountRows.map((row) => [row.workoutId, Number(row.count)]),
+    );
+
+    const recentCutoffMs = nowMs - INCREMENTAL_LOOKBACK_DAYS * DAY_MS;
+    const summariesToFetch = allSummaries.filter((summary) => {
+      if (resolvedMode === 'incremental') {
+        return true;
+      }
+      const startedMs = Date.parse(summary.startedAt);
+      if (!Number.isFinite(startedMs) || startedMs >= recentCutoffMs) {
+        return true;
+      }
+      const cached = existingById.get(`fitbod:${summary.externalId}`);
+      if (!cached) {
+        return true;
+      }
+      if (cached.durationSec !== summary.durationSec) {
+        return true;
+      }
+      const existingSets = setCountByWorkoutId.get(cached.id) ?? 0;
+      return existingSets === 0 && summary.totalVolumeKg > 0;
+    });
+
+    // 3. Fetch set-level workout details capped at concurrency 2, checkpointing each workout immediately to SQLite
     const concurrency = options?.detailConcurrency ?? FITBOD_DETAIL_CONCURRENCY;
-    const detailedWorkouts = await mapWithConcurrency(allSummaries, concurrency, async (summary) => {
+    const pacingSleep = options?.sleep ?? defaultSyncSleep;
+    const effectivePacingMs =
+      options?.detailPacingMs !== undefined
+        ? options.detailPacingMs
+        : summariesToFetch.length > LARGE_BACKFILL_PACING_THRESHOLD
+          ? DEFAULT_LARGE_BACKFILL_PACING_MS
+          : 0;
+
+    let fetchedWorkoutsCount = 0;
+    let workoutSetsCount = 0;
+
+    await mapWithConcurrency(summariesToFetch, concurrency, async (summary, idx) => {
+      if (effectivePacingMs > 0 && idx > 0) {
+        await pacingSleep(effectivePacingMs);
+      }
       const numericId = Number(summary.externalId);
-      const workoutIdArg = Number.isSafeInteger(numericId) && numericId > 0 ? numericId : summary.externalId;
+      const workoutIdArg =
+        Number.isSafeInteger(numericId) && numericId > 0 ? numericId : summary.externalId;
       const rawDetail = await client!.callTool('get_workout_details', {
         workout_id: workoutIdArg,
       });
-      return parseFitbodWorkoutDetails(rawDetail, summary, nowIso);
-    });
+      const { workout, sets } = parseFitbodWorkoutDetails(rawDetail, summary, nowIso);
 
-    // 3. Fetch PRs, muscle-group balance, and muscle strength scores using live Fitbod MCP tool contracts
-    const prWeeks = resolvedMode === 'incremental' ? 12 : 52;
-    const rawPrs = await client.callTool('get_personal_records', {
-      weeks: prWeeks,
-      limit: 100,
-    });
-    const prRows = parseFitbodPersonalRecords(rawPrs, nowIso);
-
-    const balanceWeeks = resolvedMode === 'incremental' ? 4 : 52;
-    const balanceWindowKey = resolvedMode === 'incremental' ? '4w' : '52w';
-    const rawBalance = await client.callTool('get_muscle_group_balance', {
-      weeks: balanceWeeks,
-      top_n: 20,
-    });
-    const balanceRows = parseFitbodMuscleBalance(rawBalance, balanceWindowKey, nowIso);
-
-    const rawStrength = await client.callTool('get_muscle_strength_scores', {});
-    const strengthRow = parseFitbodStrengthScore(rawStrength, nowIso);
-
-    // 4. Persist all normalized SI records + raw_json atomically
-    let workoutSetsCount = 0;
-    db.transaction((tx) => {
-      const knownWorkoutIds = new Set<string>();
-
-      for (const { workout, sets } of detailedWorkouts) {
-        knownWorkoutIds.add(workout.id);
+      db.transaction((tx) => {
         tx.insert(workouts)
           .values(workout)
           .onConflictDoUpdate({
@@ -183,15 +219,37 @@ export async function syncFitbod(
         tx.delete(workoutSets).where(eq(workoutSets.workoutId, workout.id)).run();
         for (const setRow of sets) {
           tx.insert(workoutSets).values(setRow).run();
-          workoutSetsCount += 1;
         }
-      }
+      });
 
-      // Check existing workout IDs so personal_records FK never fails if a PR references an older workout
-      const existingWorkouts = tx.select({ id: workouts.id }).from(workouts).all();
-      for (const row of existingWorkouts) {
-        knownWorkoutIds.add(row.id);
-      }
+      fetchedWorkoutsCount += 1;
+      workoutSetsCount += sets.length;
+    });
+
+    // 4. Fetch PRs, muscle-group balance, and muscle strength scores using live Fitbod MCP tool contracts
+    const prWeeks = resolvedMode === 'incremental' ? 12 : 52;
+    const rawPrs = await client.callTool('get_personal_records', {
+      weeks: prWeeks,
+      limit: 100,
+    });
+    const prRows = parseFitbodPersonalRecords(rawPrs, nowIso);
+
+    const balanceWeeks = resolvedMode === 'incremental' ? 4 : 52;
+    const balanceWindowKey = resolvedMode === 'incremental' ? '4w' : '52w';
+    const rawBalance = await client.callTool('get_muscle_group_balance', {
+      weeks: balanceWeeks,
+      top_n: 20,
+    });
+    const balanceRows = parseFitbodMuscleBalance(rawBalance, balanceWindowKey, nowIso);
+
+    const rawStrength = await client.callTool('get_muscle_strength_scores', {});
+    const strengthRow = parseFitbodStrengthScore(rawStrength, nowIso);
+
+    // 5. Persist PRs, muscle-group balance, and strength score atomically
+    db.transaction((tx) => {
+      const knownWorkoutIds = new Set<string>(
+        tx.select({ id: workouts.id }).from(workouts).all().map((row) => row.id),
+      );
 
       for (const pr of prRows) {
         const safeWorkoutId =
@@ -274,7 +332,7 @@ export async function syncFitbod(
         sleepSessions: 0,
         activities: 0,
         bodyMeasurements: 0,
-        workouts: detailedWorkouts.length,
+        workouts: fetchedWorkoutsCount,
         workoutSets: workoutSetsCount,
         personalRecords: prRows.length,
         muscleBalanceSnapshots: balanceRows.length,

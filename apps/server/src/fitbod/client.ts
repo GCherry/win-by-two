@@ -3,7 +3,12 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Wb2Database } from '../db/client.js';
 import type { ServerFetch } from '../google/oauth.js';
 import { FITBOD_PROTOCOL_VERSION, type FitbodOAuthConfig } from './config.js';
-import { classifyFitbodError, FitbodSyncError } from './errors.js';
+import {
+  classifyFitbodError,
+  FitbodSyncError,
+  MAX_RETRY_AFTER_MS,
+  parseRetryAfterMs,
+} from './errors.js';
 import { getValidFitbodAccessToken } from './oauth.js';
 
 export const FITBOD_DETAIL_CONCURRENCY = 2;
@@ -58,11 +63,14 @@ export async function withFitbodRetries<T>(
     maxRetries?: number;
     sleep?: (ms: number) => Promise<void>;
     baseDelayMs?: number;
+    rateLimitBaseDelayMs?: number;
+    consumeRetryAfterMs?: () => number | undefined;
   },
 ): Promise<T> {
   const maxRetries = options?.maxRetries ?? FITBOD_MAX_RETRIES;
   const sleep = options?.sleep ?? defaultSleep;
   const baseDelayMs = options?.baseDelayMs ?? 250;
+  const rateLimitBaseDelayMs = options?.rateLimitBaseDelayMs ?? 1000;
 
   let attempt = 0;
   while (true) {
@@ -70,10 +78,19 @@ export async function withFitbodRetries<T>(
       return await fn();
     } catch (err) {
       const classified = classifyFitbodError(err);
+      const headerRetryAfterMs = options?.consumeRetryAfterMs?.();
       if (!classified.retryable || attempt >= maxRetries) {
         throw classified;
       }
-      const delayMs = baseDelayMs * 2 ** attempt;
+      let delayMs: number;
+      if (classified.code === 'rate_limited') {
+        const floorDelay =
+          attempt === 0 ? rateLimitBaseDelayMs : rateLimitBaseDelayMs * 3 ** attempt;
+        const retryAfterMs = classified.retryAfterMs ?? headerRetryAfterMs ?? 0;
+        delayMs = Math.min(Math.max(floorDelay, retryAfterMs), MAX_RETRY_AFTER_MS);
+      } else {
+        delayMs = baseDelayMs * 2 ** attempt;
+      }
       attempt += 1;
       await sleep(delayMs);
     }
@@ -93,6 +110,12 @@ export async function createFitbodMcpClient(
     fetchFn: baseFetch,
     now: deps?.now,
   });
+  let lastRetryAfterMs: number | undefined;
+  const consumeRetryAfterMs = (): number | undefined => {
+    const val = lastRetryAfterMs;
+    lastRetryAfterMs = undefined;
+    return val;
+  };
 
   const authedFetch: typeof fetch = async (input, init) => {
     const buildHeaders = (token: string): Headers => {
@@ -123,6 +146,10 @@ export async function createFitbodMcpClient(
       });
       response = await doFetch(currentAccessToken);
     }
+    if (response.status === 429) {
+      const nowMs = deps?.now ? deps.now().getTime() : Date.now();
+      lastRetryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'), nowMs);
+    }
     return response;
   };
 
@@ -145,7 +172,7 @@ export async function createFitbodMcpClient(
       async () => {
         await client.connect(transport);
       },
-      { maxRetries, sleep },
+      { maxRetries, sleep, consumeRetryAfterMs },
     );
   } catch (err) {
     await transport.close().catch(() => undefined);
@@ -176,7 +203,7 @@ export async function createFitbodMcpClient(
           }
           return result;
         },
-        { maxRetries, sleep },
+        { maxRetries, sleep, consumeRetryAfterMs },
       );
     },
     async close(): Promise<void> {

@@ -11,7 +11,7 @@ import {
 } from '../db/schema.js';
 import { withFitbodRetries, type FitbodMcpClient } from '../fitbod/client.js';
 import { loadFitbodOAuthConfig } from '../fitbod/config.js';
-import { classifyFitbodHttpError } from '../fitbod/errors.js';
+import { classifyFitbodHttpError, parseRetryAfterMs } from '../fitbod/errors.js';
 import { recordFitbodSyncState } from '../fitbod/oauth.js';
 import { syncFitbod } from '../fitbod/sync.js';
 import { recordGoogleSyncState } from '../google/oauth.js';
@@ -51,7 +51,33 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
     );
     expect(result).toBe('ok-after-2-retries');
     expect(rateAttempts).toBe(3);
-    expect(sleepCalls).toEqual([250, 500]);
+    expect(sleepCalls).toEqual([1000, 3000]);
+
+    // Honors explicit Retry-After header when larger than the 429 floor, clamped to 60s
+    const nowMs = Date.parse('2026-12-18T12:00:00.000Z');
+    expect(parseRetryAfterMs('5', nowMs)).toBe(5000);
+    expect(parseRetryAfterMs('120', nowMs)).toBe(60_000);
+    expect(parseRetryAfterMs('Fri, 18 Dec 2026 12:00:12 GMT', nowMs)).toBe(12_000);
+    expect(parseRetryAfterMs(null, nowMs)).toBeUndefined();
+
+    const retryAfterSleeps: number[] = [];
+    let raAttempts = 0;
+    await withFitbodRetries(
+      async () => {
+        raAttempts += 1;
+        if (raAttempts === 1) {
+          throw classifyFitbodHttpError(429, 'Too many requests', 4500);
+        }
+        return 'ok';
+      },
+      {
+        maxRetries: 2,
+        sleep: async (ms) => {
+          retryAfterSleeps.push(ms);
+        },
+      },
+    );
+    expect(retryAfterSleeps).toEqual([4500]);
 
     let failAttempts = 0;
     await expect(
@@ -289,5 +315,149 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
     expect(manualBody.results.fitbod!.outcome).toBe('synced');
     expect(manualBody.results['google-health']!.outcome).toBe('error');
     expect(manualBody.results['google-health']!.errorCode).toBe('auth_revoked');
+  });
+
+  it('checkpoints workouts incrementally on mid-backfill 429, skips cached historical workouts on retry, and paces large backfills', async () => {
+    const handle = createTestDb();
+    const nowMs = Date.parse('2026-12-18T12:00:00.000Z');
+    const config = loadFitbodOAuthConfig();
+
+    // 4 historical workouts (> 7 days old)
+    const historicalSummaries = [101, 102, 103, 104].map((id, i) => ({
+      workout_id: id,
+      date_performed: `2026-11-${String(10 + i).padStart(2, '0')}T10:00:00Z`,
+      duration: 2400,
+      volume: 2000,
+      muscle_groups: [{ name: 'Back' }],
+    }));
+
+    let failOn103 = true;
+    const fetchedDetailIds: number[] = [];
+
+    const makeClient = (): FitbodMcpClient => ({
+      async callTool(name, args = {}) {
+        if (name === 'get_workout_history') {
+          return { data: historicalSummaries, meta: { weight_unit: 'kg' } };
+        }
+        if (name === 'get_workout_details') {
+          const id = Number(args.workout_id);
+          fetchedDetailIds.push(id);
+          if (failOn103 && id === 103) {
+            throw classifyFitbodHttpError(429, 'Rate limit exceeded', 2000);
+          }
+          return {
+            data: {
+              workout_id: id,
+              date_performed: '2026-11-10T10:00:00Z',
+              duration: 2400,
+              volume: 2000,
+              sets: [
+                {
+                  exercise_name: 'Barbell Row',
+                  muscle_group_name: 'Back',
+                  breakdowns: [{ id: `s-${id}`, reps: 10, weight: 60 }],
+                },
+              ],
+            },
+            units: { weight: 'kg', volume: 'kg', distance: 'm', duration: 's' },
+          };
+        }
+        if (name === 'get_personal_records') return { records: [] };
+        if (name === 'get_muscle_group_balance') return { groups: [] };
+        if (name === 'get_muscle_strength_scores') {
+          return { summary: { overall_strength: 80, muscle_group_data: [] } };
+        }
+        return {};
+      },
+      async close() {
+        return undefined;
+      },
+    });
+
+    // Run 1: fails on workout 103 with 429, but workouts 101 & 102 are already checkpointed in SQLite
+    await expect(
+      syncFitbod(handle.db, config, {
+        now: () => new Date(nowMs),
+        detailConcurrency: 1,
+        mcpClientFactory: async () => makeClient(),
+      }),
+    ).rejects.toMatchObject({ code: 'rate_limited' });
+
+    expect(
+      handle.db
+        .select({ id: workouts.id })
+        .from(workouts)
+        .all()
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(['fitbod:101', 'fitbod:102']);
+    expect(handle.db.select().from(workoutSets).all()).toHaveLength(2);
+
+    // Run 2 (Retry Sync): skips already-cached 101 & 102 and only fetches 103 & 104
+    failOn103 = false;
+    fetchedDetailIds.length = 0;
+
+    const resumed = await syncFitbod(handle.db, config, {
+      now: () => new Date(nowMs + 5000),
+      detailConcurrency: 1,
+      mcpClientFactory: async () => makeClient(),
+    });
+    expect(fetchedDetailIds).toEqual([103, 104]);
+    expect(resumed.counts.workouts).toBe(2);
+    expect(handle.db.select().from(workouts).all()).toHaveLength(4);
+
+    // Large backfill (> 10 workouts) triggers inter-request pacing via sleep(200)
+    const pacingSleeps: number[] = [];
+    const manySummaries = Array.from({ length: 12 }, (_, i) => ({
+      workout_id: 2000 + i,
+      date_performed: `2026-10-${String(1 + i).padStart(2, '0')}T10:00:00Z`,
+      duration: 1800,
+      volume: 1000,
+      muscle_groups: [{ name: 'Chest' }],
+    }));
+
+    await syncFitbod(handle.db, config, {
+      mode: 'full',
+      now: () => new Date(nowMs + 10_000),
+      sleep: async (ms) => {
+        pacingSleeps.push(ms);
+      },
+      mcpClientFactory: async () => ({
+        async callTool(name, args = {}) {
+          if (name === 'get_workout_history') {
+            return { data: manySummaries, meta: { weight_unit: 'kg' } };
+          }
+          if (name === 'get_workout_details') {
+            return {
+              data: {
+                workout_id: args.workout_id,
+                date_performed: '2026-10-01T10:00:00Z',
+                duration: 1800,
+                sets: [
+                  {
+                    exercise_name: 'Push Up',
+                    muscle_group_name: 'Chest',
+                    breakdowns: [{ reps: 15, weight: 0 }],
+                  },
+                ],
+              },
+              units: { weight: 'kg', volume: 'kg', distance: 'm', duration: 's' },
+            };
+          }
+          if (name === 'get_personal_records') return { records: [] };
+          if (name === 'get_muscle_group_balance') return { groups: [] };
+          if (name === 'get_muscle_strength_scores') {
+            return { summary: { overall_strength: 80, muscle_group_data: [] } };
+          }
+          return {};
+        },
+        async close() {
+          return undefined;
+        },
+      }),
+    });
+
+    expect(pacingSleeps).toHaveLength(11);
+    expect(pacingSleeps.every((ms) => ms === 200)).toBe(true);
   });
 });
