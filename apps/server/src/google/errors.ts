@@ -49,8 +49,32 @@ export function classifyGoogleHttpError(status: number, bodyText = ''): GoogleSy
     lowerBody.includes('invalid_grant') ||
     lowerBody.includes('token has been expired or revoked') ||
     lowerBody.includes('unauthenticated');
+  const isDisallowedScopes = lowerBody.includes('disallowed_oauth_scopes');
 
-  if (status === 401 || status === 403 || (status === 400 && isInvalidGrant)) {
+  if (status === 403 && isDisallowedScopes) {
+    return new GoogleSyncError({
+      code: 'auth_revoked',
+      userMessage:
+        'Disallowed OAuth scope (403/DISALLOWED_OAUTH_SCOPES) — Disconnect & Reconnect required',
+      message: `Google Health rejected token scopes (403): ${bodyText}`,
+      status,
+      retryable: false,
+      requiresReconnect: true,
+    });
+  }
+
+  if (status === 403) {
+    return new GoogleSyncError({
+      code: 'auth_revoked',
+      userMessage: 'Permission denied (403) — Reconnect required',
+      message: `Google Health permission denied (403): ${bodyText || 'PERMISSION_DENIED'}`,
+      status,
+      retryable: false,
+      requiresReconnect: true,
+    });
+  }
+
+  if (status === 401 || (status === 400 && isInvalidGrant)) {
     return new GoogleSyncError({
       code: 'auth_revoked',
       userMessage: 'Auth revoked (401/invalid_grant) — Reconnect required',

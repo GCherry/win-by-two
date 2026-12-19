@@ -2,13 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Google Health API v4 rejects tokens carrying non-Health scopes (403 DISALLOWED_OAUTH_SCOPES,
+// e.g. drive_resource). Keep this list strictly to googlehealth.* scopes; any future Drive/Sheets
+// integration must use a separate OAuth token/flow.
 export const GOOGLE_HEALTH_SCOPES = [
   'https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly',
   'https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly',
   'https://www.googleapis.com/auth/googlehealth.sleep.readonly',
   'https://www.googleapis.com/auth/googlehealth.profile.readonly',
   'https://www.googleapis.com/auth/googlehealth.settings.readonly',
-  'https://www.googleapis.com/auth/drive.file',
 ] as const;
 
 export const DEFAULT_GOOGLE_AUTH_URI = 'https://accounts.google.com/o/oauth2/v2/auth';
