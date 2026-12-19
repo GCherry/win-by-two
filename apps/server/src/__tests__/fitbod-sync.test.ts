@@ -79,6 +79,43 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
     );
     expect(retryAfterSleeps).toEqual([4500]);
 
+    // Non-destructive getRetryAfterMs is read only for 429 and shared across concurrent retries
+    const sharedSleeps: number[] = [];
+    const deadlineMs = nowMs + 5000;
+    let c1 = 0;
+    let c2 = 0;
+    await Promise.all([
+      withFitbodRetries(
+        async () => {
+          c1 += 1;
+          if (c1 === 1) throw classifyFitbodHttpError(429, 'Rate limited');
+          return 'ok1';
+        },
+        {
+          maxRetries: 1,
+          sleep: async (ms) => {
+            sharedSleeps.push(ms);
+          },
+          getRetryAfterMs: () => deadlineMs - nowMs,
+        },
+      ),
+      withFitbodRetries(
+        async () => {
+          c2 += 1;
+          if (c2 === 1) throw classifyFitbodHttpError(429, 'Rate limited');
+          return 'ok2';
+        },
+        {
+          maxRetries: 1,
+          sleep: async (ms) => {
+            sharedSleeps.push(ms);
+          },
+          getRetryAfterMs: () => deadlineMs - nowMs,
+        },
+      ),
+    ]);
+    expect(sharedSleeps).toEqual([5000, 5000]);
+
     let failAttempts = 0;
     await expect(
       withFitbodRetries(
@@ -459,5 +496,71 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
 
     expect(pacingSleeps).toHaveLength(11);
     expect(pacingSleeps.every((ms) => ms === 200)).toBe(true);
+  });
+
+  it('drains in-flight sibling worker cleanly and stops pulling new items on mid-backfill 429 at concurrency 2', async () => {
+    const handle = createTestDb();
+    const nowMs = Date.parse('2026-12-18T12:00:00.000Z');
+    const config = loadFitbodOAuthConfig();
+
+    const summaries = [301, 302, 303, 304].map((id, i) => ({
+      workout_id: id,
+      date_performed: `2026-11-${String(1 + i).padStart(2, '0')}T10:00:00Z`,
+      duration: 1800,
+      volume: 1000,
+      muscle_groups: [{ name: 'Back' }],
+    }));
+
+    const startedIds: number[] = [];
+    let siblingCompletedBeforeReject = false;
+
+    await expect(
+      syncFitbod(handle.db, config, {
+        now: () => new Date(nowMs),
+        detailConcurrency: 2,
+        mcpClientFactory: async () => ({
+          async callTool(name, args = {}) {
+            if (name === 'get_workout_history') {
+              return { data: summaries, meta: { weight_unit: 'kg' } };
+            }
+            if (name === 'get_workout_details') {
+              const id = Number(args.workout_id);
+              startedIds.push(id);
+              if (id === 301) {
+                throw classifyFitbodHttpError(429, 'Rate limit exceeded');
+              }
+              await new Promise((r) => setTimeout(r, 20));
+              siblingCompletedBeforeReject = true;
+              return {
+                data: {
+                  workout_id: id,
+                  date_performed: '2026-11-02T10:00:00Z',
+                  duration: 1800,
+                  sets: [
+                    {
+                      exercise_name: 'Row',
+                      muscle_group_name: 'Back',
+                      breakdowns: [{ id: `s-${id}`, reps: 10, weight: 50 }],
+                    },
+                  ],
+                },
+                units: { weight: 'kg', volume: 'kg', distance: 'm', duration: 's' },
+              };
+            }
+            return {};
+          },
+          async close() {
+            return undefined;
+          },
+        }),
+      }),
+    ).rejects.toMatchObject({ code: 'rate_limited' });
+
+    // Sibling worker (302) finished cleanly before syncFitbod settled, and 303/304 were never pulled
+    expect(siblingCompletedBeforeReject).toBe(true);
+    expect(startedIds.sort()).toEqual([301, 302]);
+    expect(handle.db.select({ id: workouts.id }).from(workouts).all().map((r) => r.id)).toEqual([
+      'fitbod:302',
+    ]);
   });
 });

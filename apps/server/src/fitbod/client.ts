@@ -36,15 +36,25 @@ export async function mapWithConcurrency<T, R>(
   const safeLimit = Math.max(1, Math.floor(limit));
   const results = new Array<R>(items.length);
   let nextIndex = 0;
+  let hasError = false;
+  let firstError: unknown;
 
   async function runWorker(): Promise<void> {
-    while (true) {
+    while (!hasError) {
       const currentIndex = nextIndex;
       nextIndex += 1;
       if (currentIndex >= items.length) {
         return;
       }
-      results[currentIndex] = await worker(items[currentIndex]!, currentIndex);
+      try {
+        results[currentIndex] = await worker(items[currentIndex]!, currentIndex);
+      } catch (err) {
+        if (!hasError) {
+          hasError = true;
+          firstError = err;
+        }
+        return;
+      }
     }
   }
 
@@ -53,7 +63,10 @@ export async function mapWithConcurrency<T, R>(
   for (let i = 0; i < workerCount; i += 1) {
     workers.push(runWorker());
   }
-  await Promise.all(workers);
+  await Promise.allSettled(workers);
+  if (hasError) {
+    throw firstError;
+  }
   return results;
 }
 
@@ -64,7 +77,7 @@ export async function withFitbodRetries<T>(
     sleep?: (ms: number) => Promise<void>;
     baseDelayMs?: number;
     rateLimitBaseDelayMs?: number;
-    consumeRetryAfterMs?: () => number | undefined;
+    getRetryAfterMs?: () => number | undefined;
   },
 ): Promise<T> {
   const maxRetries = options?.maxRetries ?? FITBOD_MAX_RETRIES;
@@ -78,14 +91,13 @@ export async function withFitbodRetries<T>(
       return await fn();
     } catch (err) {
       const classified = classifyFitbodError(err);
-      const headerRetryAfterMs = options?.consumeRetryAfterMs?.();
       if (!classified.retryable || attempt >= maxRetries) {
         throw classified;
       }
       let delayMs: number;
       if (classified.code === 'rate_limited') {
-        const floorDelay =
-          attempt === 0 ? rateLimitBaseDelayMs : rateLimitBaseDelayMs * 3 ** attempt;
+        const floorDelay = rateLimitBaseDelayMs * 3 ** attempt;
+        const headerRetryAfterMs = options?.getRetryAfterMs?.();
         const retryAfterMs = classified.retryAfterMs ?? headerRetryAfterMs ?? 0;
         delayMs = Math.min(Math.max(floorDelay, retryAfterMs), MAX_RETRY_AFTER_MS);
       } else {
@@ -110,11 +122,12 @@ export async function createFitbodMcpClient(
     fetchFn: baseFetch,
     now: deps?.now,
   });
-  let lastRetryAfterMs: number | undefined;
-  const consumeRetryAfterMs = (): number | undefined => {
-    const val = lastRetryAfterMs;
-    lastRetryAfterMs = undefined;
-    return val;
+  // Monotonic shared rate-limit deadline so concurrent workers never clobber each other's Retry-After
+  let rateLimitedUntilMs = 0;
+  const getRetryAfterMs = (): number | undefined => {
+    const nowMs = deps?.now ? deps.now().getTime() : Date.now();
+    const remaining = rateLimitedUntilMs - nowMs;
+    return remaining > 0 ? Math.min(remaining, MAX_RETRY_AFTER_MS) : undefined;
   };
 
   const authedFetch: typeof fetch = async (input, init) => {
@@ -148,7 +161,10 @@ export async function createFitbodMcpClient(
     }
     if (response.status === 429) {
       const nowMs = deps?.now ? deps.now().getTime() : Date.now();
-      lastRetryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'), nowMs);
+      const parsedMs = parseRetryAfterMs(response.headers.get('retry-after'), nowMs);
+      if (parsedMs !== undefined) {
+        rateLimitedUntilMs = Math.max(rateLimitedUntilMs, nowMs + parsedMs);
+      }
     }
     return response;
   };
@@ -172,7 +188,7 @@ export async function createFitbodMcpClient(
       async () => {
         await client.connect(transport);
       },
-      { maxRetries, sleep, consumeRetryAfterMs },
+      { maxRetries, sleep, getRetryAfterMs },
     );
   } catch (err) {
     await transport.close().catch(() => undefined);
@@ -203,7 +219,7 @@ export async function createFitbodMcpClient(
           }
           return result;
         },
-        { maxRetries, sleep, consumeRetryAfterMs },
+        { maxRetries, sleep, getRetryAfterMs },
       );
     },
     async close(): Promise<void> {
