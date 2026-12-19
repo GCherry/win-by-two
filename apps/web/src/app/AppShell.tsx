@@ -139,9 +139,11 @@ export function AppShell() {
   }, [queryClient]);
 
   useEffect(() => {
-    if (!autoSyncTriggeredRef.current && healthQuery.isSuccess && hasStaleConnectedSource) {
+    if (!autoSyncTriggeredRef.current && healthQuery.isSuccess) {
       autoSyncTriggeredRef.current = true;
-      parallelSyncMutation.mutate({ onlyStale: true });
+      if (hasStaleConnectedSource) {
+        parallelSyncMutation.mutate({ onlyStale: true });
+      }
     }
   }, [healthQuery.isSuccess, hasStaleConnectedSource, parallelSyncMutation]);
 

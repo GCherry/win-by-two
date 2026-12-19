@@ -348,7 +348,7 @@ export async function exchangeFitbodAuthCode(
 export async function refreshFitbodAccessToken(
   db: Wb2Database,
   config: FitbodOAuthConfig,
-  deps?: FitbodOAuthDeps & { force?: boolean },
+  deps?: FitbodOAuthDeps & { force?: boolean; staleAccessToken?: string },
 ): Promise<OAuthTokenRecord> {
   return withTokenRefreshLock('fitbod', async () => {
     const nowDate = deps?.now ? deps.now() : new Date();
@@ -369,6 +369,17 @@ export async function refreshFitbodAccessToken(
         updatedAt: nowIso,
       });
       throw createFitbodTokenExpiredError();
+    }
+
+    if (
+      deps?.staleAccessToken &&
+      current.accessToken !== deps.staleAccessToken &&
+      current.expiresAt
+    ) {
+      const expiresMs = Date.parse(current.expiresAt);
+      if (Number.isFinite(expiresMs) && expiresMs - nowMs > ACCESS_TOKEN_REFRESH_BUFFER_MS) {
+        return current;
+      }
     }
 
     if (!deps?.force && current.expiresAt) {
@@ -465,7 +476,7 @@ export async function refreshFitbodAccessToken(
 export async function getValidFitbodAccessToken(
   db: Wb2Database,
   config: FitbodOAuthConfig,
-  deps?: FitbodOAuthDeps & { forceRefresh?: boolean },
+  deps?: FitbodOAuthDeps & { forceRefresh?: boolean; staleAccessToken?: string },
 ): Promise<string> {
   const nowDate = deps?.now ? deps.now() : new Date();
   const nowMs = nowDate.getTime();
@@ -497,6 +508,7 @@ export async function getValidFitbodAccessToken(
   const refreshed = await refreshFitbodAccessToken(db, config, {
     ...deps,
     force: deps?.forceRefresh,
+    staleAccessToken: deps?.staleAccessToken,
   });
   return refreshed.accessToken;
 }

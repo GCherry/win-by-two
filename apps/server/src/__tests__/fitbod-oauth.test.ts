@@ -250,4 +250,37 @@ describe('Fitbod OAuth 2.1 + PKCE S256 + RFC 8707 + CIMD (unit)', () => {
     expect(getOAuthToken(handle.db, 'fitbod')).toBeNull();
     expect(handle.db.select().from(workouts).all()).toHaveLength(1);
   });
+
+  it('blocks cross-site/cross-origin mutating requests and non-JSON sync payloads (CSRF & Content-Type guard)', async () => {
+    const handle = createTestDb();
+    const app = createApp({ dbHandle: handle });
+
+    const crossSite = await app.request('/auth/fitbod/disconnect', {
+      method: 'POST',
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    expect(crossSite.status).toBe(403);
+
+    const crossOrigin = await app.request('/api/sync', {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example' },
+    });
+    expect(crossOrigin.status).toBe(403);
+
+    const badContentType = await app.request('/api/sync/fitbod', {
+      method: 'POST',
+      headers: {
+        Origin: 'http://127.0.0.1:5173',
+        'Content-Type': 'text/plain',
+      },
+      body: JSON.stringify({ mode: 'full' }),
+    });
+    expect(badContentType.status).toBe(415);
+
+    const allowedOrigin = await app.request('/api/sync', {
+      method: 'POST',
+      headers: { Origin: 'http://127.0.0.1:5173' },
+    });
+    expect(allowedOrigin.status).toBe(200);
+  });
 });

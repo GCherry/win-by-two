@@ -112,12 +112,14 @@ export async function createFitbodMcpClient(
         headers: buildHeaders(token),
       });
 
-    let response = await doFetch(currentAccessToken);
+    const usedToken = currentAccessToken;
+    let response = await doFetch(usedToken);
     if (response.status === 401) {
       currentAccessToken = await getValidFitbodAccessToken(db, config, {
         fetchFn: baseFetch,
         now: deps?.now,
         forceRefresh: true,
+        staleAccessToken: usedToken,
       });
       response = await doFetch(currentAccessToken);
     }

@@ -61,6 +61,52 @@ function buildWebRedirectUrl(
   return target.toString();
 }
 
+function isAllowedLoopbackOrigin(origin: string, allowedOrigins: ReadonlySet<string>): boolean {
+  if (allowedOrigins.has(origin)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
+      (parsed.port === '5173' || parsed.port === '8765')
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function readOptionalJsonObject(
+  c: { req: { text: () => Promise<string>; header: (name: string) => string | undefined } },
+): Promise<
+  | { ok: true; data: Record<string, unknown> | null }
+  | { ok: false; status: 400 | 415; error: string }
+> {
+  const rawText = await c.req.text();
+  if (rawText.trim().length === 0) {
+    return { ok: true, data: null };
+  }
+  const contentType = c.req.header('content-type') ?? '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return {
+      ok: false,
+      status: 415,
+      error: 'Content-Type must be application/json when sending a request body',
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, status: 400, error: 'Invalid JSON payload' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, status: 400, error: 'Sync payload must be a JSON object' };
+  }
+  return { ok: true, data: parsed as Record<string, unknown> };
+}
+
 export function createApp(options?: CreateAppOptions) {
   const dbHandle = options?.dbHandle ?? createDb(options?.dbPath);
   const googleStateStore = new PendingOAuthStateStore();
@@ -72,6 +118,40 @@ export function createApp(options?: CreateAppOptions) {
   const getNow = () => (options?.now ? options.now() : new Date());
 
   const app = new Hono();
+
+  // Fail-closed same-origin CSRF guard on all mutating localhost endpoints
+  app.use('*', async (c, next) => {
+    const method = c.req.method.toUpperCase();
+    if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
+      const secFetchSite = c.req.header('sec-fetch-site')?.trim().toLowerCase();
+      if (secFetchSite === 'cross-site') {
+        return c.json({ error: 'Cross-site request blocked', code: 'csrf_blocked' }, 403);
+      }
+
+      const origin = c.req.header('origin')?.trim();
+      if (origin) {
+        const allowedOrigins = new Set<string>();
+        const fitbodWeb = resolveFitbodConfig().webAppUrl;
+        const googleWeb = resolveGoogleConfig()?.webAppUrl;
+        try {
+          allowedOrigins.add(new URL(fitbodWeb).origin);
+        } catch {
+          // ignore invalid URL
+        }
+        if (googleWeb) {
+          try {
+            allowedOrigins.add(new URL(googleWeb).origin);
+          } catch {
+            // ignore invalid URL
+          }
+        }
+        if (!isAllowedLoopbackOrigin(origin, allowedOrigins)) {
+          return c.json({ error: 'Cross-origin request blocked', code: 'csrf_blocked' }, 403);
+        }
+      }
+    }
+    await next();
+  });
 
   app.get('/api/health', (c) => {
     const nowDate = getNow();
@@ -387,18 +467,12 @@ export function createApp(options?: CreateAppOptions) {
     let sources: DataSourceId[] | undefined;
     let onlyStale = false;
 
-    const rawText = await c.req.text();
-    if (rawText.trim().length > 0) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        return c.json({ error: 'Invalid JSON payload' }, 400);
-      }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return c.json({ error: 'Sync payload must be a JSON object' }, 400);
-      }
-      const obj = parsed as { sources?: unknown; onlyStale?: unknown };
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    if (bodyResult.data) {
+      const obj = bodyResult.data;
       if (obj.sources !== undefined) {
         if (
           !Array.isArray(obj.sources) ||
@@ -436,18 +510,12 @@ export function createApp(options?: CreateAppOptions) {
     const fitbodConfig = resolveFitbodConfig();
     let mode: SyncTriggerMode = 'default';
 
-    const rawText = await c.req.text();
-    if (rawText.trim().length > 0) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        return c.json({ error: 'Invalid JSON payload' }, 400);
-      }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return c.json({ error: 'Sync payload must be a JSON object' }, 400);
-      }
-      const rawMode = (parsed as { mode?: unknown }).mode;
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    if (bodyResult.data) {
+      const rawMode = bodyResult.data.mode;
       if (rawMode !== undefined) {
         if (rawMode !== 'default' && rawMode !== 'full') {
           return c.json({ error: 'mode must be "default" or "full"' }, 400);
