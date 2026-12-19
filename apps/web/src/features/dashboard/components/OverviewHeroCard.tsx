@@ -85,48 +85,60 @@ export function OverviewHeroCard({
   units,
 }: OverviewHeroCardProps) {
   const isMultiWeek = windowDays > 7;
-  const workoutsTarget = isMultiWeek
+  const rawWorkoutsTarget = isMultiWeek
     ? overview.workoutsTargetPeriod
     : overview.workoutsTargetWeekly;
+  const workoutsTarget =
+    rawWorkoutsTarget !== null && rawWorkoutsTarget > 0 ? rawWorkoutsTarget : null;
+  const hasWeeklyWorkoutsGoal =
+    overview.workoutsTargetWeekly !== null && overview.workoutsTargetWeekly > 0;
   const workoutsProgress = computeTargetRingProgress(overview.workoutsCount, workoutsTarget);
-  const workoutsValueText = workoutsTarget !== null ? `${overview.workoutsCount}/${workoutsTarget}` : `${overview.workoutsCount}`;
-  const workoutsSubText = isMultiWeek && overview.workoutsWeeklyAvg !== null
-    ? `${overview.workoutsWeeklyAvg.toFixed(1)}/wk pace`
-    : overview.workoutsTargetWeekly !== null
-      ? `${overview.workoutsTargetWeekly}/wk goal`
-      : 'No target set';
+  const workoutsValueText =
+    workoutsTarget !== null ? `${overview.workoutsCount}/${workoutsTarget}` : `${overview.workoutsCount}`;
+  const workoutsSubText =
+    isMultiWeek && overview.workoutsWeeklyAvg !== null
+      ? `${overview.workoutsWeeklyAvg.toFixed(1)}/wk pace`
+      : hasWeeklyWorkoutsGoal
+        ? `${overview.workoutsTargetWeekly}/wk goal`
+        : 'No target set';
 
-  const stepsProgress = computeTargetRingProgress(
-    overview.avgDailySteps,
-    overview.stepsTargetDaily,
-  );
-  const stepsValueText = stepsProgress.percent !== null
-    ? `${stepsProgress.percent}%`
-    : overview.avgDailySteps !== null
-      ? formatCount(overview.avgDailySteps)
-      : '—';
-  const stepsSubText = overview.avgDailySteps !== null
-    ? `${formatCount(overview.avgDailySteps)} avg/d`
-    : overview.stepsTargetDaily !== null
-      ? `Goal ${formatCount(overview.stepsTargetDaily)}/d`
-      : 'No Google data';
+  const stepsTarget =
+    overview.stepsTargetDaily !== null && overview.stepsTargetDaily > 0
+      ? overview.stepsTargetDaily
+      : null;
+  const stepsProgress = computeTargetRingProgress(overview.avgDailySteps, stepsTarget);
+  const stepsValueText =
+    stepsProgress.percent !== null
+      ? `${stepsProgress.percent}%`
+      : overview.avgDailySteps !== null
+        ? formatCount(overview.avgDailySteps)
+        : '—';
+  const stepsSubText =
+    overview.avgDailySteps !== null
+      ? `${formatCount(overview.avgDailySteps)} avg/d`
+      : stepsTarget !== null
+        ? `Goal ${formatCount(stepsTarget)}/d`
+        : 'No Google data';
 
-  const azmTarget = isMultiWeek ? overview.azmTargetPeriod : overview.azmTargetWeekly;
+  const rawAzmTarget = isMultiWeek ? overview.azmTargetPeriod : overview.azmTargetWeekly;
+  const azmTarget = rawAzmTarget !== null && rawAzmTarget > 0 ? rawAzmTarget : null;
   const azmProgress = computeTargetRingProgress(overview.totalAzm, azmTarget);
-  const azmValueText = azmProgress.percent !== null
-    ? `${azmProgress.percent}%`
-    : overview.totalAzm !== null
-      ? formatCount(overview.totalAzm)
-      : '—';
-  const azmSubText = overview.totalAzm !== null
-    ? isMultiWeek && overview.azmWeeklyAvg !== null
-      ? `${Math.round(overview.azmWeeklyAvg)}/wk · ${formatCount(overview.totalAzm)} total`
+  const azmValueText =
+    azmProgress.percent !== null
+      ? `${azmProgress.percent}%`
+      : overview.totalAzm !== null
+        ? formatCount(overview.totalAzm)
+        : '—';
+  const azmSubText =
+    overview.totalAzm !== null
+      ? isMultiWeek && overview.azmWeeklyAvg !== null
+        ? `${Math.round(overview.azmWeeklyAvg)}/wk · ${formatCount(overview.totalAzm)} total`
+        : azmTarget !== null
+          ? `${formatCount(overview.totalAzm)} / ${formatCount(azmTarget)} min`
+          : `${formatCount(overview.totalAzm)} min`
       : azmTarget !== null
-        ? `${formatCount(overview.totalAzm)} / ${formatCount(azmTarget)} min`
-        : `${formatCount(overview.totalAzm)} min`
-    : azmTarget !== null
-      ? `Goal ${formatCount(azmTarget)} min`
-      : 'No Google data';
+        ? `Goal ${formatCount(azmTarget)} min`
+        : 'No Google data';
 
   const strengthDeltaLabel =
     overview.strengthScoreDelta !== null

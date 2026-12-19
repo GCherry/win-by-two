@@ -158,15 +158,15 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 - [x] Bucket Dual-Wave chart points dynamically (`day` for `7D`/`30D`, `week` for `90D`/`YTD`, `month` for `All`) combining Fitbod lifting volume (`totalVolumeKg`) and Google Health HRV (`hrvMs`)
 - [x] Return per-source freshness/connection status and graceful empty/partial payloads when only one source is connected or populated
 - [x] Mount `GET /api/dashboard` in `apps/server/src/app.ts` with fail-closed `400` validation for invalid `range` and `month` query parameters
-- [x] Add unit & API integration tests in `apps/server/src/__tests__/dashboard.test.ts` covering all 5 ranges, `month` navigation, `is_duplicate = true` exclusion, baseline range edge cases (`< 5` days vs. `>= 5` days), partial-source scenarios (Fitbod-only, Google-only, empty DB), zero synthetic score fields, and `400` validation failures
+- [x] Add unit & API integration tests in `apps/server/src/__tests__/dashboard.test.ts` covering all 5 ranges, `month` navigation, `is_duplicate = true` exclusion, baseline range edge cases (`< 5` days vs. `>= 5` days), partial-source scenarios (Fitbod-only, Google-only, empty DB), >8 muscle-group neglected detection, zero synthetic score fields, and `400` validation failures
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/core build && pnpm --filter @wb2/server build && pnpm --filter @wb2/server typecheck && pnpm --filter @wb2/server test` — **exit `0`** (`Test Files 11 passed | 1 skipped (12)`, `Tests 41 passed | 1 skipped (42)`; `fitbod.live.test.ts` skipped as designed).
+- `pnpm build && pnpm typecheck && pnpm lint && pnpm test` — **exit `0`** (`apps/server`: `Test Files 11 passed | 1 skipped (12)`, `Tests 42 passed | 1 skipped (43)`; `fitbod.live.test.ts` skipped as designed).
 
 #### Phase Summary
 
-Implemented cache-first SQLite `queryDashboard` engine in `apps/server/src/dashboard/query.ts` and mounted fail-closed `GET /api/dashboard` in `apps/server/src/app.ts` with zero DB migrations. Added 5 comprehensive integration test cases in `apps/server/src/__tests__/dashboard.test.ts`; all 41 server tests pass (1 live test skipped).
+Implemented cache-first SQLite `queryDashboard` engine in `apps/server/src/dashboard/query.ts` and mounted fail-closed `GET /api/dashboard` in `apps/server/src/app.ts` with zero DB migrations. Added 6 integration test cases in `apps/server/src/__tests__/dashboard.test.ts` (including Round 1 fix ranking `muscleLoad.neglected` across all groups before top-8 display slice, explicit Google-only assertions, and `0000-01` validation rejection); all 42 server tests pass (1 live test skipped).
 
 ### Phase 2B: Wave × Pulse Cockpit Dashboard UI & Cache Wiring (`apps/web`)
 
@@ -176,27 +176,27 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 - [x] Load `modern-web-guidance` checks (`accessibility`, `color`) before building interactive SVG/chart/calendar/accessible UI controls
 - [x] Build `apps/web/src/features/dashboard/DashboardView.tsx` with accessible `<h1>Dashboard</h1>`, partial-source empty/freshness banners linking to Settings, and responsive 12-column Cockpit grid (`xl:grid-cols-12`: 8-col center + 4-col right rail)
 - [x] Build modular components under `apps/web/src/features/dashboard/components/`:
-  - `OverviewHeroCard.tsx` (inverted high-contrast block: Fitbod Volume, Strength Score + delta, and 3 accessible SVG progress donut rings for `Workouts`, `Steps`, `AZM` scaled per resolved `Q2`, using semantic `--wb2-ring-secondary` token for crisp contrast in `Gold · Black · White (Light)`)
-  - `DailyTargetsGrid.tsx` (2×2 grid: `Sleep` duration/efficiency/stages, `HRV / RHR` vs. personal baseline ranges with combined/split non-color-only badges and zero synthetic scores, `Weight / Body Fat`, and `Calories`)
-  - `DualWaveChart.tsx` (isolated Recharts v3 `ComposedChart` + `Area` + `Line` with `accessibilityLayer`, `minWidth={0}`, widened `56px` HRV axis to avoid wrapping, CSS variables `var(--wb2-*)` only, unit-aware axes and tooltips, `<figure>`/`<figcaption>`, visually-hidden data table alternative, and empty-state handling)
+  - `OverviewHeroCard.tsx` (inverted high-contrast block: Fitbod Volume, Strength Score + delta, and 3 accessible SVG progress donut rings for `Workouts`, `Steps`, `AZM` scaled per resolved `Q2`, using semantic `--wb2-ring-secondary` token and `> 0` target guards)
+  - `DailyTargetsGrid.tsx` (2×2 grid: `Sleep` duration/efficiency/stages, `HRV / RHR` with `ms`/`bpm` units vs. personal baseline ranges and combined/split non-color-only badges, zero synthetic scores, `Weight / Body Fat`, and `Calories`)
+  - `DualWaveChart.tsx` (isolated Recharts v3 `ComposedChart` + `Area` + `Line` with `accessibilityLayer`, `minWidth={0}`, widened `56px` HRV axis, decimal `k` tick formatter, CSS variables `var(--wb2-*)` only, unit-aware axes/tooltips, `<figure>`/`<figcaption>`, formatted visually-hidden data table alternative, and empty-state handling)
   - `FocusHighlightCards.tsx` (3 color-blocked cards: `Accent` recent PRs, `Surface` neglected muscle balance, `Inverted` recovery status vs. personal ranges, with `→` actions navigating to `Workouts & Biometrics`, `Ask WB2`, or `Settings`)
   - `AttendanceCalendar.tsx` (monthly calendar grid with `‹`/`›` month navigation distinguishing Fitbod **Workouts** vs. Google Health cardio **Activities** vs. both)
   - `MuscleLoadCard.tsx` (progress bars highlighting neglected muscle groups via semantic `--color-danger` + `"Under-hit"` text vs. `--color-accent`, wired per resolved `Q3`)
 - [x] Replace the Dashboard placeholder in `apps/web/src/app/AppShell.tsx` with `<DashboardView />`
 - [x] Invalidate `wb2Keys.dashboards()` in `AppShell.tsx` (Top Bar sync, source retry sync, OAuth callback cleanup), `DataSourcesPanel.tsx` (sync/disconnect), and `AppProviders` (`providers.tsx` on target/settings save)
 - [x] Verify zero hardcoded hex colors in `apps/web/src/features/dashboard/**` and Recharts isolated strictly to `DualWaveChart.tsx`
-- [x] Add `apps/web/src/__tests__/DashboardView.test.tsx` covering full data rendering, `7D`–`All` range switching, Imperial ↔ Metric unit conversion across cards/legend/table header, zero synthetic scores, partial-source degradation (Fitbod-only, empty DB), month calendar navigation, and `gold-black-white` Light mode
-- [x] Update `apps/web/src/__tests__/AppShell.test.tsx` and `apps/web/e2e/app-shell.spec.ts` to replace removed `#12` sample-weight placeholder assertions with real dashboard unit/theme/range assertions plus populated routed-fixture Cockpit E2E test
+- [x] Add `apps/web/src/__tests__/DashboardView.test.tsx` (with pinned system time) covering full data rendering, Imperial ↔ Metric unit conversion across cards/legend/table header, zero synthetic scores, partial-source degradation (Fitbod-only, empty DB), zero-target guards, split `building` sample-count badges, month calendar navigation, and `gold-black-white` Light mode
+- [x] Update `apps/web/src/__tests__/AppShell.test.tsx` (including `7D` → `30D` range switch) and `apps/web/e2e/app-shell.spec.ts` to replace removed `#12` sample-weight placeholder assertions with real dashboard unit/theme/range assertions plus populated routed-fixture Cockpit E2E test
 
 #### Verification Plan
 
 - `rg -n '#[0-9a-fA-F]{3,8}' apps/web/src/features/dashboard` — **0 matches**.
 - `rg -n "from 'recharts'" apps/ packages/` — strictly `apps/web/src/features/dashboard/components/DualWaveChart.tsx:12`.
-- `pnpm --filter @wb2/web typecheck && pnpm lint && pnpm --filter @wb2/web test && pnpm --filter @wb2/web build` — **exit `0`** (`Test Files 3 passed (3)`, `Tests 19 passed (19)`).
+- `pnpm build && pnpm typecheck && pnpm lint && pnpm test` — **exit `0`** (`apps/web`: `Test Files 3 passed (3)`, `Tests 20 passed (20)`).
 
 #### Phase Summary
 
-Built the full **Wave × Pulse Cockpit** dashboard in `apps/web/src/features/dashboard/`, wired `<DashboardView />` and `wb2Keys.dashboards()` invalidations into `AppShell`, `DataSourcesPanel`, and `AppProviders`, added semantic `--wb2-ring-secondary` token in `tokens.css` (fixing `Steps Goal` ring contrast on `Gold · Black · White (Light)` caught during screenshot inspection), widened the HRV Y-axis (`56px`), clarified combined `HRV & RHR: In range` badge copy, and verified all 19 web tests + 0 hex literals + strict Recharts v3 isolation.
+Built the full **Wave × Pulse Cockpit** dashboard in `apps/web/src/features/dashboard/`, wired `<DashboardView />` and `wb2Keys.dashboards()` invalidations into `AppShell`, `DataSourcesPanel`, and `AppProviders`, fixed visual polish (`--wb2-ring-secondary`, widened `56px` HRV axis, combined HRV/RHR badge) and Round 1 Reviewer findings (`> 0` target guards in `OverviewHeroCard`, pinned system clock in `DashboardView.test.tsx`, `ms`/`bpm` units and split `building` badges in `DailyTargetsGrid`, decimal `k` ticks and formatted table cells in `DualWaveChart`, clearer `has*Cache` booleans in `FocusHighlightCards`), and verified all 20 web tests + 0 hex literals + strict Recharts v3 isolation.
 
 ## Wave 3: Integration Verification, Review & Release <!-- serial -->
 
@@ -209,21 +209,22 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 
 - [x] Run full workspace suite in dependency order: `pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm audit --prod --audit-level=high`
 - [x] Run Playwright E2E smoke suite (`e2e/app-shell.spec.ts`) locally using preinstalled Chromium binary (`chromium_headless_shell-1255`) and inspect screenshots across both palettes (`mint-gold-black` Dark, `gold-black-white` Light)
-- [ ] Dispatch independent read-only `Reviewer` (`code-review`, 2-axis Standards + Spec) on `main...HEAD`
+- [ ] Dispatch independent read-only `Reviewer` (`code-review`, 2-axis Standards + Spec) on `main...HEAD` (Round 2 after fixing 3 Round 1 blocking findings)
 - [ ] Run read-only `Planner` `Acceptance Check` grading all plan checkboxes and Issue `#17` acceptance criteria
 - [ ] Sync verified `- [x]` checkboxes on Issue `#17`, archive `plans/main-cockpit-dashboard.md` → `plans/archive/main-cockpit-dashboard.md` via `Release`, and open PR with `Closes #17`
 
 #### Verification Plan
 
-- `pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm audit --prod --audit-level=high` — **exit `0`** (`@wb2/core` `13/13`, `@wb2/server` `41 passed | 1 skipped`, `@wb2/web` `19/19`, `No known vulnerabilities found`).
+- `pnpm build && pnpm typecheck && pnpm lint && pnpm test` (post-Round-1 fixes) — **exit `0`** (`@wb2/core` `13/13`, `@wb2/server` `42 passed | 1 skipped`, `@wb2/web` `20/20`).
+- `pnpm audit --prod --audit-level=high` — **exit `0`**, `No known vulnerabilities found` (no dependency changes since prior run).
 - Local Playwright E2E (`WB2_DB_PATH=/tmp/wb2-e2e-local.sqlite` + preinstalled `chromium_headless_shell-1255` via temp config, cleaned up afterward) — **exit `0`**, `4 passed (13.7s)`. Screenshots inspected visually for both palettes (`mint-gold-black` Dark, `gold-black-white` Light): crisp `Steps Goal` ring contrast, single-line `ms` axis labels, combined `HRV & RHR: In range` badge.
 - Note: Playwright's bundled `chromium_headless_shell-1259` is absent on this VM; standard CI job `E2E Tests (Playwright)` will verify against bundled Chromium on the PR.
-- `Reviewer` verdict: _(pending)_
+- `Reviewer` verdict: Round 1 `FAIL` on `df874ea` (3 blocking findings fixed: `OverviewHeroCard` `> 0` target guards, `DashboardView.test.tsx` pinned clock, `query.ts` neglected muscle ranking before top-8 slice). Round 2 _(pending)_.
 - `Planner` `Acceptance Check`: _(pending)_
 
 #### Phase Summary
 
-Full workspace verification (`build`, `typecheck`, `lint`, 73 passed / 1 skipped tests, `pnpm audit --prod`) and local Playwright E2E (`4/4`, screenshots visually verified) passed after polish fixes. Ready to commit and run read-only `Reviewer` (`L2`) and `Planner` `Acceptance Check` (`T4`).
+All 3 Round 1 `Reviewer` blocking findings and minor hygiene items are fixed and verified (`@wb2/core` `13/13`, `@wb2/server` `42 passed | 1 skipped`, `@wb2/web` `20/20`, exit `0`). Ready to commit and dispatch Round 2 `Reviewer` (`L2` Narrowing Gate).
 
 ## Final Recap
 

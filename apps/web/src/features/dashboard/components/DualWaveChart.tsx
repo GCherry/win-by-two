@@ -142,7 +142,9 @@ export function DualWaveChart({
                 axisLine={false}
                 width={52}
                 tickFormatter={(val: number) =>
-                  val >= 1000 ? `${Math.round(val / 1000)}k` : String(Math.round(val))
+                  val >= 1000
+                    ? `${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}k`
+                    : String(Math.round(val))
                 }
                 label={{
                   value: shaped.volumeUnitLabel,
@@ -218,7 +220,9 @@ export function DualWaveChart({
           {shaped.points.map((pt) => (
             <tr key={pt.bucketKey}>
               <td>{pt.label}</td>
-              <td>{pt.volumeDisplay !== null ? pt.volumeDisplay : 'No data'}</td>
+              <td>
+                {pt.volumeDisplay !== null ? pt.volumeDisplay.toLocaleString('en-US') : 'No data'}
+              </td>
               <td>{pt.hrvMs !== null ? pt.hrvMs.toFixed(1) : 'No data'}</td>
             </tr>
           ))}

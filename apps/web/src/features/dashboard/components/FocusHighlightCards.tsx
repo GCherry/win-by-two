@@ -42,15 +42,16 @@ export function FocusHighlightCards({
 }: FocusHighlightCardsProps) {
   const topPr = recentPrs[0] ?? null;
   const neglected = muscleLoad.neglected;
-  const fitbodConnected = availability.hasFitbodData || availability.hasAnyFitbodCache;
-  const googleConnected = availability.hasGoogleHealthData || availability.hasAnyGoogleHealthCache;
+  const hasFitbodCache = availability.hasFitbodData || availability.hasAnyFitbodCache;
+  const hasGoogleHealthCache =
+    availability.hasGoogleHealthData || availability.hasAnyGoogleHealthCache;
 
-  const prDestination: NavDestination = fitbodConnected ? 'workouts-biometrics' : 'settings';
-  const balanceDestination: NavDestination = fitbodConnected ? 'ask-wb2' : 'settings';
-  const recoveryDestination: NavDestination = googleConnected ? 'ask-wb2' : 'settings';
+  const prDestination: NavDestination = hasFitbodCache ? 'workouts-biometrics' : 'settings';
+  const balanceDestination: NavDestination = hasFitbodCache ? 'ask-wb2' : 'settings';
+  const recoveryDestination: NavDestination = hasGoogleHealthCache ? 'ask-wb2' : 'settings';
 
   const recoveryTitle = (() => {
-    if (!googleConnected && recovery.latestHrvMs === null && recovery.latestRhrBpm === null) {
+    if (!hasGoogleHealthCache && recovery.latestHrvMs === null && recovery.latestRhrBpm === null) {
       return 'Recovery Pending';
     }
     const hrv = recovery.hrvRange.status;
@@ -95,7 +96,7 @@ export function FocusHighlightCards({
               ? `${formatPersonalRecordValue(topPr.value, topPr.unit, units)} (${topPr.metricType.replaceAll('_', ' ')})${
                   recentPrs.length > 1 ? ` · +${recentPrs.length - 1} more in range` : ''
                 }`
-              : fitbodConnected
+              : hasFitbodCache
                 ? 'No new personal records logged in this date range.'
                 : 'Connect Fitbod MCP in Settings to surface recent PRs.'}
           </p>
@@ -104,7 +105,7 @@ export function FocusHighlightCards({
           <span className="text-xs font-bold">Fitbod PRs</span>
           <button
             type="button"
-            aria-label={fitbodConnected ? 'View PRs in Workouts & Biometrics' : 'Open Settings to connect Fitbod'}
+            aria-label={hasFitbodCache ? 'View PRs in Workouts & Biometrics' : 'Open Settings to connect Fitbod'}
             onClick={() => onNavigate(prDestination)}
             className="min-w-8 min-h-8 w-8 h-8 rounded-full flex items-center justify-center bg-invert/20 text-accent-ink transition hover:bg-invert/30"
           >
@@ -133,7 +134,7 @@ export function FocusHighlightCards({
           </span>
           <button
             type="button"
-            aria-label={fitbodConnected ? 'Ask WB2 about muscle balance' : 'Open Settings to connect Fitbod'}
+            aria-label={hasFitbodCache ? 'Ask WB2 about muscle balance' : 'Open Settings to connect Fitbod'}
             onClick={() => onNavigate(balanceDestination)}
             className="min-w-8 min-h-8 w-8 h-8 rounded-full flex items-center justify-center bg-accent text-accent-ink transition hover:opacity-90"
           >
@@ -152,7 +153,7 @@ export function FocusHighlightCards({
           <span className="text-xs font-bold text-accent">Google Health</span>
           <button
             type="button"
-            aria-label={googleConnected ? 'Ask WB2 about recovery status' : 'Open Settings to connect Google Health'}
+            aria-label={hasGoogleHealthCache ? 'Ask WB2 about recovery status' : 'Open Settings to connect Google Health'}
             onClick={() => onNavigate(recoveryDestination)}
             className="min-w-8 min-h-8 w-8 h-8 rounded-full flex items-center justify-center bg-accent text-accent-ink transition hover:opacity-90"
           >

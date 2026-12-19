@@ -38,7 +38,7 @@ import {
 } from '../db/schema.js';
 import { getOrInitAppSettings, getSyncSourceStatuses } from '../db/settings.js';
 
-const MONTH_ISO_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const MONTH_ISO_RE = /^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/;
 const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
 const LB_TO_KG = 0.45359237;
 const SHORT_MONTHS = [
@@ -392,20 +392,18 @@ function finalizeMuscleLoadItems(
   const hasSets = rawItems.some((item) => item.setsCount > 0);
   const useHint = !hasVolume && !hasSets && rawItems.some((item) => (item.percentageHint ?? 0) > 0);
 
-  const sorted = [...rawItems]
-    .sort((a, b) => {
-      if (useHint) {
-        return (b.percentageHint ?? 0) - (a.percentageHint ?? 0) || a.muscleGroup.localeCompare(b.muscleGroup);
-      }
-      if (hasVolume && b.volumeKg !== a.volumeKg) {
-        return b.volumeKg - a.volumeKg;
-      }
-      if (b.setsCount !== a.setsCount) {
-        return b.setsCount - a.setsCount;
-      }
-      return a.muscleGroup.localeCompare(b.muscleGroup);
-    })
-    .slice(0, 8);
+  const sorted = [...rawItems].sort((a, b) => {
+    if (useHint) {
+      return (b.percentageHint ?? 0) - (a.percentageHint ?? 0) || a.muscleGroup.localeCompare(b.muscleGroup);
+    }
+    if (hasVolume && b.volumeKg !== a.volumeKg) {
+      return b.volumeKg - a.volumeKg;
+    }
+    if (b.setsCount !== a.setsCount) {
+      return b.setsCount - a.setsCount;
+    }
+    return a.muscleGroup.localeCompare(b.muscleGroup);
+  });
 
   const topMetric = useHint
     ? (sorted[0]!.percentageHint ?? 0)
@@ -413,7 +411,7 @@ function finalizeMuscleLoadItems(
       ? sorted[0]!.volumeKg
       : sorted[0]!.setsCount;
 
-  const items: MuscleLoadItem[] = sorted.map((entry) => {
+  const allItems: MuscleLoadItem[] = sorted.map((entry) => {
     const metricVal = useHint
       ? (entry.percentageHint ?? 0)
       : hasVolume
@@ -430,13 +428,13 @@ function finalizeMuscleLoadItems(
     };
   });
 
-  const neglectedItems = items.filter((item) => item.neglected);
+  const neglectedItems = allItems.filter((item) => item.neglected);
   const neglected =
     neglectedItems.length > 0
       ? [...neglectedItems].sort((a, b) => a.percentage - b.percentage)[0]!
       : null;
 
-  return { source, items, neglected };
+  return { source, items: allItems.slice(0, 8), neglected };
 }
 
 function buildMuscleLoad(

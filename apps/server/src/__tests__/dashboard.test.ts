@@ -600,6 +600,77 @@ describe('GET /api/dashboard', () => {
     expect(fitbodData.availability.hasGoogleHealthData).toBe(false);
     expect(fitbodData.overview.totalVolumeKg).toBe(3000);
     expect(fitbodData.dailyTargets.recovery.latestHrvMs).toBeNull();
+
+    // Google-Health-only DB
+    const googleDb = makeDb();
+    googleDb.db
+      .insert(dailyHealthMetrics)
+      .values({
+        date: '2026-12-19',
+        steps: 10200,
+        activeZoneMinutes: 35,
+        caloriesKcal: 2500,
+        restingHeartRateBpm: 54,
+        hrvMs: 65,
+        rawJson: '{}',
+        updatedAt: NOW_ISO,
+      })
+      .run();
+    const googleApp = createApp({ dbHandle: googleDb, now: () => NOW });
+    const googleData = (await (await googleApp.request('/api/dashboard')).json()) as DashboardResponse;
+    expect(googleData.availability.hasFitbodData).toBe(false);
+    expect(googleData.availability.hasGoogleHealthData).toBe(true);
+    expect(googleData.overview.totalVolumeKg).toBeNull();
+    expect(googleData.overview.avgDailySteps).toBe(10200);
+  });
+
+  it('selects neglected muscle group across all ranked muscles even when ranked 9th+', async () => {
+    const dbHandle = makeDb();
+    const groups = [
+      { name: 'Chest', kg: 1000 },
+      { name: 'Back', kg: 950 },
+      { name: 'Quads', kg: 900 },
+      { name: 'Glutes', kg: 850 },
+      { name: 'Shoulders', kg: 800 },
+      { name: 'Hamstrings', kg: 750 },
+      { name: 'Biceps', kg: 700 },
+      { name: 'Triceps', kg: 650 },
+      { name: 'Calves', kg: 150 },
+    ];
+    dbHandle.db
+      .insert(workouts)
+      .values({
+        id: 'fitbod:fullbody',
+        externalId: 'fullbody',
+        startedAt: '2026-12-19T08:00:00Z',
+        endedAt: '2026-12-19T09:15:00Z',
+        durationSec: 4500,
+        totalVolumeKg: 6750,
+        muscleGroupsJson: JSON.stringify(groups.map((g) => g.name)),
+        isDuplicate: false,
+        rawJson: JSON.stringify({
+          units: { weight: 'kg' },
+          data: {
+            exercises: groups.map((g) => ({
+              name: `${g.name} Exercise`,
+              muscle_group_name: g.name,
+              breakdowns: [{ reps: 10, weight_kg: g.kg / 10 }],
+            })),
+          },
+        }),
+        createdAt: NOW_ISO,
+        updatedAt: NOW_ISO,
+      })
+      .run();
+
+    const app = createApp({ dbHandle, now: () => NOW });
+    const data = (await (await app.request('/api/dashboard?range=7D')).json()) as DashboardResponse;
+    expect(data.muscleLoad.items).toHaveLength(8);
+    expect(data.muscleLoad.neglected).toMatchObject({
+      muscleGroup: 'Calves',
+      percentage: 15,
+      neglected: true,
+    });
   });
 
   it('fails closed with 400 on invalid range or month query parameters', async () => {
@@ -608,6 +679,7 @@ describe('GET /api/dashboard', () => {
 
     expect((await app.request('/api/dashboard?range=14D')).status).toBe(400);
     expect((await app.request('/api/dashboard?month=2026-13')).status).toBe(400);
+    expect((await app.request('/api/dashboard?month=0000-01')).status).toBe(400);
     expect((await app.request('/api/dashboard?month=bad')).status).toBe(400);
   });
 });

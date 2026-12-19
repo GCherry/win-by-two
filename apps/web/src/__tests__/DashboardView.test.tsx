@@ -1,12 +1,18 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { DashboardResponse } from '@wb2/core/types';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders, createTestQueryClient } from '../app/providers.js';
 import { DashboardView } from '../features/dashboard/DashboardView.js';
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2026-12-19T12:00:00.000Z'));
+});
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 export function buildDashboardFixture(overrides?: Partial<DashboardResponse>): DashboardResponse {
@@ -252,7 +258,7 @@ describe('DashboardView', () => {
     expect(screen.getByRole('progressbar', { name: 'Steps Goal: 98%' })).toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: 'AZM Goal: 120%' })).toBeInTheDocument();
     expect(screen.getByTestId('daily-sleep-value')).toHaveTextContent('7h 40m');
-    expect(screen.getByTestId('daily-hrv-rhr-value')).toHaveTextContent('68/ 54');
+    expect(screen.getByTestId('daily-hrv-rhr-value')).toHaveTextContent('68ms/ 54bpm');
     expect(screen.getByText(/HRV & RHR: In range/i)).toBeInTheDocument();
     expect(screen.getByTestId('daily-weight-value')).toHaveTextContent('176.4 lb');
     expect(screen.getByTestId('daily-calories-value')).toHaveTextContent('2,640');
@@ -428,5 +434,58 @@ describe('DashboardView', () => {
     });
     expect(screen.getByTestId('dual-wave-empty')).toBeInTheDocument();
     expect(screen.getByText('No Fitbod muscle data cached yet')).toBeInTheDocument();
+  });
+
+  it('guards zero targets (no X/0 or Goal 0) and splits building badges when sample counts differ', async () => {
+    const zeroTargetFixture = buildDashboardFixture({
+      overview: {
+        ...buildDashboardFixture().overview,
+        workoutsCount: 3,
+        workoutsTargetWeekly: 0,
+        workoutsTargetPeriod: 0,
+        avgDailySteps: null,
+        stepsTargetDaily: 0,
+        totalAzm: null,
+        azmTargetWeekly: 0,
+        azmTargetPeriod: 0,
+      },
+      dailyTargets: {
+        ...buildDashboardFixture().dailyTargets,
+        recovery: {
+          latestHrvMs: 62,
+          avgHrvMs: 62,
+          hrvRange: {
+            min: null,
+            max: null,
+            source: 'insufficient',
+            sampleCount: 2,
+            minRequiredSamples: 5,
+            status: 'building',
+          },
+          latestRhrBpm: 56,
+          avgRhrBpm: 56,
+          rhrRange: {
+            min: null,
+            max: null,
+            source: 'insufficient',
+            sampleCount: 4,
+            minRequiredSamples: 5,
+            status: 'building',
+          },
+          daysCount: 4,
+        },
+      },
+    });
+
+    renderDashboard({ fixture: zeroTargetFixture });
+
+    await waitFor(() => {
+      expect(screen.getByRole('progressbar', { name: 'Workouts: 3' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('No target set')).toBeInTheDocument();
+    expect(screen.queryByText(/3\/0/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Goal 0/i)).not.toBeInTheDocument();
+    expect(screen.getByText('HRV: Building baseline (2/5 days)')).toBeInTheDocument();
+    expect(screen.getByText('RHR: Building baseline (4/5 days)')).toBeInTheDocument();
   });
 });

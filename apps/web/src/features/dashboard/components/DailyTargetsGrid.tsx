@@ -111,13 +111,30 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
         </div>
         <div className="space-y-1.5">
           <div className="stat-num text-2xl text-ink" data-testid="daily-hrv-rhr-value">
-            {recovery.latestHrvMs !== null ? recovery.latestHrvMs.toFixed(0) : '—'}
+            {recovery.latestHrvMs !== null ? (
+              <>
+                {recovery.latestHrvMs.toFixed(0)}
+                <span className="text-[11px] font-semibold text-muted ml-0.5">ms</span>
+              </>
+            ) : (
+              '—'
+            )}
             <span className="text-xs font-semibold text-muted ml-1">
-              / {recovery.latestRhrBpm !== null ? recovery.latestRhrBpm.toFixed(0) : '—'}
+              /{' '}
+              {recovery.latestRhrBpm !== null ? (
+                <>
+                  {recovery.latestRhrBpm.toFixed(0)}
+                  <span className="text-[11px] ml-0.5">bpm</span>
+                </>
+              ) : (
+                '—'
+              )}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1">
-            {recovery.hrvRange.status === recovery.rhrRange.status ? (
+            {recovery.hrvRange.status === recovery.rhrRange.status &&
+            (recovery.hrvRange.status !== 'building' ||
+              recovery.hrvRange.sampleCount === recovery.rhrRange.sampleCount) ? (
               <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${hrvBadge.className}`}>
                 {recovery.hrvRange.status === 'in-range'
                   ? 'HRV & RHR: In range'
