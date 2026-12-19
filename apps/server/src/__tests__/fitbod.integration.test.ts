@@ -30,22 +30,23 @@ async function startLocalFitbodTestServer(): Promise<TestMcpServerHandle> {
     const server = new McpServer({ name: 'fitbod-test-mcp', version: '1.0.0' });
 
     server.registerTool(
-      'get_workouts',
-      { description: 'List workouts' },
+      'get_workout_history',
+      { description: 'List workout history' },
       async () => ({
         content: [
           {
             type: 'text',
             text: JSON.stringify({
-              workouts: [
+              data: [
                 {
-                  id: 'int-w-1',
-                  started_at: '2026-12-17T18:00:00Z',
-                  duration_seconds: 2700,
-                  total_volume_kg: 4500,
-                  muscle_groups: ['Chest', 'Shoulders'],
+                  workout_id: 612222715,
+                  date_performed: '2026-12-17T18:00:00Z',
+                  duration: 2700,
+                  volume: 9920.8,
+                  muscle_groups: [{ name: 'Chest' }, { name: 'Shoulders' }],
                 },
               ],
+              meta: { weight_unit: 'lb' },
             }),
           },
         ],
@@ -60,19 +61,23 @@ async function startLocalFitbodTestServer(): Promise<TestMcpServerHandle> {
           {
             type: 'text',
             text: JSON.stringify({
-              id: 'int-w-1',
-              started_at: '2026-12-17T18:00:00Z',
-              ended_at: '2026-12-17T18:45:00Z',
-              exercises: [
-                {
-                  name: 'Incline Dumbbell Press',
-                  muscle_group: 'Chest',
-                  sets: [
-                    { id: 's1', reps: 10, weight_kg: 30 },
-                    { id: 's2', reps: 10, weight_kg: 32.5 },
-                  ],
-                },
-              ],
+              data: {
+                workout_id: 612222715,
+                date_performed: '2026-12-17T18:00:00Z',
+                duration: 2700,
+                volume: 4500,
+                sets: [
+                  {
+                    exercise_name: 'Incline Dumbbell Press',
+                    muscle_group_name: 'Chest',
+                    breakdowns: [
+                      { id: 's1', reps: 10, weight: 30, duration: 0, distance: 0 },
+                      { id: 's2', reps: 10, weight: 32.5, duration: 0, distance: 0 },
+                    ],
+                  },
+                ],
+              },
+              units: { weight: 'kg', volume: 'kg', distance: 'm', duration: 's' },
             }),
           },
         ],
@@ -87,15 +92,13 @@ async function startLocalFitbodTestServer(): Promise<TestMcpServerHandle> {
           {
             type: 'text',
             text: JSON.stringify({
-              personal_records: [
+              records: [
                 {
-                  id: 'int-pr-1',
+                  exercise_id: 10,
                   exercise_name: 'Incline Dumbbell Press',
-                  metric_type: 'max_weight',
-                  value: 32.5,
-                  unit: 'kg',
-                  achieved_at: '2026-12-17T18:30:00Z',
-                  workout_id: 'int-w-1',
+                  max_weight: 32.5,
+                  max_weight_at: '2026-12-17T18:30:00Z',
+                  weight_unit: 'kg',
                 },
               ],
             }),
@@ -112,10 +115,11 @@ async function startLocalFitbodTestServer(): Promise<TestMcpServerHandle> {
           {
             type: 'text',
             text: JSON.stringify({
-              muscle_groups: [
-                { muscle_group: 'Chest', volume_kg: 4500, sets_count: 10, percentage: 60 },
-                { muscle_group: 'Shoulders', volume_kg: 3000, sets_count: 8, percentage: 40 },
+              groups: [
+                { muscle_group_name: 'Chest', value: 4500, set_count: 10, normalized_value: 60 },
+                { muscle_group_name: 'Shoulders', value: 3000, set_count: 8, normalized_value: 40 },
               ],
+              units: { normalized_value: 'percent_of_returned_volume', volume: 'kg_reps' },
             }),
           },
         ],
@@ -123,16 +127,21 @@ async function startLocalFitbodTestServer(): Promise<TestMcpServerHandle> {
     );
 
     server.registerTool(
-      'get_strength_score',
-      { description: 'Strength score' },
+      'get_muscle_strength_scores',
+      { description: 'Strength scores' },
       async () => ({
         content: [
           {
             type: 'text',
             text: JSON.stringify({
-              overall_score: 84.2,
-              muscle_scores: { Chest: 88, Shoulders: 80 },
-              captured_at: '2026-12-18T12:00:00Z',
+              summary: {
+                calculated_at: '2026-12-18T12:00:00Z',
+                overall_strength: 84.2,
+                muscle_group_data: [
+                  { muscle_group_name: 'Chest', history: [{ strength_score: 88 }] },
+                  { muscle_group_name: 'Shoulders', history: [{ strength_score: 80 }] },
+                ],
+              },
             }),
           },
         ],

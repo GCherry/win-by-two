@@ -149,4 +149,115 @@ describe('Fitbod MCP parsers & defensive SI normalization (unit)', () => {
       ok: true,
     });
   });
+
+  it('parses exact live Fitbod MCP response shapes (get_workout_history, get_workout_details, get_personal_records, get_muscle_group_balance, get_muscle_strength_scores)', () => {
+    const nowIso = '2026-12-19T02:58:57.000Z';
+
+    const { summaries, nextCursor } = parseFitbodWorkoutList(
+      {
+        data: [
+          {
+            workout_id: 612222715,
+            date_performed: '2026-12-18T18:44:35Z',
+            duration: 4364,
+            volume: 17325,
+            muscle_groups: [{ muscle_group_id: 8, name: 'Hamstrings' }],
+          },
+        ],
+        meta: { next_cursor: '2026-12-18T16:35:15Z|612208054', weight_unit: 'lb' },
+      },
+      nowIso,
+    );
+    expect(nextCursor).toBe('2026-12-18T16:35:15Z|612208054');
+    expect(summaries[0]!.externalId).toBe('612222715');
+    expect(summaries[0]!.totalVolumeKg).toBeCloseTo(7858.4878, 2);
+
+    const { workout, sets } = parseFitbodWorkoutDetails(
+      {
+        data: {
+          workout_id: 612222715,
+          date_performed: '2026-12-18T18:44:35Z',
+          duration: 4364,
+          volume: 7858.4951,
+          sets: [
+            {
+              exercise_name: 'Deadlift',
+              muscle_group_name: 'Hamstrings',
+              breakdowns: [
+                { id: 'b1', reps: 10, weight: 138.3458, duration: 0, distance: 0 },
+              ],
+            },
+          ],
+        },
+        units: { weight: 'kg', volume: 'kg', distance: 'm', duration: 's' },
+      },
+      summaries[0]!,
+      nowIso,
+    );
+    expect(workout.totalVolumeKg).toBeCloseTo(7858.4951, 3);
+    expect(sets).toHaveLength(1);
+    expect(sets[0]!.exerciseName).toBe('Deadlift');
+    expect(sets[0]!.weightKg).toBeCloseTo(138.3458, 3);
+
+    const prs = parseFitbodPersonalRecords(
+      {
+        records: [
+          {
+            exercise_id: 387,
+            exercise_name: 'Trap Bar Deadlift',
+            max_weight: 385,
+            max_weight_at: '2026-12-07T21:11:18Z',
+            max_reps: 15,
+            max_reps_at: '2026-11-30T13:48:10Z',
+            max_volume_set: 3375,
+            max_volume_set_at: '2026-11-30T13:48:10Z',
+            weight_unit: 'lb',
+          },
+        ],
+      },
+      nowIso,
+    );
+    expect(prs).toHaveLength(3);
+    expect(prs.find((p) => p.metricType === 'max_weight')!.unit).toBe('kg');
+    expect(prs.find((p) => p.metricType === 'max_weight')!.value).toBeCloseTo(174.6331, 3);
+    expect(prs.find((p) => p.metricType === 'max_reps')!.value).toBe(15);
+
+    const balance = parseFitbodMuscleBalance(
+      {
+        groups: [
+          {
+            muscle_group_name: 'Quadriceps',
+            normalized_value: 30.15,
+            set_count: 251,
+            value: 78235.6448,
+          },
+        ],
+        units: { normalized_value: 'percent_of_returned_volume', volume: 'kg_reps' },
+      },
+      '52w',
+      nowIso,
+    );
+    expect(balance[0]!.muscleGroup).toBe('Quadriceps');
+    expect(balance[0]!.volumeKg).toBeCloseTo(78235.6448, 3);
+    expect(balance[0]!.percentage).toBe(30.15);
+    expect(balance[0]!.setsCount).toBe(251);
+
+    const strength = parseFitbodStrengthScore(
+      {
+        summary: {
+          calculated_at: '2026-12-19T02:58:57Z',
+          overall_strength: 87.443,
+          muscle_group_data: [
+            {
+              muscle_group_name: 'Triceps',
+              history: [{ date: '2026-12-19T02:58:57Z', strength_score: 89.818 }],
+            },
+          ],
+        },
+      },
+      nowIso,
+    );
+    expect(strength!.overallScore).toBe(87.44);
+    expect(JSON.parse(strength!.muscleScoresJson)).toEqual({ Triceps: 89.82 });
+  });
 });

@@ -17,11 +17,12 @@ describe.skipIf(!runLive)('Fitbod live MCP integration (opt-in WB2_LIVE_FITBOD_T
       const config = loadFitbodOAuthConfig();
       const client = await createFitbodMcpClient(dbHandle.db, config);
       try {
-        const endDate = new Date().toISOString().slice(0, 10);
-        const startDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-        const rawList = await client.callTool('get_workouts', {
-          start_date: startDate,
-          end_date: endDate,
+        const to = new Date().toISOString();
+        const from = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+        const rawList = await client.callTool('get_workout_history', {
+          from,
+          to,
+          limit: 5,
         });
         const { summaries } = parseFitbodWorkoutList(rawList, new Date().toISOString());
         expect(Array.isArray(summaries)).toBe(true);
