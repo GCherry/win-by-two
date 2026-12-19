@@ -167,3 +167,83 @@ export interface UpdateAppSettingsInput {
   timeRange?: TimeRange;
   targets?: Partial<UserTargets>;
 }
+
+export type DedupRecordKind = 'workout' | 'activity';
+
+export type DedupMatchReason = 'cross-source-overlap' | 'in-source-cardio';
+
+export type DedupOverrideAction =
+  | 'prefer-primary'
+  | 'prefer-fitbod'
+  | 'prefer-google-health'
+  | 'keep-both';
+
+export interface DedupOverride {
+  id: string;
+  primaryRecordId: string;
+  secondaryRecordId: string;
+  action: DedupOverrideAction;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertDedupOverrideInput {
+  primaryRecordId: string;
+  secondaryRecordId: string;
+  action: DedupOverrideAction;
+}
+
+export interface UnifiedActivityRecord {
+  id: string;
+  kind: DedupRecordKind;
+  source: DataSourceId;
+  name: string;
+  startedAt: string;
+  endedAt: string;
+  durationSec: number;
+  totalVolumeKg: number | null;
+  muscleGroups: string[];
+  distanceM: number | null;
+  caloriesKcal: number | null;
+  setsCount: number;
+  dedupGroupId: string | null;
+  isDuplicate: boolean;
+}
+
+export interface DedupGroup {
+  dedupGroupId: string;
+  reason: DedupMatchReason;
+  primary: UnifiedActivityRecord;
+  duplicates: UnifiedActivityRecord[];
+  activeOverride: DedupOverride | null;
+}
+
+export interface DedupGroupsResponse {
+  groups: DedupGroup[];
+  suppressedPairs: DedupOverride[];
+  counts: {
+    groupCount: number;
+    duplicateRecordCount: number;
+    overrideCount: number;
+  };
+}
+
+export interface UnifiedFeedItem extends UnifiedActivityRecord {
+  duplicateCount: number;
+  linkedDuplicates: UnifiedActivityRecord[];
+  matchReason: DedupMatchReason | null;
+  activeOverride: DedupOverride | null;
+}
+
+export interface UnifiedFeedResponse {
+  includeDuplicates: boolean;
+  items: UnifiedFeedItem[];
+  counts: {
+    totalRaw: number;
+    totalDeduplicated: number;
+    hiddenDuplicates: number;
+    workouts: number;
+    activities: number;
+  };
+}
+
