@@ -21,6 +21,7 @@ test.describe('WB2 App Shell Happy Path', () => {
     await expect(page.getByText('220.5 lb')).toBeVisible();
     await expect(page.getByText('Fitbod MCP')).toBeVisible();
     await expect(page.getByText('Google Health')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sync Now' })).toBeVisible();
 
     if (screenshotDir) {
       await page.screenshot({
@@ -69,6 +70,10 @@ test.describe('WB2 App Shell Happy Path', () => {
     for (const label of destinations) {
       await page.getByRole('button', { name: label }).click();
       await expect(page.getByRole('heading', { level: 1, name: label })).toBeVisible();
+      if (label === 'Settings') {
+        await expect(page.getByTestId('source-card-fitbod')).toBeVisible();
+        await expect(page.getByTestId('source-card-google-health')).toBeVisible();
+      }
     }
   });
 });

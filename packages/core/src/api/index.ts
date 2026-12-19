@@ -2,8 +2,10 @@ import type {
   AppSettings,
   DataSourceId,
   HealthResponse,
+  ParallelSyncResponse,
   SyncRunResult,
   SyncSourceStatus,
+  SyncTriggerMode,
   UpdateAppSettingsInput,
 } from '../types/index.js';
 
@@ -52,8 +54,13 @@ export interface Wb2Client {
   ): Promise<AppSettings>;
   triggerSync(
     source: DataSourceId,
-    options?: { signal?: Wb2AbortSignal },
+    options?: { mode?: SyncTriggerMode; signal?: Wb2AbortSignal },
   ): Promise<SyncRunResult>;
+  triggerParallelSync(options?: {
+    sources?: DataSourceId[];
+    onlyStale?: boolean;
+    signal?: Wb2AbortSignal;
+  }): Promise<ParallelSyncResponse>;
   disconnectSource(
     source: DataSourceId,
     options?: { signal?: Wb2AbortSignal },
@@ -125,6 +132,20 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
     triggerSync(source, options) {
       return requestJson<SyncRunResult>(`/api/sync/${source}`, {
         method: 'POST',
+        body: options?.mode ? { mode: options.mode } : undefined,
+        signal: options?.signal,
+      });
+    },
+    triggerParallelSync(options) {
+      const hasBody = options?.sources !== undefined || options?.onlyStale !== undefined;
+      return requestJson<ParallelSyncResponse>('/api/sync', {
+        method: 'POST',
+        body: hasBody
+          ? {
+              ...(options?.sources !== undefined ? { sources: options.sources } : {}),
+              ...(options?.onlyStale !== undefined ? { onlyStale: options.onlyStale } : {}),
+            }
+          : undefined,
         signal: options?.signal,
       });
     },

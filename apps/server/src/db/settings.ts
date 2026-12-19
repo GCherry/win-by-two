@@ -297,6 +297,7 @@ export function updateAppSettings(
 export interface SyncSourceStatusOptions {
   nowMs?: number;
   googleOAuthConfigured?: boolean;
+  fitbodOAuthConfigured?: boolean;
 }
 
 const VALID_ERROR_CODES: readonly SyncErrorCode[] = [
@@ -323,7 +324,9 @@ export function getSyncSourceStatuses(
     const row = bySource.get(source);
     const token = tokenBySource.get(source);
     const oauthConfigured =
-      source === 'google-health' ? options?.googleOAuthConfigured : undefined;
+      source === 'google-health'
+        ? options?.googleOAuthConfigured
+        : (options?.fitbodOAuthConfigured ?? true);
     const refreshTokenExpiresAt = token?.refreshTokenExpiresAt ?? null;
     const expired = token !== undefined && isRefreshTokenExpired(refreshTokenExpiresAt, nowMs);
     const expiringSoon =

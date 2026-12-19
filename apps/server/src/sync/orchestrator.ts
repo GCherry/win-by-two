@@ -1,0 +1,159 @@
+import { isSourceStale } from '@wb2/core/domain';
+import type {
+  DataSourceId,
+  ParallelSyncResponse,
+  ParallelSyncSourceOutcome,
+} from '@wb2/core/types';
+import type { Wb2Database } from '../db/client.js';
+import { getSyncSourceStatuses } from '../db/settings.js';
+import type { FitbodMcpClient } from '../fitbod/client.js';
+import type { FitbodOAuthConfig } from '../fitbod/config.js';
+import { classifyFitbodError } from '../fitbod/errors.js';
+import { syncFitbod } from '../fitbod/sync.js';
+import type { GoogleOAuthConfig } from '../google/config.js';
+import { classifyGoogleError } from '../google/errors.js';
+import type { ServerFetch } from '../google/oauth.js';
+import { syncGoogleHealth } from '../google/sync.js';
+
+export interface ParallelSyncOptions {
+  sources?: readonly DataSourceId[];
+  onlyStale?: boolean;
+  googleOAuthConfig: GoogleOAuthConfig | null;
+  fitbodOAuthConfig: FitbodOAuthConfig;
+  fetchFn?: ServerFetch;
+  now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
+  fitbodMcpClientFactory?: () => Promise<FitbodMcpClient>;
+}
+
+const ALL_SOURCES: readonly DataSourceId[] = ['fitbod', 'google-health'];
+
+export async function runParallelSync(
+  db: Wb2Database,
+  options: ParallelSyncOptions,
+): Promise<ParallelSyncResponse> {
+  const getNow = () => (options.now ? options.now() : new Date());
+  const nowDate = getNow();
+  const nowMs = nowDate.getTime();
+  const onlyStale = options.onlyStale ?? false;
+  const requestedSet = new Set<DataSourceId>(
+    options.sources && options.sources.length > 0 ? options.sources : ALL_SOURCES,
+  );
+
+  const initialStatuses = getSyncSourceStatuses(db, {
+    nowMs,
+    googleOAuthConfigured: options.googleOAuthConfig !== null,
+    fitbodOAuthConfigured: true,
+  });
+  const statusBySource = new Map(initialStatuses.map((s) => [s.source, s]));
+
+  const outcomes = new Map<DataSourceId, ParallelSyncSourceOutcome>();
+
+  const runForSource = async (source: DataSourceId): Promise<ParallelSyncSourceOutcome> => {
+    const currentStatus = statusBySource.get(source)!;
+
+    if (!requestedSet.has(source)) {
+      return {
+        source,
+        outcome: 'skipped',
+        reason: 'not_requested',
+        status: currentStatus,
+      };
+    }
+
+    if (currentStatus.state === 'disconnected' || currentStatus.state === 'needs-reconnect') {
+      return {
+        source,
+        outcome: 'skipped',
+        reason: currentStatus.state,
+        status: currentStatus,
+      };
+    }
+
+    if (onlyStale && !isSourceStale(currentStatus.lastSyncedAt, nowMs)) {
+      return {
+        source,
+        outcome: 'skipped',
+        reason: 'fresh',
+        status: currentStatus,
+      };
+    }
+
+    try {
+      if (source === 'fitbod') {
+        const result = await syncFitbod(db, options.fitbodOAuthConfig, {
+          fetchFn: options.fetchFn,
+          now: getNow,
+          sleep: options.sleep,
+          mcpClientFactory: options.fitbodMcpClientFactory,
+        });
+        return {
+          source,
+          outcome: 'synced',
+          result,
+          status: result.status,
+        };
+      }
+
+      const result = await syncGoogleHealth(db, options.googleOAuthConfig, {
+        fetchFn: options.fetchFn,
+        now: getNow,
+        sleep: options.sleep,
+      });
+      return {
+        source,
+        outcome: 'synced',
+        result,
+        status: result.status,
+      };
+    } catch (err) {
+      const classified =
+        source === 'fitbod' ? classifyFitbodError(err) : classifyGoogleError(err);
+      const refreshedStatuses = getSyncSourceStatuses(db, {
+        nowMs: getNow().getTime(),
+        googleOAuthConfigured: options.googleOAuthConfig !== null,
+        fitbodOAuthConfigured: true,
+      });
+      return {
+        source,
+        outcome: 'error',
+        errorCode: classified.code,
+        errorMessage: classified.userMessage,
+        status: refreshedStatuses.find((s) => s.source === source)!,
+      };
+    }
+  };
+
+  const settled = await Promise.allSettled(ALL_SOURCES.map((source) => runForSource(source)));
+
+  ALL_SOURCES.forEach((source, idx) => {
+    const item = settled[idx]!;
+    if (item.status === 'fulfilled') {
+      outcomes.set(source, item.value);
+    } else {
+      const classified =
+        source === 'fitbod' ? classifyFitbodError(item.reason) : classifyGoogleError(item.reason);
+      const refreshedStatuses = getSyncSourceStatuses(db, {
+        nowMs: getNow().getTime(),
+        googleOAuthConfigured: options.googleOAuthConfig !== null,
+        fitbodOAuthConfigured: true,
+      });
+      outcomes.set(source, {
+        source,
+        outcome: 'error',
+        errorCode: classified.code,
+        errorMessage: classified.userMessage,
+        status: refreshedStatuses.find((s) => s.source === source)!,
+      });
+    }
+  });
+
+  return {
+    triggeredAt: nowDate.toISOString(),
+    onlyStale,
+    results: {
+      fitbod: outcomes.get('fitbod')!,
+      'google-health': outcomes.get('google-health')!,
+    },
+  };
+}

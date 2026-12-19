@@ -7,6 +7,7 @@ import {
 import { formatTimeRangeLabel, formatWeight } from '@wb2/core/format';
 import {
   healthQueryOptions,
+  triggerParallelSyncMutationOptions,
   triggerSyncMutationOptions,
   wb2Keys,
 } from '@wb2/core/hooks';
@@ -18,6 +19,7 @@ import {
   LayoutDashboard,
   MessageSquare,
   Moon,
+  RefreshCw,
   Settings,
   Sun,
 } from 'lucide-react';
@@ -110,12 +112,22 @@ export function AppShell() {
     },
   });
 
+  const parallelSyncMutation = useMutation({
+    ...triggerParallelSyncMutationOptions(wb2Client),
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
+    },
+  });
+
   const autoSyncTriggeredRef = useRef(false);
-  const googleSource = sources.find((s) => s.source === 'google-health');
+  const hasStaleConnectedSource = sources.some(
+    (s) => s.state === 'connected' && isSourceStale(s.lastSyncedAt),
+  );
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('oauth') === 'google-health') {
+    const oauthSource = params.get('oauth');
+    if (oauthSource === 'google-health' || oauthSource === 'fitbod') {
       params.delete('oauth');
       params.delete('status');
       params.delete('reason');
@@ -127,19 +139,23 @@ export function AppShell() {
   }, [queryClient]);
 
   useEffect(() => {
-    if (
-      !autoSyncTriggeredRef.current &&
-      healthQuery.isSuccess &&
-      googleSource?.state === 'connected' &&
-      isSourceStale(googleSource.lastSyncedAt)
-    ) {
+    if (!autoSyncTriggeredRef.current && healthQuery.isSuccess && hasStaleConnectedSource) {
       autoSyncTriggeredRef.current = true;
-      syncMutation.mutate('google-health');
+      parallelSyncMutation.mutate({ onlyStale: true });
     }
-  }, [healthQuery.isSuccess, googleSource?.state, googleSource?.lastSyncedAt, syncMutation]);
+  }, [healthQuery.isSuccess, hasStaleConnectedSource, parallelSyncMutation]);
+
+  const isAnySyncBusy =
+    parallelSyncMutation.isPending ||
+    syncMutation.isPending ||
+    sources.some((s) => s.state === 'syncing');
 
   const isSyncingSource = (source: DataSourceId) =>
-    (syncMutation.isPending && syncMutation.variables === source) ||
+    parallelSyncMutation.isPending ||
+    (syncMutation.isPending &&
+      (syncMutation.variables === source ||
+        (typeof syncMutation.variables === 'object' &&
+          syncMutation.variables?.source === source))) ||
     sources.some((s) => s.source === source && s.state === 'syncing');
 
   return (
@@ -324,6 +340,20 @@ export function AppShell() {
 
             {/* Per-Source Sync Status Slots */}
             <SourceStatusPills sources={sources} />
+
+            {/* Parallel Sync Now Button */}
+            <button
+              type="button"
+              disabled={isAnySyncBusy}
+              onClick={() => parallelSyncMutation.mutate(undefined)}
+              className="min-h-9 px-3 py-1.5 rounded-xl border border-line-strong bg-surface text-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:bg-surface-2 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isAnySyncBusy ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isAnySyncBusy ? 'Syncing…' : 'Sync Now'}</span>
+            </button>
 
             {/* Export Button */}
             <button

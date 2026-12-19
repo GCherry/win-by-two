@@ -56,6 +56,7 @@ describe('SQLite DB initialization & migrations', () => {
         'oauth_tokens',
         'personal_records',
         'sleep_sessions',
+        'strength_score_snapshots',
         'sync_state',
         'workout_sets',
         'workouts',

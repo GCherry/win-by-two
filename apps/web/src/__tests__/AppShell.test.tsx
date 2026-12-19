@@ -57,6 +57,41 @@ function renderShell(customSources?: unknown[]) {
       return new Response(JSON.stringify(settingsState), { status: 200 });
     }
 
+    if (input === '/api/sync' && init?.method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          triggeredAt: new Date().toISOString(),
+          onlyStale: false,
+          results: {
+            fitbod: {
+              source: 'fitbod',
+              outcome: 'synced',
+              status: {
+                source: 'fitbod',
+                label: 'Fitbod MCP',
+                state: 'connected',
+                lastSyncedAt: new Date().toISOString(),
+                detail: 'Synced',
+              },
+            },
+            'google-health': {
+              source: 'google-health',
+              outcome: 'skipped',
+              reason: 'disconnected',
+              status: {
+                source: 'google-health',
+                label: 'Google Health',
+                state: 'disconnected',
+                lastSyncedAt: null,
+                detail: 'Not connected yet',
+              },
+            },
+          },
+        }),
+        { status: 200 },
+      );
+    }
+
     if (input === '/api/sync/google-health' && init?.method === 'POST') {
       return new Response(
         JSON.stringify({
@@ -225,5 +260,103 @@ describe('AppShell', () => {
         expect.objectContaining({ method: 'POST' }),
       );
     });
+  });
+
+  it('triggers parallel POST /api/sync from Top Bar Sync Now button', async () => {
+    const nowIso = new Date().toISOString();
+    const { fetchMock } = renderShell([
+      {
+        source: 'fitbod',
+        label: 'Fitbod MCP',
+        state: 'connected',
+        lastSyncedAt: nowIso,
+        detail: 'Synced',
+      },
+      {
+        source: 'google-health',
+        label: 'Google Health',
+        state: 'connected',
+        lastSyncedAt: nowIso,
+        detail: 'Synced',
+      },
+    ]);
+
+    await screen.findByText('API Online');
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Now' }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/sync',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+  });
+
+  it('auto-triggers stale-only POST /api/sync once on mount when a connected source is > 60m old, and skips when fresh', async () => {
+    const staleIso = new Date(Date.now() - 90 * 60 * 1000).toISOString();
+    const { fetchMock } = renderShell([
+      {
+        source: 'fitbod',
+        label: 'Fitbod MCP',
+        state: 'connected',
+        lastSyncedAt: staleIso,
+        detail: 'Synced',
+      },
+      {
+        source: 'google-health',
+        label: 'Google Health',
+        state: 'disconnected',
+        lastSyncedAt: null,
+        detail: 'Not connected yet',
+      },
+    ]);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/sync',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ onlyStale: true }),
+        }),
+      );
+    });
+
+    cleanup();
+    const freshIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const freshRender = renderShell([
+      {
+        source: 'fitbod',
+        label: 'Fitbod MCP',
+        state: 'connected',
+        lastSyncedAt: freshIso,
+        detail: 'Synced',
+      },
+    ]);
+    await screen.findByText('API Online');
+    const syncCalls = freshRender.fetchMock.mock.calls.filter(([url]) => url === '/api/sync');
+    expect(syncCalls).toHaveLength(0);
+  });
+
+  it('renders Fitbod <= 24h expiry badge and Reconnect banner linking to /auth/fitbod/start', async () => {
+    const soonIso = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString();
+    renderShell([
+      {
+        source: 'fitbod',
+        label: 'Fitbod MCP',
+        state: 'needs-reconnect',
+        lastSyncedAt: '2026-12-14T12:00:00.000Z',
+        lastAttemptAt: '2026-12-18T12:00:00.000Z',
+        refreshTokenExpiresAt: soonIso,
+        errorCode: 'token_expired',
+        detail: 'Token expired — Reconnect required',
+      },
+    ]);
+
+    const banner = await screen.findByTestId('reconnect-banner-fitbod');
+    expect(banner).toHaveTextContent(/Token expired/i);
+    expect(screen.getByRole('link', { name: /Reconnect Fitbod MCP/i })).toHaveAttribute(
+      'href',
+      '/auth/fitbod/start?returnTo=/',
+    );
   });
 });
