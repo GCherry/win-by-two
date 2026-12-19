@@ -238,6 +238,9 @@ describe('Google Health API v4 dailyRollUp & reconcile sync engine', () => {
 
     const exerciseCall = reconcileCalls.find((c) => c.dataType === 'exercise')!;
     expect(Number(exerciseCall.url.searchParams.get('pageSize'))).toBeLessThanOrEqual(25);
+    expect(exerciseCall.url.searchParams.get('filter')).toMatch(
+      /^exercise\.interval\.civil_start_time >= "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"$/,
+    );
 
     // Verify merged daily_health_metrics row preserves both dailyRollUp and reconcile columns + raw_json
     const metricsRows = dbHandle.db.select().from(dailyHealthMetrics).all();
@@ -332,6 +335,52 @@ describe('Google Health API v4 dailyRollUp & reconcile sync engine', () => {
       const stateRow = dbHandle.db.select().from(syncState).all()[0]!;
       expect(stateRow.status).toBe('needs-reconnect');
       expect(stateRow.lastErrorCode).toBe('auth_revoked');
+    }
+
+    // Case 1b: 403 DISALLOWED_OAUTH_SCOPES -> 0 retries, needs-reconnect, accurate 403 message (not 401/invalid_grant)
+    {
+      const dbHandle = makeConnectedDb(now);
+      const fetch403 = vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 403,
+              message: 'Request contains disallowed OAuth scope(s).',
+              status: 'PERMISSION_DENIED',
+              details: [
+                {
+                  '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+                  reason: 'DISALLOWED_OAUTH_SCOPES',
+                  domain: 'health.googleapis.com',
+                  metadata: { disallowed_scopes: 'drive_resource' },
+                },
+              ],
+            },
+          }),
+          { status: 403 },
+        ),
+      );
+      const app = createApp({
+        dbHandle,
+        googleOAuthConfig: TEST_CONFIG,
+        fetchFn: fetch403 as typeof fetch,
+        now: () => now,
+        sleep: async () => {},
+      });
+
+      const res = await app.request('/api/sync/google-health', { method: 'POST' });
+      expect(res.status).toBe(401);
+      const body = await res.json();
+      expect(body.code).toBe('auth_revoked');
+      expect(body.error).toContain('403');
+      expect(body.error).toContain('DISALLOWED_OAUTH_SCOPES');
+      expect(body.error).not.toContain('401/invalid_grant');
+      expect(fetch403).toHaveBeenCalledTimes(1);
+
+      const stateRow = dbHandle.db.select().from(syncState).all()[0]!;
+      expect(stateRow.status).toBe('needs-reconnect');
+      expect(stateRow.lastErrorCode).toBe('auth_revoked');
+      expect(stateRow.lastErrorMessage).toContain('DISALLOWED_OAUTH_SCOPES');
     }
 
     // Case 2: 429 -> 1 initial + 2 retries = 3 calls, error + rate_limited

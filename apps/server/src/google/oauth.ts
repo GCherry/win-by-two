@@ -111,7 +111,6 @@ export function buildGoogleAuthUrl(
   authUrl.searchParams.set('scope', GOOGLE_HEALTH_SCOPES.join(' '));
   authUrl.searchParams.set('access_type', 'offline');
   authUrl.searchParams.set('prompt', 'consent');
-  authUrl.searchParams.set('include_granted_scopes', 'true');
   authUrl.searchParams.set('state', state);
   authUrl.searchParams.set('code_challenge', codeChallenge);
   authUrl.searchParams.set('code_challenge_method', 'S256');
