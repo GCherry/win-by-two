@@ -7,14 +7,61 @@ Local fitness tracker and query UI combining **Fitbod MCP** and the **Google Hea
 - **Fitbod MCP (`fitbod`):** Natural-language Q&A over workout history, exercise progress, personal records, muscle balance, and training reviews.
 - **Google Health API:** Local access to Fitbit and Google Health metrics (successor to the retired legacy Fitbit Web API and deprecated Google Fit REST API).
 
-## Local Setup (Google Health API)
+## Local Setup
 
 > **Never commit** `client_secret.json`, `.env`, OAuth token caches, or downloaded health data exports. Each local checkout supplies its own Google Cloud OAuth credentials.
 
+### Prerequisites & Quick Start
+
+1. Install **Node.js 22+** and **pnpm**.
+2. Install dependencies and start the local server (`http://127.0.0.1:8765`) and web UI (`http://127.0.0.1:5173`):
+
+```bash
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+3. Open `http://127.0.0.1:5173` and go to **Settings -> Data Sources & Connections** to connect Fitbod MCP and Google Health independently.
+
+### Fitbod MCP
+
+Fitbod MCP connects to `https://fitbod-mcp.fitbod.me/mcp` over Streamable HTTP using OAuth 2.1, PKCE (`S256`), RFC 8707 `resource`, and a public Client ID Metadata Document (CIMD) hosted on GitHub Pages (`https://gcherry.github.io/win-by-two/oauth-client.json`). No local client secret is required.
+
+1. Run `pnpm dev` and open `http://127.0.0.1:5173`.
+2. Open **Settings -> Data Sources & Connections** and select **Connect Fitbod MCP**.
+3. Sign in with your Fitbod account and approve the `workouts:read` scope.
+4. Fitbod redirects to `http://127.0.0.1:8765/auth/fitbod/callback` and saves rotating OAuth tokens in the local SQLite database. Access tokens expire after 5 minutes and refresh automatically; reconnect if you leave the app unused for 7 days.
+
+Optional `.env` overrides (see `.env.example`):
+
+- `FITBOD_MCP_URL` (default: `https://fitbod-mcp.fitbod.me/mcp`)
+- `FITBOD_CLIENT_ID` (default: `https://gcherry.github.io/win-by-two/oauth-client.json`)
+- `FITBOD_REDIRECT_URI` (default: `http://127.0.0.1:8765/auth/fitbod/callback`)
+- `FITBOD_OAUTH_SCOPE` (default: `workouts:read`)
+- `FITBOD_OAUTH_RESOURCE` (defaults to `FITBOD_MCP_URL`)
+- `WB2_WEB_URL` (default: `http://127.0.0.1:5173`)
+- `WB2_LIVE_FITBOD_TEST=1` to opt into the live Fitbod integration test
+
+If you run a fork or change the callback port, host your own HTTPS `oauth-client.json` whose `client_id` matches its URL and lists your `redirect_uris`, then set `FITBOD_CLIENT_ID` and `FITBOD_REDIRECT_URI` in `.env`.
+
+### Google Health API
+
 1. Create a Google Cloud project and enable **Google Health API** in **APIs & Services -> Library**.
-2. Configure the **OAuth consent screen** as **External** in **Testing** mode (no verification or CASA assessment required for personal use under 100 test users; refresh tokens expire every 7 days).
-3. Add your Google/Fitbit-linked email under **Test users**.
-4. Create an **OAuth client ID** (**Desktop app** or local **Web application**), download the JSON as `client_secret.json` (git-ignored), or place `CLIENT_ID` / `CLIENT_SECRET` in `.env` (git-ignored).
+2. Configure the **OAuth consent screen** as **External** in **Testing** mode. Personal use under 100 test users requires no app verification or CASA assessment, and refresh tokens expire every 7 days.
+3. Add your Google or Fitbit-linked email under **Test users**.
+4. Create an **OAuth client ID** as a **Desktop app**, or as a **Web application** with authorized redirect URI `http://127.0.0.1:8765/auth/google/callback`.
+5. Provide your credentials locally using either method:
+   - Download the client JSON as `client_secret.json` at the repo root (git-ignored), or set `GOOGLE_CLIENT_SECRET_PATH` in `.env`.
+   - Copy `.env.example` to `.env` (git-ignored) and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+6. Restart `pnpm dev`, open **Settings -> Data Sources & Connections** at `http://127.0.0.1:5173`, and select **Connect Google Health**.
+
+WB2 requests read-only Google Health scopes (`googlehealth.activity_and_fitness.readonly`, `googlehealth.health_metrics_and_measurements.readonly`, `googlehealth.sleep.readonly`, `googlehealth.profile.readonly`, `googlehealth.settings.readonly`) plus `drive.file`.
+
+Optional `.env` overrides (see `.env.example`):
+
+- `GOOGLE_CLIENT_SECRET_PATH` (default: `./client_secret.json`)
+- `GOOGLE_REDIRECT_URI` (default: `http://127.0.0.1:8765/auth/google/callback`, follows `PORT`)
+- `WB2_WEB_URL` (default: `http://127.0.0.1:5173`)
 
 ## CI/CD & Quality Gates
 
