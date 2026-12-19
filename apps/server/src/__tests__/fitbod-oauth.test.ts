@@ -194,10 +194,12 @@ describe('Fitbod OAuth 2.1 + PKCE S256 + RFC 8707 + CIMD (unit)', () => {
       onAutoSyncScheduled: (p) => scheduled.push(p),
       fitbodMcpClientFactory: async () => ({
         callTool: async (name) => {
-          if (name === 'get_workouts') return { workouts: [] };
-          if (name === 'get_personal_records') return { personal_records: [] };
-          if (name === 'get_muscle_group_balance') return { muscle_groups: [] };
-          if (name === 'get_strength_score') return { overall_score: 74, muscle_scores: {} };
+          if (name === 'get_workout_history') return { data: [], meta: {} };
+          if (name === 'get_personal_records') return { records: [] };
+          if (name === 'get_muscle_group_balance') return { groups: [] };
+          if (name === 'get_muscle_strength_scores') {
+            return { summary: { overall_strength: 74, muscle_group_data: [] } };
+          }
           return {};
         },
         close: async () => undefined,

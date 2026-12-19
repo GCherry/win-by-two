@@ -189,34 +189,43 @@ export function parseFitbodWorkoutList(
   const root = extractMcpToolPayload(payload);
   let items: unknown[] = [];
   let nextCursor: string | null = null;
+  let defaultWeightUnit: string | null = null;
 
   if (Array.isArray(root)) {
     items = root;
   } else if (isRecord(root)) {
-    if (Array.isArray(root.workouts)) {
+    if (Array.isArray(root.data)) {
+      items = root.data;
+    } else if (Array.isArray(root.workouts)) {
       items = root.workouts;
     } else if (Array.isArray(root.items)) {
       items = root.items;
-    } else if (Array.isArray(root.data)) {
-      items = root.data;
     }
+    const meta = isRecord(root.meta) ? root.meta : null;
     nextCursor =
+      asString(meta?.next_cursor) ??
+      asString(meta?.nextCursor) ??
       asString(root.next_cursor) ??
       asString(root.nextCursor) ??
       asString(root.cursor) ??
       asString(root.next_page_token) ??
       null;
+    defaultWeightUnit = asString(meta?.weight_unit ?? root.weight_unit ?? root.unit);
   }
 
   const summaries: FitbodWorkoutSummary[] = [];
   for (const entry of items) {
     if (!isRecord(entry)) continue;
     const externalId =
-      asString(entry.id) ?? asString(entry.workout_id) ?? asString(entry.workoutId);
+      asString(entry.workout_id) ?? asString(entry.id) ?? asString(entry.workoutId);
     if (!externalId) continue;
 
     const startedAt = normalizeIsoTimestamp(
-      entry.started_at ?? entry.startedAt ?? entry.start_time ?? entry.date,
+      entry.date_performed ??
+        entry.started_at ??
+        entry.startedAt ??
+        entry.start_time ??
+        entry.date,
       fallbackNowIso,
     );
     const endedAtRaw = entry.ended_at ?? entry.endedAt ?? entry.end_time;
@@ -229,7 +238,8 @@ export function parseFitbodWorkoutList(
     const explicitKg = asNumber(entry.total_volume_kg) ?? asNumber(entry.volume_kg);
     const explicitLb = asNumber(entry.total_volume_lb) ?? asNumber(entry.total_volume_lbs);
     const genericVol = asNumber(entry.total_volume) ?? asNumber(entry.volume);
-    const volUnit = asString(entry.volume_unit ?? entry.weight_unit ?? entry.unit);
+    const volUnit =
+      asString(entry.volume_unit ?? entry.weight_unit ?? entry.unit) ?? defaultWeightUnit;
 
     const totalVolumeKg =
       explicitKg !== null
@@ -258,15 +268,23 @@ export function parseFitbodWorkoutDetails(
   nowIso: string,
 ): { workout: WorkoutInsert; sets: WorkoutSetInsert[] } {
   const extracted = extractMcpToolPayload(payload);
+  const unitsMeta = isRecord(extracted) && isRecord(extracted.units) ? extracted.units : null;
   const root = isRecord(extracted)
-    ? isRecord(extracted.workout)
-      ? extracted.workout
-      : extracted
+    ? isRecord(extracted.data)
+      ? extracted.data
+      : isRecord(extracted.workout)
+        ? extracted.workout
+        : extracted
     : {};
 
   const workoutId = `fitbod:${summary.externalId}`;
   const startedAt = normalizeIsoTimestamp(
-    root.started_at ?? root.startedAt ?? root.start_time ?? root.date ?? summary.startedAt,
+    root.date_performed ??
+      root.started_at ??
+      root.startedAt ??
+      root.start_time ??
+      root.date ??
+      summary.startedAt,
     summary.startedAt,
   );
   const endedAtRaw = root.ended_at ?? root.endedAt ?? root.end_time;
@@ -277,11 +295,17 @@ export function parseFitbodWorkoutDetails(
     endedAt = new Date(Date.parse(startedAt) + durationSec * 1000).toISOString();
   }
 
-  const exercisesRaw = Array.isArray(root.exercises)
-    ? root.exercises
-    : Array.isArray(root.workout_exercises)
-      ? root.workout_exercises
-      : [];
+  const exercisesRaw = Array.isArray(root.sets)
+    ? root.sets
+    : Array.isArray(root.exercises)
+      ? root.exercises
+      : Array.isArray(root.workout_exercises)
+        ? root.workout_exercises
+        : [];
+
+  const defaultWeightUnit = asString(unitsMeta?.weight ?? root.weight_unit ?? root.unit);
+  const defaultDistanceUnit = asString(unitsMeta?.distance ?? root.distance_unit);
+  const defaultVolumeUnit = asString(unitsMeta?.volume ?? root.volume_unit ?? defaultWeightUnit);
 
   const sets: WorkoutSetInsert[] = [];
   const muscleSet = new Set<string>([
@@ -294,23 +318,30 @@ export function parseFitbodWorkoutDetails(
   for (const exercise of exercisesRaw) {
     if (!isRecord(exercise)) continue;
     const exerciseName =
-      asString(exercise.name) ??
       asString(exercise.exercise_name) ??
+      asString(exercise.name) ??
       asString(exercise.exerciseName) ??
       'Unknown Exercise';
 
     const primaryMuscle = asString(
-      exercise.muscle_group ?? exercise.primary_muscle ?? exercise.muscleGroup,
+      exercise.muscle_group_name ??
+        exercise.muscle_group ??
+        exercise.primary_muscle ??
+        exercise.muscleGroup,
     );
     if (primaryMuscle) {
       muscleSet.add(primaryMuscle);
     }
 
-    const exerciseWeightUnit = asString(
-      exercise.weight_unit ?? exercise.unit ?? root.weight_unit ?? root.unit,
-    );
-    const exerciseDistanceUnit = asString(exercise.distance_unit ?? root.distance_unit);
-    const rawSets = Array.isArray(exercise.sets) ? exercise.sets : [];
+    const exerciseWeightUnit =
+      asString(exercise.weight_unit ?? exercise.unit) ?? defaultWeightUnit;
+    const exerciseDistanceUnit =
+      asString(exercise.distance_unit) ?? defaultDistanceUnit;
+    const rawSets = Array.isArray(exercise.breakdowns)
+      ? exercise.breakdowns
+      : Array.isArray(exercise.sets)
+        ? exercise.sets
+        : [];
 
     for (let i = 0; i < rawSets.length; i += 1) {
       const setItem = rawSets[i];
@@ -380,7 +411,7 @@ export function parseFitbodWorkoutDetails(
   const rootExplicitKg = asNumber(root.total_volume_kg) ?? asNumber(root.volume_kg);
   const rootExplicitLb = asNumber(root.total_volume_lb) ?? asNumber(root.total_volume_lbs);
   const rootGenericVol = asNumber(root.total_volume) ?? asNumber(root.volume);
-  const rootVolUnit = asString(root.volume_unit ?? root.weight_unit ?? root.unit);
+  const rootVolUnit = defaultVolumeUnit;
 
   const rootVolumeKg =
     rootExplicitKg !== null
@@ -442,6 +473,75 @@ export function parseFitbodPersonalRecords(
       asString(entry.exercise) ??
       asString(entry.name);
     if (!exerciseName) continue;
+
+    // Live Fitbod get_personal_records returns independent max_weight, max_reps, max_volume_set per exercise
+    const hasLiveCompoundFields =
+      entry.max_weight !== undefined ||
+      entry.max_reps !== undefined ||
+      entry.max_volume_set !== undefined;
+
+    if (hasLiveCompoundFields) {
+      const weightUnit = asString(entry.weight_unit ?? entry.unit);
+      const exerciseKey = asString(entry.exercise_id) ?? exerciseName.toLowerCase();
+
+      const maxWeight = asNumber(entry.max_weight);
+      if (maxWeight !== null && maxWeight > 0) {
+        const achievedAt = normalizeIsoTimestamp(
+          entry.max_weight_at ?? entry.last_performed_at,
+          nowIso,
+        );
+        rows.push({
+          id: stableId('fitbod:pr', [exerciseKey, 'max_weight', achievedAt]),
+          exerciseName,
+          metricType: 'max_weight',
+          value: normalizeWeightToKg(maxWeight, weightUnit) ?? maxWeight,
+          unit: 'kg',
+          achievedAt,
+          workoutId: null,
+          rawJson: JSON.stringify(entry),
+          updatedAt: nowIso,
+        });
+      }
+
+      const maxReps = asNumber(entry.max_reps);
+      if (maxReps !== null && maxReps > 0) {
+        const achievedAt = normalizeIsoTimestamp(
+          entry.max_reps_at ?? entry.last_performed_at,
+          nowIso,
+        );
+        rows.push({
+          id: stableId('fitbod:pr', [exerciseKey, 'max_reps', achievedAt]),
+          exerciseName,
+          metricType: 'max_reps',
+          value: Math.round(maxReps),
+          unit: 'reps',
+          achievedAt,
+          workoutId: null,
+          rawJson: JSON.stringify(entry),
+          updatedAt: nowIso,
+        });
+      }
+
+      const maxVolSet = asNumber(entry.max_volume_set);
+      if (maxVolSet !== null && maxVolSet > 0) {
+        const achievedAt = normalizeIsoTimestamp(
+          entry.max_volume_set_at ?? entry.last_performed_at,
+          nowIso,
+        );
+        rows.push({
+          id: stableId('fitbod:pr', [exerciseKey, 'max_volume_set', achievedAt]),
+          exerciseName,
+          metricType: 'max_volume_set',
+          value: normalizeWeightToKg(maxVolSet, weightUnit) ?? maxVolSet,
+          unit: 'kg',
+          achievedAt,
+          workoutId: null,
+          rawJson: JSON.stringify(entry),
+          updatedAt: nowIso,
+        });
+      }
+      continue;
+    }
 
     const metricType =
       asString(entry.metric_type) ??
@@ -544,6 +644,7 @@ export function parseFitbodMuscleBalance(
     }
   } else if (isRecord(root)) {
     const arr =
+      (Array.isArray(root.groups) && root.groups) ||
       (Array.isArray(root.muscle_groups) && root.muscle_groups) ||
       (Array.isArray(root.muscleGroups) && root.muscleGroups) ||
       (Array.isArray(root.balance) && root.balance) ||
@@ -554,7 +655,11 @@ export function parseFitbodMuscleBalance(
       for (const item of arr) {
         if (!isRecord(item)) continue;
         const muscleGroup = asString(
-          item.muscle_group ?? item.muscleGroup ?? item.muscle ?? item.name,
+          item.muscle_group_name ??
+            item.muscle_group ??
+            item.muscleGroup ??
+            item.muscle ??
+            item.name,
         );
         if (muscleGroup) entries.push({ muscleGroup, item });
       }
@@ -580,7 +685,7 @@ export function parseFitbodMuscleBalance(
   for (const { muscleGroup, item } of entries) {
     const volKgExplicit = asNumber(item.volume_kg) ?? asNumber(item.total_volume_kg);
     const volLbExplicit = asNumber(item.volume_lb) ?? asNumber(item.volume_lbs);
-    const volGeneric = asNumber(item.volume) ?? asNumber(item.total_volume);
+    const volGeneric = asNumber(item.value) ?? asNumber(item.volume) ?? asNumber(item.total_volume);
     const itemUnit = asString(item.volume_unit ?? item.weight_unit ?? item.unit) ?? rootUnit;
 
     const volumeKg =
@@ -591,10 +696,18 @@ export function parseFitbodMuscleBalance(
           : (normalizeWeightToKg(volGeneric, itemUnit) ?? 0);
 
     const setsCount = Math.round(
-      asNumber(item.sets_count) ?? asNumber(item.setsCount) ?? asNumber(item.sets) ?? 0,
+      asNumber(item.set_count) ??
+        asNumber(item.sets_count) ??
+        asNumber(item.setsCount) ??
+        asNumber(item.sets) ??
+        0,
     );
     const percentage = roundTo(
-      asNumber(item.percentage) ?? asNumber(item.pct) ?? asNumber(item.share) ?? 0,
+      asNumber(item.normalized_value) ??
+        asNumber(item.percentage) ??
+        asNumber(item.pct) ??
+        asNumber(item.share) ??
+        0,
       2,
     );
 
@@ -623,12 +736,14 @@ export function parseFitbodStrengthScore(
     return null;
   }
 
+  const target = isRecord(root.summary) ? root.summary : root;
   const overallScore =
-    asNumber(root.overall_score) ??
-    asNumber(root.overallScore) ??
-    asNumber(root.strength_score) ??
-    asNumber(root.strengthScore) ??
-    asNumber(root.score);
+    asNumber(target.overall_strength) ??
+    asNumber(target.overall_score) ??
+    asNumber(target.overallScore) ??
+    asNumber(target.strength_score) ??
+    asNumber(target.strengthScore) ??
+    asNumber(target.score);
 
   if (overallScore === null) {
     return null;
@@ -636,7 +751,11 @@ export function parseFitbodStrengthScore(
 
   const muscleScores: Record<string, number> = {};
   const breakdown =
-    root.muscle_scores ?? root.muscleScores ?? root.muscles ?? root.breakdown;
+    target.muscle_group_data ??
+    target.muscle_scores ??
+    target.muscleScores ??
+    target.muscles ??
+    target.breakdown;
 
   if (isRecord(breakdown)) {
     for (const [muscle, val] of Object.entries(breakdown)) {
@@ -652,8 +771,16 @@ export function parseFitbodStrengthScore(
   } else if (Array.isArray(breakdown)) {
     for (const entry of breakdown) {
       if (!isRecord(entry)) continue;
-      const name = asString(entry.muscle_group ?? entry.muscle ?? entry.name);
-      const score = asNumber(entry.score ?? entry.strength_score ?? entry.value);
+      const name = asString(
+        entry.muscle_group_name ?? entry.muscle_group ?? entry.muscle ?? entry.name,
+      );
+      let score = asNumber(entry.score ?? entry.strength_score ?? entry.value);
+      if (score === null && Array.isArray(entry.history) && entry.history.length > 0) {
+        const latest = entry.history[0];
+        if (isRecord(latest)) {
+          score = asNumber(latest.strength_score ?? latest.score ?? latest.value);
+        }
+      }
       if (name && score !== null) {
         muscleScores[name] = roundTo(score, 2);
       }
@@ -661,7 +788,11 @@ export function parseFitbodStrengthScore(
   }
 
   const effectiveCapturedAt = normalizeIsoTimestamp(
-    root.captured_at ?? root.capturedAt ?? root.updated_at ?? root.date,
+    target.calculated_at ??
+      target.captured_at ??
+      target.capturedAt ??
+      target.updated_at ??
+      target.date,
     capturedAt,
   );
   const dayKey = effectiveCapturedAt.slice(0, 10);

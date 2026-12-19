@@ -89,62 +89,70 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
 
     const mockClient: FitbodMcpClient = {
       async callTool(name, args = {}) {
-        if (name === 'get_workouts') {
+        if (name === 'get_workout_history') {
           listCalls.push(args);
           return {
-            workouts: Array.from({ length: 6 }, (_, i) => ({
-              id: `w-${i + 1}`,
-              started_at: `2026-12-${String(10 + i).padStart(2, '0')}T10:00:00Z`,
-              duration_seconds: 2400,
-              total_volume_kg: 1000 * (i + 1),
-              muscle_groups: ['Chest'],
+            data: Array.from({ length: 6 }, (_, i) => ({
+              workout_id: 1000 + i + 1,
+              date_performed: `2026-12-${String(10 + i).padStart(2, '0')}T10:00:00Z`,
+              duration: 2400,
+              volume: 1000 * (i + 1),
+              muscle_groups: [{ name: 'Chest' }],
             })),
+            meta: { weight_unit: 'kg' },
           };
         }
         if (name === 'get_workout_details') {
+          expect(typeof args.workout_id).toBe('number');
           activeDetails += 1;
           maxConcurrentDetails = Math.max(maxConcurrentDetails, activeDetails);
           await new Promise((r) => setTimeout(r, 10));
           activeDetails -= 1;
           return {
-            id: args.workout_id,
-            started_at: '2026-12-15T10:00:00Z',
-            duration_seconds: 2400,
-            exercises: [
-              {
-                name: 'Bench Press',
-                muscle_group: 'Chest',
-                sets: [{ reps: 10, weight_kg: 60 }],
-              },
-            ],
+            data: {
+              workout_id: args.workout_id,
+              date_performed: '2026-12-15T10:00:00Z',
+              duration: 2400,
+              sets: [
+                {
+                  exercise_name: 'Bench Press',
+                  muscle_group_name: 'Chest',
+                  breakdowns: [{ reps: 10, weight: 60 }],
+                },
+              ],
+            },
+            units: { weight: 'kg', volume: 'kg', distance: 'm', duration: 's' },
           };
         }
         if (name === 'get_personal_records') {
           return {
-            personal_records: [
+            records: [
               {
-                id: 'pr-1',
+                exercise_id: 1,
                 exercise_name: 'Bench Press',
-                metric_type: 'max_weight',
-                value: 225,
-                unit: 'lb',
-                achieved_at: '2026-12-15T10:00:00Z',
-                workout_id: 'w-1',
+                max_weight: 225,
+                max_weight_at: '2026-12-15T10:00:00Z',
+                weight_unit: 'lb',
               },
             ],
           };
         }
         if (name === 'get_muscle_group_balance') {
           return {
-            muscle_groups: [
-              { muscle_group: 'Chest', volume_kg: 3000, sets_count: 12, percentage: 50 },
+            groups: [
+              { muscle_group_name: 'Chest', value: 3000, set_count: 12, normalized_value: 50 },
             ],
           };
         }
-        if (name === 'get_strength_score') {
+        if (name === 'get_muscle_strength_scores') {
           return {
-            overall_score: 79.5,
-            muscle_scores: { Chest: 81 },
+            summary: {
+              calculated_at: '2026-12-18T12:00:00Z',
+              overall_strength: 79.5,
+              muscle_group_data: [
+                { muscle_group_name: 'Chest', history: [{ strength_score: 81 }] },
+              ],
+            },
           };
         }
         return {};
@@ -162,8 +170,9 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
     expect(backfill.mode).toBe('backfill');
     expect(maxConcurrentDetails).toBe(2);
     expect(listCalls[0]).toMatchObject({
-      start_date: '2025-12-18',
-      end_date: '2026-12-18',
+      from: '2025-12-18T12:00:00.000Z',
+      to: '2026-12-18T12:00:00.000Z',
+      limit: 200,
     });
     expect(backfill.counts.workouts).toBe(6);
     expect(backfill.counts.workoutSets).toBe(6);
@@ -184,18 +193,18 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
     });
     expect(inc.mode).toBe('incremental');
     expect(listCalls[1]).toMatchObject({
-      start_date: '2026-12-11',
-      end_date: '2026-12-18',
+      from: '2026-12-11T12:00:00.000Z',
+      to: '2026-12-18T14:00:00.000Z',
     });
 
-    // 3. Explicit full-history backfill omits start_date
+    // 3. Explicit full-history backfill starts at 2010-01-01T00:00:00Z
     const full = await syncFitbod(handle.db, config, {
       mode: 'full',
       now: () => new Date(nowMs + 3 * 60 * 60 * 1000),
       mcpClientFactory: async () => mockClient,
     });
     expect(full.mode).toBe('full');
-    expect(listCalls[2]!.start_date).toBeUndefined();
+    expect(listCalls[2]!.from).toBe('2010-01-01T00:00:00Z');
   });
 
   it('runs parallel sync independently so one failing source never blocks the other, and enforces stale-only (> 60m) gating', async () => {
@@ -245,10 +254,12 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
       sleep: async () => undefined,
       fitbodMcpClientFactory: async () => ({
         callTool: async (name) => {
-          if (name === 'get_workouts') return { workouts: [] };
-          if (name === 'get_personal_records') return { personal_records: [] };
-          if (name === 'get_muscle_group_balance') return { muscle_groups: [] };
-          if (name === 'get_strength_score') return { overall_score: 77, muscle_scores: {} };
+          if (name === 'get_workout_history') return { data: [], meta: {} };
+          if (name === 'get_personal_records') return { records: [] };
+          if (name === 'get_muscle_group_balance') return { groups: [] };
+          if (name === 'get_muscle_strength_scores') {
+            return { summary: { overall_strength: 77, muscle_group_data: [] } };
+          }
           return {};
         },
         close: async () => undefined,

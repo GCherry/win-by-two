@@ -32,6 +32,7 @@ import {
 
 const INITIAL_BACKFILL_DAYS = 365;
 const INCREMENTAL_LOOKBACK_DAYS = 7;
+const FULL_HISTORY_FROM_ISO = '2010-01-01T00:00:00Z';
 const MAX_WORKOUT_PAGES = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -43,10 +44,6 @@ export interface FitbodSyncOptions {
   maxRetries?: number;
   detailConcurrency?: number;
   mcpClientFactory?: () => Promise<FitbodMcpClient>;
-}
-
-function toIsoDate(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
 }
 
 export async function syncFitbod(
@@ -72,14 +69,16 @@ export async function syncFitbod(
         ? 'incremental'
         : 'backfill';
 
-  const endDate = toIsoDate(nowMs);
-  let startDate: string | undefined;
-  if (resolvedMode === 'backfill') {
-    startDate = toIsoDate(nowMs - INITIAL_BACKFILL_DAYS * DAY_MS);
-  } else if (resolvedMode === 'incremental') {
+  const toIso = nowIso;
+  let fromIso: string;
+  if (resolvedMode === 'full') {
+    fromIso = FULL_HISTORY_FROM_ISO;
+  } else if (resolvedMode === 'backfill') {
+    fromIso = new Date(nowMs - INITIAL_BACKFILL_DAYS * DAY_MS).toISOString();
+  } else {
     const lastMs = existingState?.lastSyncedAt ? Date.parse(existingState.lastSyncedAt) : nowMs;
     const anchorMs = Number.isFinite(lastMs) ? Math.min(lastMs, nowMs) : nowMs;
-    startDate = toIsoDate(anchorMs - INCREMENTAL_LOOKBACK_DAYS * DAY_MS);
+    fromIso = new Date(anchorMs - INCREMENTAL_LOOKBACK_DAYS * DAY_MS).toISOString();
   }
 
   recordFitbodSyncState(db, {
@@ -101,18 +100,19 @@ export async function syncFitbod(
           maxRetries: options?.maxRetries ?? FITBOD_MAX_RETRIES,
         });
 
-    // 1. Paginate workout summaries within the requested window
+    // 1. Paginate workout summaries within the requested RFC3339 window
     const seenIds = new Set<string>();
     const allSummaries: FitbodWorkoutSummary[] = [];
     let cursor: string | null = null;
 
     for (let page = 0; page < MAX_WORKOUT_PAGES; page += 1) {
       const listArgs: Record<string, unknown> = {
-        end_date: endDate,
-        ...(startDate ? { start_date: startDate } : {}),
+        from: fromIso,
+        to: toIso,
+        limit: 200,
         ...(cursor ? { cursor } : {}),
       };
-      const rawList = await client.callTool('get_workouts', listArgs);
+      const rawList = await client.callTool('get_workout_history', listArgs);
       const { summaries, nextCursor } = parseFitbodWorkoutList(rawList, nowIso);
       for (const summary of summaries) {
         if (!seenIds.has(summary.externalId)) {
@@ -126,27 +126,34 @@ export async function syncFitbod(
       cursor = nextCursor;
     }
 
-    // 2. Fetch set-level workout details capped at concurrency 2
+    // 2. Fetch set-level workout details capped at concurrency 2 (numeric workout_id per Fitbod MCP schema)
     const concurrency = options?.detailConcurrency ?? FITBOD_DETAIL_CONCURRENCY;
     const detailedWorkouts = await mapWithConcurrency(allSummaries, concurrency, async (summary) => {
+      const numericId = Number(summary.externalId);
+      const workoutIdArg = Number.isSafeInteger(numericId) && numericId > 0 ? numericId : summary.externalId;
       const rawDetail = await client!.callTool('get_workout_details', {
-        workout_id: summary.externalId,
+        workout_id: workoutIdArg,
       });
       return parseFitbodWorkoutDetails(rawDetail, summary, nowIso);
     });
 
-    // 3. Fetch PRs, muscle-group balance, and strength score
-    const rawPrs = await client.callTool('get_personal_records', {});
+    // 3. Fetch PRs, muscle-group balance, and muscle strength scores using live Fitbod MCP tool contracts
+    const prWeeks = resolvedMode === 'incremental' ? 12 : 52;
+    const rawPrs = await client.callTool('get_personal_records', {
+      weeks: prWeeks,
+      limit: 100,
+    });
     const prRows = parseFitbodPersonalRecords(rawPrs, nowIso);
 
-    const balanceWindowKey =
-      resolvedMode === 'full' ? 'all' : resolvedMode === 'backfill' ? '365d' : '30d';
+    const balanceWeeks = resolvedMode === 'incremental' ? 4 : 52;
+    const balanceWindowKey = resolvedMode === 'incremental' ? '4w' : '52w';
     const rawBalance = await client.callTool('get_muscle_group_balance', {
-      window: balanceWindowKey,
+      weeks: balanceWeeks,
+      top_n: 20,
     });
     const balanceRows = parseFitbodMuscleBalance(rawBalance, balanceWindowKey, nowIso);
 
-    const rawStrength = await client.callTool('get_strength_score', {});
+    const rawStrength = await client.callTool('get_muscle_strength_scores', {});
     const strengthRow = parseFitbodStrengthScore(rawStrength, nowIso);
 
     // 4. Persist all normalized SI records + raw_json atomically
