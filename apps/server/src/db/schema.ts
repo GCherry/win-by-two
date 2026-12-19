@@ -52,6 +52,14 @@ export const muscleBalanceSnapshots = sqliteTable('muscle_balance_snapshots', {
   capturedAt: text('captured_at').notNull(),
 });
 
+export const strengthScoreSnapshots = sqliteTable('strength_score_snapshots', {
+  id: text('id').primaryKey(),
+  overallScore: real('overall_score').notNull(),
+  muscleScoresJson: text('muscle_scores_json').notNull(),
+  rawJson: text('raw_json').notNull(),
+  capturedAt: text('captured_at').notNull(),
+});
+
 export const dailyHealthMetrics = sqliteTable('daily_health_metrics', {
   date: text('date').primaryKey(),
   steps: integer('steps'),

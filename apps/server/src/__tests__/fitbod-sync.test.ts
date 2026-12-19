@@ -1,0 +1,282 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../app.js';
+import { createDb, type Wb2DbHandle } from '../db/client.js';
+import { upsertOAuthToken } from '../db/oauth.js';
+import {
+  muscleBalanceSnapshots,
+  personalRecords,
+  strengthScoreSnapshots,
+  workouts,
+  workoutSets,
+} from '../db/schema.js';
+import { withFitbodRetries, type FitbodMcpClient } from '../fitbod/client.js';
+import { loadFitbodOAuthConfig } from '../fitbod/config.js';
+import { classifyFitbodHttpError } from '../fitbod/errors.js';
+import { recordFitbodSyncState } from '../fitbod/oauth.js';
+import { syncFitbod } from '../fitbod/sync.js';
+import { recordGoogleSyncState } from '../google/oauth.js';
+
+const handles: Wb2DbHandle[] = [];
+
+function createTestDb(): Wb2DbHandle {
+  const handle = createDb(':memory:');
+  handles.push(handle);
+  return handle;
+}
+
+afterEach(() => {
+  while (handles.length > 0) {
+    handles.pop()!.close();
+  }
+});
+
+describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator (unit)', () => {
+  it('retries at most 2 times on 429/5xx and 0 times on 401/auth_revoked', async () => {
+    const sleepCalls: number[] = [];
+    let rateAttempts = 0;
+    const result = await withFitbodRetries(
+      async () => {
+        rateAttempts += 1;
+        if (rateAttempts <= 2) {
+          throw classifyFitbodHttpError(429, 'Too many requests');
+        }
+        return 'ok-after-2-retries';
+      },
+      {
+        maxRetries: 2,
+        sleep: async (ms) => {
+          sleepCalls.push(ms);
+        },
+      },
+    );
+    expect(result).toBe('ok-after-2-retries');
+    expect(rateAttempts).toBe(3);
+    expect(sleepCalls).toEqual([250, 500]);
+
+    let failAttempts = 0;
+    await expect(
+      withFitbodRetries(
+        async () => {
+          failAttempts += 1;
+          throw classifyFitbodHttpError(503, 'Service unavailable');
+        },
+        { maxRetries: 2, sleep: async () => undefined },
+      ),
+    ).rejects.toMatchObject({ code: 'upstream_error' });
+    expect(failAttempts).toBe(3);
+
+    let authAttempts = 0;
+    await expect(
+      withFitbodRetries(
+        async () => {
+          authAttempts += 1;
+          throw classifyFitbodHttpError(401, 'invalid_grant');
+        },
+        { maxRetries: 2, sleep: async () => undefined },
+      ),
+    ).rejects.toMatchObject({ code: 'auth_revoked' });
+    expect(authAttempts).toBe(1);
+  });
+
+  it('caps get_workout_details concurrency at 2, uses 365d initial backfill, 7d incremental, and full mode', async () => {
+    const handle = createTestDb();
+    const nowMs = Date.parse('2026-12-18T12:00:00.000Z');
+    const config = loadFitbodOAuthConfig();
+
+    const listCalls: Array<Record<string, unknown>> = [];
+    let activeDetails = 0;
+    let maxConcurrentDetails = 0;
+
+    const mockClient: FitbodMcpClient = {
+      async callTool(name, args = {}) {
+        if (name === 'get_workouts') {
+          listCalls.push(args);
+          return {
+            workouts: Array.from({ length: 6 }, (_, i) => ({
+              id: `w-${i + 1}`,
+              started_at: `2026-12-${String(10 + i).padStart(2, '0')}T10:00:00Z`,
+              duration_seconds: 2400,
+              total_volume_kg: 1000 * (i + 1),
+              muscle_groups: ['Chest'],
+            })),
+          };
+        }
+        if (name === 'get_workout_details') {
+          activeDetails += 1;
+          maxConcurrentDetails = Math.max(maxConcurrentDetails, activeDetails);
+          await new Promise((r) => setTimeout(r, 10));
+          activeDetails -= 1;
+          return {
+            id: args.workout_id,
+            started_at: '2026-12-15T10:00:00Z',
+            duration_seconds: 2400,
+            exercises: [
+              {
+                name: 'Bench Press',
+                muscle_group: 'Chest',
+                sets: [{ reps: 10, weight_kg: 60 }],
+              },
+            ],
+          };
+        }
+        if (name === 'get_personal_records') {
+          return {
+            personal_records: [
+              {
+                id: 'pr-1',
+                exercise_name: 'Bench Press',
+                metric_type: 'max_weight',
+                value: 225,
+                unit: 'lb',
+                achieved_at: '2026-12-15T10:00:00Z',
+                workout_id: 'w-1',
+              },
+            ],
+          };
+        }
+        if (name === 'get_muscle_group_balance') {
+          return {
+            muscle_groups: [
+              { muscle_group: 'Chest', volume_kg: 3000, sets_count: 12, percentage: 50 },
+            ],
+          };
+        }
+        if (name === 'get_strength_score') {
+          return {
+            overall_score: 79.5,
+            muscle_scores: { Chest: 81 },
+          };
+        }
+        return {};
+      },
+      async close() {
+        return undefined;
+      },
+    };
+
+    // 1. Initial 365d backfill
+    const backfill = await syncFitbod(handle.db, config, {
+      now: () => new Date(nowMs),
+      mcpClientFactory: async () => mockClient,
+    });
+    expect(backfill.mode).toBe('backfill');
+    expect(maxConcurrentDetails).toBe(2);
+    expect(listCalls[0]).toMatchObject({
+      start_date: '2025-12-18',
+      end_date: '2026-12-18',
+    });
+    expect(backfill.counts.workouts).toBe(6);
+    expect(backfill.counts.workoutSets).toBe(6);
+    expect(backfill.counts.personalRecords).toBe(1);
+    expect(backfill.counts.muscleBalanceSnapshots).toBe(1);
+    expect(backfill.counts.strengthScoreSnapshots).toBe(1);
+
+    expect(handle.db.select().from(workouts).all()).toHaveLength(6);
+    expect(handle.db.select().from(workoutSets).all()).toHaveLength(6);
+    expect(handle.db.select().from(personalRecords).all()[0]!.unit).toBe('kg');
+    expect(handle.db.select().from(muscleBalanceSnapshots).all()).toHaveLength(1);
+    expect(handle.db.select().from(strengthScoreSnapshots).all()[0]!.overallScore).toBe(79.5);
+
+    // 2. Subsequent incremental sync (7-day rolling lookback)
+    const inc = await syncFitbod(handle.db, config, {
+      now: () => new Date(nowMs + 2 * 60 * 60 * 1000),
+      mcpClientFactory: async () => mockClient,
+    });
+    expect(inc.mode).toBe('incremental');
+    expect(listCalls[1]).toMatchObject({
+      start_date: '2026-12-11',
+      end_date: '2026-12-18',
+    });
+
+    // 3. Explicit full-history backfill omits start_date
+    const full = await syncFitbod(handle.db, config, {
+      mode: 'full',
+      now: () => new Date(nowMs + 3 * 60 * 60 * 1000),
+      mcpClientFactory: async () => mockClient,
+    });
+    expect(full.mode).toBe('full');
+    expect(listCalls[2]!.start_date).toBeUndefined();
+  });
+
+  it('runs parallel sync independently so one failing source never blocks the other, and enforces stale-only (> 60m) gating', async () => {
+    const handle = createTestDb();
+    const nowMs = Date.parse('2026-12-18T12:00:00.000Z');
+    const staleIso = new Date(nowMs - 90 * 60 * 1000).toISOString();
+    const freshIso = new Date(nowMs - 15 * 60 * 1000).toISOString();
+
+    // Seed both sources connected
+    upsertOAuthToken(handle.db, {
+      source: 'fitbod',
+      accessToken: 'fb-tok',
+      refreshToken: 'fb-ref',
+      expiresAt: new Date(nowMs + 300_000).toISOString(),
+      refreshTokenExpiresAt: new Date(nowMs + 5 * 86400_000).toISOString(),
+    });
+    recordFitbodSyncState(handle.db, {
+      status: 'connected',
+      lastSyncedAt: staleIso,
+      updatedAt: staleIso,
+    });
+
+    upsertOAuthToken(handle.db, {
+      source: 'google-health',
+      accessToken: 'gh-tok',
+      refreshToken: 'gh-ref',
+      expiresAt: new Date(nowMs + 3600_000).toISOString(),
+      refreshTokenExpiresAt: new Date(nowMs + 5 * 86400_000).toISOString(),
+    });
+    recordGoogleSyncState(handle.db, {
+      status: 'connected',
+      lastSyncedAt: freshIso,
+      updatedAt: freshIso,
+    });
+
+    // Google Health returns 401 when called, while Fitbod succeeds cleanly
+    const fetchMock = vi.fn(async () => new Response('invalid_grant', { status: 401 }));
+
+    const app = createApp({
+      dbHandle: handle,
+      googleOAuthConfig: {
+        clientId: 'g-id',
+        clientSecret: 'g-sec',
+      },
+      fetchFn: fetchMock,
+      now: () => new Date(nowMs),
+      sleep: async () => undefined,
+      fitbodMcpClientFactory: async () => ({
+        callTool: async (name) => {
+          if (name === 'get_workouts') return { workouts: [] };
+          if (name === 'get_personal_records') return { personal_records: [] };
+          if (name === 'get_muscle_group_balance') return { muscle_groups: [] };
+          if (name === 'get_strength_score') return { overall_score: 77, muscle_scores: {} };
+          return {};
+        },
+        close: async () => undefined,
+      }),
+    });
+
+    // 1. Stale-only auto-sync: Fitbod (> 60m) syncs; Google Health (15m) is skipped as fresh
+    const staleRes = await app.request('/api/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ onlyStale: true }),
+    });
+    expect(staleRes.status).toBe(200);
+    const staleBody = (await staleRes.json()) as {
+      results: Record<string, { outcome: string; reason?: string }>;
+    };
+    expect(staleBody.results.fitbod!.outcome).toBe('synced');
+    expect(staleBody.results['google-health']!.outcome).toBe('skipped');
+    expect(staleBody.results['google-health']!.reason).toBe('fresh');
+
+    // 2. Manual Sync Now (both sources): Google Health fails with 401, Fitbod STILL succeeds independently
+    const manualRes = await app.request('/api/sync', { method: 'POST' });
+    expect(manualRes.status).toBe(200);
+    const manualBody = (await manualRes.json()) as {
+      results: Record<string, { outcome: string; errorCode?: string }>;
+    };
+    expect(manualBody.results.fitbod!.outcome).toBe('synced');
+    expect(manualBody.results['google-health']!.outcome).toBe('error');
+    expect(manualBody.results['google-health']!.errorCode).toBe('auth_revoked');
+  });
+});

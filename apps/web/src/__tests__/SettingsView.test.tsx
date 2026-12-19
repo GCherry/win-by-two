@@ -279,7 +279,7 @@ describe('SettingsView', () => {
 
     expect(await screen.findByText(/Expires in ≤ 24h/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Sync Now/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Google Health' }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/sync/google-health',
@@ -287,7 +287,7 @@ describe('SettingsView', () => {
       );
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Disconnect/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Google Health' }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         '/auth/google/disconnect',
@@ -298,6 +298,121 @@ describe('SettingsView', () => {
     expect(await screen.findByRole('link', { name: /Connect Google Health/i })).toHaveAttribute(
       'href',
       '/auth/google/start?returnTo=/',
+    );
+  });
+
+  it('displays Fitbod MCP panel with Full History Backfill, Sync Now, and Disconnect actions', async () => {
+    const nowIso = new Date().toISOString();
+    const soonIso = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+    let fitbodState: 'connected' | 'disconnected' = 'connected';
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/settings') {
+        return new Response(
+          JSON.stringify(getDefaultAppSettings('2026-12-18T12:00:00.000Z')),
+          { status: 200 },
+        );
+      }
+      if (input === '/api/sync/fitbod' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            source: 'fitbod',
+            mode: 'full',
+            status: {
+              source: 'fitbod',
+              label: 'Fitbod MCP',
+              state: 'connected',
+              lastSyncedAt: nowIso,
+              refreshTokenExpiresAt: soonIso,
+              expiringSoon: true,
+              detail: 'Synced',
+              oauthConfigured: true,
+            },
+            counts: {
+              dailyMetrics: 0,
+              sleepSessions: 0,
+              activities: 0,
+              bodyMeasurements: 0,
+              workouts: 24,
+              workoutSets: 280,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (input === '/auth/fitbod/disconnect' && init?.method === 'POST') {
+        fitbodState = 'disconnected';
+        return new Response(
+          JSON.stringify({
+            source: 'fitbod',
+            label: 'Fitbod MCP',
+            state: 'disconnected',
+            lastSyncedAt: nowIso,
+            detail: 'Not connected yet',
+            oauthConfigured: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          service: 'wb2-server',
+          version: '0.1.0',
+          timestamp: nowIso,
+          sources: [
+            {
+              source: 'fitbod',
+              label: 'Fitbod MCP',
+              state: fitbodState,
+              lastSyncedAt: nowIso,
+              refreshTokenExpiresAt: fitbodState === 'connected' ? soonIso : null,
+              expiringSoon: fitbodState === 'connected',
+              detail: fitbodState === 'connected' ? 'Synced' : 'Not connected yet',
+              oauthConfigured: true,
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const queryClient = createTestQueryClient();
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const fullBackfillBtn = await screen.findByRole('button', {
+      name: 'Full History Backfill Fitbod MCP',
+    });
+
+    fireEvent.click(fullBackfillBtn);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/sync/fitbod',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ mode: 'full' }),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Fitbod MCP' }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/auth/fitbod/disconnect',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+
+    expect(await screen.findByRole('link', { name: /Connect Fitbod MCP/i })).toHaveAttribute(
+      'href',
+      '/auth/fitbod/start?returnTo=/',
     );
   });
 });

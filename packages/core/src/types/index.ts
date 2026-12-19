@@ -43,18 +43,48 @@ export interface SyncSourceStatus {
   oauthConfigured?: boolean;
 }
 
+export type SyncTriggerMode = 'default' | 'full';
+
 export interface SyncRunCounts {
   dailyMetrics: number;
   sleepSessions: number;
   activities: number;
   bodyMeasurements: number;
+  workouts?: number;
+  workoutSets?: number;
+  personalRecords?: number;
+  muscleBalanceSnapshots?: number;
+  strengthScoreSnapshots?: number;
 }
 
 export interface SyncRunResult {
   source: DataSourceId;
-  mode: 'backfill' | 'incremental';
+  mode: 'backfill' | 'incremental' | 'full';
   status: SyncSourceStatus;
   counts: SyncRunCounts;
+}
+
+export interface ParallelSyncSourceOutcome {
+  source: DataSourceId;
+  outcome: 'synced' | 'skipped' | 'error';
+  reason?: string;
+  result?: SyncRunResult;
+  errorCode?: SyncErrorCode;
+  errorMessage?: string;
+  status: SyncSourceStatus;
+}
+
+export interface ParallelSyncResponse {
+  triggeredAt: string;
+  onlyStale: boolean;
+  results: Record<DataSourceId, ParallelSyncSourceOutcome>;
+}
+
+export interface StrengthScoreSnapshot {
+  id: string;
+  overallScore: number;
+  muscleScores: Record<string, number>;
+  capturedAt: string;
 }
 
 export interface HealthResponse {

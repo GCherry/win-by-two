@@ -9,17 +9,48 @@ import {
   triggerSyncMutationOptions,
   wb2Keys,
 } from '@wb2/core/hooks';
-import type { SyncSourceStatus } from '@wb2/core/types';
-import { Clock, Link2, RefreshCw, Unlink } from 'lucide-react';
+import type { DataSourceId, SyncSourceStatus } from '@wb2/core/types';
+import { Clock, History, Link2, RefreshCw, Unlink } from 'lucide-react';
 import { wb2Client } from '../../app/providers.js';
 
-const FALLBACK_GOOGLE_STATUS: SyncSourceStatus = {
-  source: 'google-health',
-  label: 'Google Health',
-  state: 'disconnected',
-  lastSyncedAt: null,
-  detail: 'Not connected yet',
-};
+interface SourceCardMeta {
+  source: DataSourceId;
+  label: string;
+  connectHref: string;
+  connectLabel: string;
+  description: string;
+  supportsFullBackfill?: boolean;
+}
+
+const SOURCE_CARDS: readonly SourceCardMeta[] = [
+  {
+    source: 'fitbod',
+    label: 'Fitbod MCP',
+    connectHref: '/auth/fitbod/start?returnTo=/',
+    connectLabel: 'Connect Fitbod MCP',
+    description:
+      'OAuth 2.1 + PKCE + CIMD over Streamable HTTP (365d initial backfill, 7-day rolling incremental sync, optional full-history backfill).',
+    supportsFullBackfill: true,
+  },
+  {
+    source: 'google-health',
+    label: 'Google Health',
+    connectHref: '/auth/google/start?returnTo=/',
+    connectLabel: 'Connect Google Health',
+    description:
+      'Local loopback OAuth (365d initial backfill, 7-day rolling incremental sync via dailyRollUp & reconcile).',
+  },
+];
+
+function fallbackStatusFor(meta: SourceCardMeta): SyncSourceStatus {
+  return {
+    source: meta.source,
+    label: meta.label,
+    state: 'disconnected',
+    lastSyncedAt: null,
+    detail: 'Not connected yet',
+  };
+}
 
 function statusBadgeMeta(status: SyncSourceStatus): { label: string; className: string } {
   if (status.state === 'connected') {
@@ -55,15 +86,11 @@ export function DataSourcesPanel() {
     },
   });
 
-  const googleStatus =
-    healthQuery.data?.sources.find((s) => s.source === 'google-health') ?? FALLBACK_GOOGLE_STATUS;
-  const badge = statusBadgeMeta(googleStatus);
-  const remainingHours = googleStatus.expiringSoon
-    ? getRefreshTokenRemainingHours(googleStatus.refreshTokenExpiresAt)
-    : null;
-  const isConnectedOrErrored = googleStatus.state !== 'disconnected';
-  const isSyncBusy = syncMutation.isPending || googleStatus.state === 'syncing';
-  const isConfigured = googleStatus.oauthConfigured !== false;
+  const activeSyncSource: DataSourceId | null = !syncMutation.isPending
+    ? null
+    : typeof syncMutation.variables === 'string'
+      ? syncMutation.variables
+      : (syncMutation.variables?.source ?? null);
 
   return (
     <section
@@ -75,93 +102,133 @@ export function DataSourcesPanel() {
           Data Sources &amp; Connections
         </h2>
         <p className="text-xs text-muted mt-1">
-          Connect Google Health via local loopback OAuth (`365d` initial backfill, 7-day rolling
-          incremental sync). Tokens stay in your local SQLite database.
+          Connect Fitbod MCP and Google Health independently. Rotating OAuth tokens and normalized
+          SI health records stay in your local SQLite database.
         </p>
       </div>
 
-      <div className="rounded-xl border border-line bg-bg p-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-bold text-ink">Google Health</span>
-            <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${badge.className}`}>
-              {badge.label}
-            </span>
-            {googleStatus.expiringSoon && (
-              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full bg-accent-2-soft text-accent-2 num">
-                <Clock className="w-3 h-3" aria-hidden="true" />
-                {remainingHours !== null
-                  ? `Expires in ≤ 24h (${remainingHours}h left)`
-                  : 'Expires in ≤ 24h'}
-              </span>
-            )}
-          </div>
+      <div className="space-y-3">
+        {SOURCE_CARDS.map((meta) => {
+          const status =
+            healthQuery.data?.sources.find((s) => s.source === meta.source) ??
+            fallbackStatusFor(meta);
+          const badge = statusBadgeMeta(status);
+          const remainingHours = status.expiringSoon
+            ? getRefreshTokenRemainingHours(status.refreshTokenExpiresAt)
+            : null;
+          const isConnectedOrErrored = status.state !== 'disconnected';
+          const isSyncBusy = activeSyncSource === meta.source || status.state === 'syncing';
+          const isDisconnecting =
+            disconnectMutation.isPending && disconnectMutation.variables === meta.source;
+          const isConfigured = status.oauthConfigured !== false;
 
-          <p className="text-xs text-muted num">
-            Last synced: {formatSyncFreshness(googleStatus.lastSyncedAt)}
-            {googleStatus.detail && googleStatus.state !== 'connected'
-              ? ` · ${googleStatus.detail}`
-              : ''}
-          </p>
-
-          {!isConfigured && (
-            <p className="text-xs text-accent-2">
-              Add Google OAuth credentials to your gitignored <code>.env</code> or{' '}
-              <code>client_secret.json</code> at the repo root, then restart the server.
-            </p>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {!isConnectedOrErrored ? (
-            <a
-              href={isConfigured ? '/auth/google/start?returnTo=/' : undefined}
-              aria-disabled={!isConfigured}
-              tabIndex={isConfigured ? undefined : -1}
-              className={`min-h-9 px-3.5 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90 ${
-                !isConfigured ? 'opacity-50 pointer-events-none' : ''
-              }`}
+          return (
+            <div
+              key={meta.source}
+              data-testid={`source-card-${meta.source}`}
+              className="rounded-xl border border-line bg-bg p-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
             >
-              <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Connect Google Health</span>
-            </a>
-          ) : (
-            <>
-              <button
-                type="button"
-                disabled={isSyncBusy}
-                onClick={() => syncMutation.mutate('google-health')}
-                className="min-h-9 px-3 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90 disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${isSyncBusy ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>{isSyncBusy ? 'Syncing…' : 'Sync Now'}</span>
-              </button>
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-bold text-ink">{meta.label}</span>
+                  <span
+                    className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${badge.className}`}
+                  >
+                    {badge.label}
+                  </span>
+                  {status.expiringSoon && (
+                    <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full bg-accent-2-soft text-accent-2 num">
+                      <Clock className="w-3 h-3" aria-hidden="true" />
+                      {remainingHours !== null
+                        ? `Expires in ≤ 24h (${remainingHours}h left)`
+                        : 'Expires in ≤ 24h'}
+                    </span>
+                  )}
+                </div>
 
-              {(googleStatus.state === 'needs-reconnect' || googleStatus.expiringSoon) && (
-                <a
-                  href="/auth/google/start?returnTo=/"
-                  className="min-h-9 px-3 py-1.5 rounded-xl bg-accent-2 text-accent-2-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90"
-                >
-                  <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Reconnect</span>
-                </a>
-              )}
+                <p className="text-xs text-muted num">
+                  Last synced: {formatSyncFreshness(status.lastSyncedAt)}
+                  {status.detail && status.state !== 'connected' ? ` · ${status.detail}` : ''}
+                </p>
 
-              <button
-                type="button"
-                disabled={disconnectMutation.isPending}
-                onClick={() => disconnectMutation.mutate('google-health')}
-                className="min-h-9 px-3 py-1.5 rounded-xl border border-line-strong bg-surface text-ink text-xs font-semibold inline-flex items-center gap-1.5 transition hover:bg-surface-2 disabled:opacity-50"
-              >
-                <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{disconnectMutation.isPending ? 'Disconnecting…' : 'Disconnect'}</span>
-              </button>
-            </>
-          )}
-        </div>
+                <p className="text-xs text-muted">{meta.description}</p>
+
+                {meta.source === 'google-health' && !isConfigured && (
+                  <p className="text-xs text-accent-2">
+                    Add Google OAuth credentials to your gitignored <code>.env</code> or{' '}
+                    <code>client_secret.json</code> at the repo root, then restart the server.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {!isConnectedOrErrored ? (
+                  <a
+                    href={isConfigured ? meta.connectHref : undefined}
+                    aria-disabled={!isConfigured}
+                    tabIndex={isConfigured ? undefined : -1}
+                    className={`min-h-9 px-3.5 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90 ${
+                      !isConfigured ? 'opacity-50 pointer-events-none' : ''
+                    }`}
+                  >
+                    <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{meta.connectLabel}</span>
+                  </a>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      aria-label={`Sync ${meta.label}`}
+                      disabled={isSyncBusy}
+                      onClick={() => syncMutation.mutate(meta.source)}
+                      className="min-h-9 px-3.5 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${isSyncBusy ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>{isSyncBusy ? 'Syncing…' : 'Sync Now'}</span>
+                    </button>
+
+                    {meta.supportsFullBackfill && (
+                      <button
+                        type="button"
+                        aria-label={`Full History Backfill ${meta.label}`}
+                        disabled={isSyncBusy}
+                        onClick={() => syncMutation.mutate({ source: meta.source, mode: 'full' })}
+                        className="min-h-9 px-3 py-1.5 rounded-xl border border-line-strong bg-surface text-ink text-xs font-semibold inline-flex items-center gap-1.5 transition hover:bg-surface-2 disabled:opacity-50"
+                      >
+                        <History className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Full Backfill</span>
+                      </button>
+                    )}
+
+                    {(status.state === 'needs-reconnect' || status.expiringSoon) && (
+                      <a
+                        href={meta.connectHref}
+                        className="min-h-9 px-3 py-1.5 rounded-xl bg-accent-2 text-accent-2-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90"
+                      >
+                        <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Reconnect</span>
+                      </a>
+                    )}
+
+                    <button
+                      type="button"
+                      aria-label={`Disconnect ${meta.label}`}
+                      disabled={isDisconnecting}
+                      onClick={() => disconnectMutation.mutate(meta.source)}
+                      className="min-h-9 px-3 py-1.5 rounded-xl border border-line-strong bg-surface text-ink text-xs font-semibold inline-flex items-center gap-1.5 transition hover:bg-surface-2 disabled:opacity-50"
+                    >
+                      <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{isDisconnecting ? 'Disconnecting…' : 'Disconnect'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </section>
   );

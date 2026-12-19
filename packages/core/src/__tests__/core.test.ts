@@ -208,6 +208,99 @@ describe('@wb2/core API client', () => {
     );
   });
 
+  it('triggers Fitbod full backfill, parallel sync, and Fitbod disconnect', async () => {
+    const fitbodResult = {
+      source: 'fitbod',
+      mode: 'full',
+      status: {
+        source: 'fitbod',
+        label: 'Fitbod MCP',
+        state: 'connected',
+        lastSyncedAt: '2026-12-18T12:00:00.000Z',
+        detail: 'Synced',
+      },
+      counts: {
+        dailyMetrics: 0,
+        sleepSessions: 0,
+        activities: 0,
+        bodyMeasurements: 0,
+        workouts: 42,
+        workoutSets: 510,
+        personalRecords: 12,
+        muscleBalanceSnapshots: 8,
+        strengthScoreSnapshots: 1,
+      },
+    };
+    const parallelResponse = {
+      triggeredAt: '2026-12-18T12:00:00.000Z',
+      onlyStale: true,
+      results: {
+        fitbod: {
+          source: 'fitbod',
+          outcome: 'synced',
+          result: fitbodResult,
+          status: fitbodResult.status,
+        },
+        'google-health': {
+          source: 'google-health',
+          outcome: 'skipped',
+          reason: 'fresh',
+          status: {
+            source: 'google-health',
+            label: 'Google Health',
+            state: 'connected',
+            lastSyncedAt: '2026-12-18T11:50:00.000Z',
+            detail: 'Synced',
+          },
+        },
+      },
+    };
+    const disconnectedStatus = {
+      source: 'fitbod',
+      label: 'Fitbod MCP',
+      state: 'disconnected',
+      lastSyncedAt: null,
+      detail: 'Not connected yet',
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(fitbodResult), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(parallelResponse), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(disconnectedStatus), { status: 200 }));
+
+    const client = createWb2Client({ baseUrl: '', fetch: fetchMock });
+    const fullRun = await client.triggerSync('fitbod', { mode: 'full' });
+    expect(fullRun.counts.workouts).toBe(42);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/sync/fitbod',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ mode: 'full' }),
+      }),
+    );
+
+    const parallel = await client.triggerParallelSync({ onlyStale: true });
+    expect(parallel.results.fitbod.outcome).toBe('synced');
+    expect(parallel.results['google-health'].outcome).toBe('skipped');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/sync',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ onlyStale: true }),
+      }),
+    );
+
+    const disconnected = await client.disconnectSource('fitbod');
+    expect(disconnected.state).toBe('disconnected');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      '/auth/fitbod/disconnect',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
   it('throws Wb2ApiError on non-OK HTTP status', async () => {
     const fetchMock = vi.fn(async () => new Response('Unavailable', { status: 503 }));
     const client = createWb2Client({ baseUrl: '', fetch: fetchMock });

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import type { HealthResponse } from '@wb2/core/types';
+import type { DataSourceId, HealthResponse, SyncTriggerMode } from '@wb2/core/types';
 import { createDb, type Wb2DbHandle } from './db/client.js';
 import {
   getOrInitAppSettings,
@@ -8,6 +8,20 @@ import {
   updateAppSettings,
   validateUpdateAppSettingsInput,
 } from './db/settings.js';
+import type { FitbodMcpClient } from './fitbod/client.js';
+import {
+  loadFitbodOAuthConfig,
+  type FitbodOAuthConfig,
+} from './fitbod/config.js';
+import { FitbodSyncError } from './fitbod/errors.js';
+import {
+  buildFitbodAuthUrl,
+  disconnectFitbod,
+  discoverFitbodOAuthMetadata,
+  exchangeFitbodAuthCode,
+  recordFitbodSyncState,
+} from './fitbod/oauth.js';
+import { syncFitbod } from './fitbod/sync.js';
 import {
   loadGoogleOAuthConfig,
   type GoogleOAuthConfig,
@@ -21,11 +35,14 @@ import {
   recordGoogleSyncState,
 } from './google/oauth.js';
 import { syncGoogleHealth } from './google/sync.js';
+import { runParallelSync } from './sync/orchestrator.js';
 
 export interface CreateAppOptions {
   dbPath?: string;
   dbHandle?: Wb2DbHandle;
   googleOAuthConfig?: Partial<GoogleOAuthConfig> | null;
+  fitbodOAuthConfig?: Partial<FitbodOAuthConfig> | null;
+  fitbodMcpClientFactory?: () => Promise<FitbodMcpClient>;
   fetchFn?: typeof fetch;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -44,14 +61,97 @@ function buildWebRedirectUrl(
   return target.toString();
 }
 
+function isAllowedLoopbackOrigin(origin: string, allowedOrigins: ReadonlySet<string>): boolean {
+  if (allowedOrigins.has(origin)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
+      (parsed.port === '5173' || parsed.port === '8765')
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function readOptionalJsonObject(
+  c: { req: { text: () => Promise<string>; header: (name: string) => string | undefined } },
+): Promise<
+  | { ok: true; data: Record<string, unknown> | null }
+  | { ok: false; status: 400 | 415; error: string }
+> {
+  const rawText = await c.req.text();
+  if (rawText.trim().length === 0) {
+    return { ok: true, data: null };
+  }
+  const contentType = c.req.header('content-type') ?? '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return {
+      ok: false,
+      status: 415,
+      error: 'Content-Type must be application/json when sending a request body',
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, status: 400, error: 'Invalid JSON payload' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, status: 400, error: 'Sync payload must be a JSON object' };
+  }
+  return { ok: true, data: parsed as Record<string, unknown> };
+}
+
 export function createApp(options?: CreateAppOptions) {
   const dbHandle = options?.dbHandle ?? createDb(options?.dbPath);
-  const stateStore = new PendingOAuthStateStore();
+  const googleStateStore = new PendingOAuthStateStore();
+  const fitbodStateStore = new PendingOAuthStateStore();
   const resolveGoogleConfig = () =>
     loadGoogleOAuthConfig({ explicitConfig: options?.googleOAuthConfig });
+  const resolveFitbodConfig = () =>
+    loadFitbodOAuthConfig({ explicitConfig: options?.fitbodOAuthConfig });
   const getNow = () => (options?.now ? options.now() : new Date());
 
   const app = new Hono();
+
+  // Fail-closed same-origin CSRF guard on all mutating localhost endpoints
+  app.use('*', async (c, next) => {
+    const method = c.req.method.toUpperCase();
+    if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
+      const secFetchSite = c.req.header('sec-fetch-site')?.trim().toLowerCase();
+      if (secFetchSite === 'cross-site') {
+        return c.json({ error: 'Cross-site request blocked', code: 'csrf_blocked' }, 403);
+      }
+
+      const origin = c.req.header('origin')?.trim();
+      if (origin) {
+        const allowedOrigins = new Set<string>();
+        const fitbodWeb = resolveFitbodConfig().webAppUrl;
+        const googleWeb = resolveGoogleConfig()?.webAppUrl;
+        try {
+          allowedOrigins.add(new URL(fitbodWeb).origin);
+        } catch {
+          // ignore invalid URL
+        }
+        if (googleWeb) {
+          try {
+            allowedOrigins.add(new URL(googleWeb).origin);
+          } catch {
+            // ignore invalid URL
+          }
+        }
+        if (!isAllowedLoopbackOrigin(origin, allowedOrigins)) {
+          return c.json({ error: 'Cross-origin request blocked', code: 'csrf_blocked' }, 403);
+        }
+      }
+    }
+    await next();
+  });
 
   app.get('/api/health', (c) => {
     const nowDate = getNow();
@@ -64,6 +164,7 @@ export function createApp(options?: CreateAppOptions) {
       sources: getSyncSourceStatuses(dbHandle.db, {
         nowMs: nowDate.getTime(),
         googleOAuthConfigured: googleConfig !== null,
+        fitbodOAuthConfigured: true,
       }),
     };
     return c.json(payload);
@@ -114,7 +215,7 @@ export function createApp(options?: CreateAppOptions) {
     }
 
     const returnPath = c.req.query('returnTo');
-    const { url } = buildGoogleAuthUrl(googleConfig, stateStore, {
+    const { url } = buildGoogleAuthUrl(googleConfig, googleStateStore, {
       returnPath,
       nowMs: getNow().getTime(),
     });
@@ -136,7 +237,7 @@ export function createApp(options?: CreateAppOptions) {
     const oauthError = c.req.query('error');
     const state = c.req.query('state');
     if (oauthError) {
-      const validPending = state ? stateStore.consume(state, getNow().getTime()) : null;
+      const validPending = state ? googleStateStore.consume(state, getNow().getTime()) : null;
       if (validPending) {
         const nowIso = getNow().toISOString();
         recordGoogleSyncState(dbHandle.db, {
@@ -162,7 +263,7 @@ export function createApp(options?: CreateAppOptions) {
       return c.json({ error: 'Missing OAuth code or state parameter' }, 400);
     }
 
-    const pending = stateStore.consume(state, getNow().getTime());
+    const pending = googleStateStore.consume(state, getNow().getTime());
     if (!pending) {
       return c.redirect(
         buildWebRedirectUrl(googleConfig.webAppUrl, '/', {
@@ -228,6 +329,236 @@ export function createApp(options?: CreateAppOptions) {
       now: getNow,
     });
     return c.json(status);
+  });
+
+  app.get('/auth/fitbod/start', async (c) => {
+    const fitbodConfig = resolveFitbodConfig();
+    try {
+      const metadata = await discoverFitbodOAuthMetadata(fitbodConfig, {
+        fetchFn: options?.fetchFn,
+        now: getNow,
+      });
+      const returnPath = c.req.query('returnTo');
+      const { url } = buildFitbodAuthUrl(fitbodConfig, metadata, fitbodStateStore, {
+        returnPath,
+        nowMs: getNow().getTime(),
+      });
+      return c.redirect(url, 302);
+    } catch (err) {
+      const message =
+        err instanceof FitbodSyncError ? err.userMessage : 'Fitbod OAuth discovery failed';
+      return c.json(
+        {
+          error: message,
+          code: err instanceof FitbodSyncError ? err.code : 'upstream_error',
+        },
+        502,
+      );
+    }
+  });
+
+  app.get('/auth/fitbod/callback', async (c) => {
+    const fitbodConfig = resolveFitbodConfig();
+    const oauthError = c.req.query('error');
+    const state = c.req.query('state');
+
+    if (oauthError) {
+      const validPending = state ? fitbodStateStore.consume(state, getNow().getTime()) : null;
+      if (validPending) {
+        const nowIso = getNow().toISOString();
+        recordFitbodSyncState(dbHandle.db, {
+          status: 'needs-reconnect',
+          lastAttemptAt: nowIso,
+          lastErrorCode: 'auth_revoked',
+          lastErrorMessage: `Fitbod OAuth denied (${oauthError}) — Reconnect required`,
+          updatedAt: nowIso,
+        });
+      }
+      return c.redirect(
+        buildWebRedirectUrl(fitbodConfig.webAppUrl, validPending?.returnPath ?? '/', {
+          oauth: 'fitbod',
+          status: 'error',
+          reason: oauthError,
+        }),
+        302,
+      );
+    }
+
+    const code = c.req.query('code');
+    if (!code || !state) {
+      return c.json({ error: 'Missing OAuth code or state parameter' }, 400);
+    }
+
+    const pending = fitbodStateStore.consume(state, getNow().getTime());
+    if (!pending) {
+      return c.redirect(
+        buildWebRedirectUrl(fitbodConfig.webAppUrl, '/', {
+          oauth: 'fitbod',
+          status: 'error',
+          reason: 'invalid_state',
+        }),
+        302,
+      );
+    }
+
+    try {
+      const metadata = await discoverFitbodOAuthMetadata(fitbodConfig, {
+        fetchFn: options?.fetchFn,
+        now: getNow,
+      });
+      const { returnPath } = await exchangeFitbodAuthCode(
+        dbHandle.db,
+        fitbodConfig,
+        metadata,
+        { code, pending },
+        {
+          fetchFn: options?.fetchFn,
+          now: getNow,
+        },
+      );
+
+      // Trigger automatic sync immediately after OAuth callback without blocking browser redirect
+      const syncPromise = syncFitbod(dbHandle.db, fitbodConfig, {
+        fetchFn: options?.fetchFn,
+        now: getNow,
+        sleep: options?.sleep,
+        mcpClientFactory: options?.fitbodMcpClientFactory,
+      }).catch(() => undefined);
+      options?.onAutoSyncScheduled?.(syncPromise);
+
+      return c.redirect(
+        buildWebRedirectUrl(fitbodConfig.webAppUrl, returnPath, {
+          oauth: 'fitbod',
+          status: 'connected',
+        }),
+        302,
+      );
+    } catch (err) {
+      const message =
+        err instanceof FitbodSyncError ? err.userMessage : 'Fitbod OAuth callback failed';
+      const nowIso = getNow().toISOString();
+      recordFitbodSyncState(dbHandle.db, {
+        status: 'needs-reconnect',
+        lastAttemptAt: nowIso,
+        lastErrorCode: err instanceof FitbodSyncError ? err.code : 'auth_revoked',
+        lastErrorMessage: message,
+        updatedAt: nowIso,
+      });
+      return c.redirect(
+        buildWebRedirectUrl(fitbodConfig.webAppUrl, pending.returnPath, {
+          oauth: 'fitbod',
+          status: 'error',
+        }),
+        302,
+      );
+    }
+  });
+
+  app.post('/auth/fitbod/disconnect', async (c) => {
+    const fitbodConfig = resolveFitbodConfig();
+    const status = await disconnectFitbod(dbHandle.db, fitbodConfig, {
+      fetchFn: options?.fetchFn,
+      now: getNow,
+    });
+    return c.json(status);
+  });
+
+  app.post('/api/sync', async (c) => {
+    let sources: DataSourceId[] | undefined;
+    let onlyStale = false;
+
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    if (bodyResult.data) {
+      const obj = bodyResult.data;
+      if (obj.sources !== undefined) {
+        if (
+          !Array.isArray(obj.sources) ||
+          !obj.sources.every((s) => s === 'fitbod' || s === 'google-health')
+        ) {
+          return c.json(
+            { error: 'sources must be an array containing "fitbod" and/or "google-health"' },
+            400,
+          );
+        }
+        sources = obj.sources as DataSourceId[];
+      }
+      if (obj.onlyStale !== undefined) {
+        if (typeof obj.onlyStale !== 'boolean') {
+          return c.json({ error: 'onlyStale must be a boolean' }, 400);
+        }
+        onlyStale = obj.onlyStale;
+      }
+    }
+
+    const result = await runParallelSync(dbHandle.db, {
+      sources,
+      onlyStale,
+      googleOAuthConfig: resolveGoogleConfig(),
+      fitbodOAuthConfig: resolveFitbodConfig(),
+      fetchFn: options?.fetchFn,
+      now: getNow,
+      sleep: options?.sleep,
+      fitbodMcpClientFactory: options?.fitbodMcpClientFactory,
+    });
+    return c.json(result);
+  });
+
+  app.post('/api/sync/fitbod', async (c) => {
+    const fitbodConfig = resolveFitbodConfig();
+    let mode: SyncTriggerMode = 'default';
+
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    if (bodyResult.data) {
+      const rawMode = bodyResult.data.mode;
+      if (rawMode !== undefined) {
+        if (rawMode !== 'default' && rawMode !== 'full') {
+          return c.json({ error: 'mode must be "default" or "full"' }, 400);
+        }
+        mode = rawMode;
+      }
+    }
+
+    try {
+      const result = await syncFitbod(dbHandle.db, fitbodConfig, {
+        mode,
+        fetchFn: options?.fetchFn,
+        now: getNow,
+        sleep: options?.sleep,
+        mcpClientFactory: options?.fitbodMcpClientFactory,
+      });
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof FitbodSyncError) {
+        const httpStatus =
+          err.code === 'auth_revoked' || err.code === 'token_expired'
+            ? 401
+            : err.code === 'rate_limited'
+              ? 429
+              : err.code === 'missing_credentials'
+                ? 503
+                : 502;
+        const statuses = getSyncSourceStatuses(dbHandle.db, {
+          nowMs: getNow().getTime(),
+          googleOAuthConfigured: resolveGoogleConfig() !== null,
+          fitbodOAuthConfigured: true,
+        });
+        return c.json(
+          {
+            error: err.userMessage,
+            code: err.code,
+            status: statuses.find((s) => s.source === 'fitbod'),
+          },
+          httpStatus,
+        );
+      }
+      throw err;
+    }
   });
 
   app.post('/api/sync/google-health', async (c) => {

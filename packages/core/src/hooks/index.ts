@@ -1,6 +1,10 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { Wb2Client } from '../api/index.js';
-import type { DataSourceId, UpdateAppSettingsInput } from '../types/index.js';
+import type {
+  DataSourceId,
+  SyncTriggerMode,
+  UpdateAppSettingsInput,
+} from '../types/index.js';
 
 export const wb2Keys = {
   all: ['wb2'] as const,
@@ -34,9 +38,29 @@ export function updateSettingsMutationOptions(client: Wb2Client) {
   };
 }
 
+export type TriggerSyncVariables =
+  | DataSourceId
+  | { source: DataSourceId; mode?: SyncTriggerMode };
+
 export function triggerSyncMutationOptions(client: Wb2Client) {
   return {
-    mutationFn: (source: DataSourceId) => client.triggerSync(source),
+    mutationFn: (input: TriggerSyncVariables) => {
+      if (typeof input === 'string') {
+        return client.triggerSync(input);
+      }
+      return client.triggerSync(input.source, { mode: input.mode });
+    },
+  };
+}
+
+export interface TriggerParallelSyncVariables {
+  sources?: DataSourceId[];
+  onlyStale?: boolean;
+}
+
+export function triggerParallelSyncMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (input?: TriggerParallelSyncVariables) => client.triggerParallelSync(input),
   };
 }
 
