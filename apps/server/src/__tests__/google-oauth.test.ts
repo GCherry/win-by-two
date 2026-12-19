@@ -122,6 +122,13 @@ describe('Google OAuth config, loopback flow, refresh, expiry, and disconnect', 
     for (const scope of GOOGLE_HEALTH_SCOPES) {
       expect(grantedScopes).toContain(scope);
     }
+    expect(
+      grantedScopes.every((scope) =>
+        scope.startsWith('https://www.googleapis.com/auth/googlehealth.'),
+      ),
+    ).toBe(true);
+    expect(grantedScopes).not.toContain('https://www.googleapis.com/auth/drive.file');
+    expect(authUrl.searchParams.get('include_granted_scopes')).toBeNull();
 
     const state = authUrl.searchParams.get('state')!;
     const callbackRes = await app.request(

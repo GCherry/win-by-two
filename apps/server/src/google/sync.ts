@@ -74,11 +74,12 @@ function parseCursorMap(raw: string | null | undefined): CursorMap {
 
 function buildReconcileFilter(dataType: ReconcileDataType, startIso: string): string {
   const civilDate = startIso.slice(0, 10);
+  const civilDateTime = startIso.slice(0, 19);
   switch (dataType) {
     case 'sleep':
       return `sleep.interval.end_time >= "${startIso}"`;
     case 'exercise':
-      return `exercise.interval.start_time >= "${startIso}"`;
+      return `exercise.interval.civil_start_time >= "${civilDateTime}"`;
     case 'weight':
       return `weight.sample_time.physical_time >= "${startIso}"`;
     case 'body-fat':
