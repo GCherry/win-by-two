@@ -238,6 +238,9 @@ describe('Google Health API v4 dailyRollUp & reconcile sync engine', () => {
 
     const exerciseCall = reconcileCalls.find((c) => c.dataType === 'exercise')!;
     expect(Number(exerciseCall.url.searchParams.get('pageSize'))).toBeLessThanOrEqual(25);
+    expect(exerciseCall.url.searchParams.get('filter')).toMatch(
+      /^exercise\.interval\.civil_start_time >= "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"$/,
+    );
 
     // Verify merged daily_health_metrics row preserves both dailyRollUp and reconcile columns + raw_json
     const metricsRows = dbHandle.db.select().from(dailyHealthMetrics).all();
