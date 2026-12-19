@@ -123,3 +123,8 @@ export function formatSyncFreshness(
   return `${diffDays}d ago`;
 }
 
+export const DEDUP_CROSS_SOURCE_START_WINDOW_MS = 15 * 60 * 1000;
+export const DEDUP_CROSS_SOURCE_DURATION_TOLERANCE = 0.2;
+export const DEDUP_IN_SOURCE_CARDIO_START_WINDOW_MS = 5 * 60 * 1000;
+
+
