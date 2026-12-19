@@ -21,6 +21,7 @@
   --wb2-accent-2-ink: #141002;
   --wb2-accent-soft: rgba(46, 229, 157, 0.18);
   --wb2-accent-2-soft: rgba(250, 204, 21, 0.18);
+  --wb2-ring-secondary: var(--wb2-accent-2);
   --wb2-ok: #22c55e;
   --wb2-ok-soft: rgba(34, 197, 94, 0.16);
   --wb2-danger: #f43f5e;
@@ -45,6 +46,7 @@
   --wb2-accent-2-ink: #ffffff;
   --wb2-accent-soft: rgba(5, 150, 105, 0.14);
   --wb2-accent-2-soft: rgba(202, 138, 4, 0.16);
+  --wb2-ring-secondary: var(--wb2-accent-2);
 }
 
 [data-palette="gold-black-white"][data-theme="dark"] {
@@ -65,6 +67,7 @@
   --wb2-accent-2-ink: #050505;
   --wb2-accent-soft: rgba(250, 204, 21, 0.18);
   --wb2-accent-2-soft: rgba(255, 255, 255, 0.12);
+  --wb2-ring-secondary: var(--wb2-accent-2);
 }
 
 [data-palette="gold-black-white"][data-theme="light"] {
@@ -85,6 +88,7 @@
   --wb2-accent-2-ink: #ffffff;
   --wb2-accent-soft: rgba(212, 160, 23, 0.18);
   --wb2-accent-2-soft: rgba(5, 5, 5, 0.09);
+  --wb2-ring-secondary: var(--wb2-invert-ink);
 }
 
 @theme inline {

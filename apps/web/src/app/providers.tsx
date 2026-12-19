@@ -114,8 +114,11 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
       queryClient.setQueryData(wb2Keys.settings(), optimistic);
       return { prev };
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, input) => {
       queryClient.setQueryData(wb2Keys.settings(), normalizeSettings(updated));
+      if (input.targets !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() });
+      }
     },
     onError: (_error, _input, context) => {
       if (context?.prev !== undefined) {
