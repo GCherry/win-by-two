@@ -3,7 +3,12 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Wb2Database } from '../db/client.js';
 import type { ServerFetch } from '../google/oauth.js';
 import { FITBOD_PROTOCOL_VERSION, type FitbodOAuthConfig } from './config.js';
-import { classifyFitbodError, FitbodSyncError } from './errors.js';
+import {
+  classifyFitbodError,
+  FitbodSyncError,
+  MAX_RETRY_AFTER_MS,
+  parseRetryAfterMs,
+} from './errors.js';
 import { getValidFitbodAccessToken } from './oauth.js';
 
 export const FITBOD_DETAIL_CONCURRENCY = 2;
@@ -31,15 +36,25 @@ export async function mapWithConcurrency<T, R>(
   const safeLimit = Math.max(1, Math.floor(limit));
   const results = new Array<R>(items.length);
   let nextIndex = 0;
+  let hasError = false;
+  let firstError: unknown;
 
   async function runWorker(): Promise<void> {
-    while (true) {
+    while (!hasError) {
       const currentIndex = nextIndex;
       nextIndex += 1;
       if (currentIndex >= items.length) {
         return;
       }
-      results[currentIndex] = await worker(items[currentIndex]!, currentIndex);
+      try {
+        results[currentIndex] = await worker(items[currentIndex]!, currentIndex);
+      } catch (err) {
+        if (!hasError) {
+          hasError = true;
+          firstError = err;
+        }
+        return;
+      }
     }
   }
 
@@ -48,7 +63,10 @@ export async function mapWithConcurrency<T, R>(
   for (let i = 0; i < workerCount; i += 1) {
     workers.push(runWorker());
   }
-  await Promise.all(workers);
+  await Promise.allSettled(workers);
+  if (hasError) {
+    throw firstError;
+  }
   return results;
 }
 
@@ -58,11 +76,14 @@ export async function withFitbodRetries<T>(
     maxRetries?: number;
     sleep?: (ms: number) => Promise<void>;
     baseDelayMs?: number;
+    rateLimitBaseDelayMs?: number;
+    getRetryAfterMs?: () => number | undefined;
   },
 ): Promise<T> {
   const maxRetries = options?.maxRetries ?? FITBOD_MAX_RETRIES;
   const sleep = options?.sleep ?? defaultSleep;
   const baseDelayMs = options?.baseDelayMs ?? 250;
+  const rateLimitBaseDelayMs = options?.rateLimitBaseDelayMs ?? 1000;
 
   let attempt = 0;
   while (true) {
@@ -73,7 +94,15 @@ export async function withFitbodRetries<T>(
       if (!classified.retryable || attempt >= maxRetries) {
         throw classified;
       }
-      const delayMs = baseDelayMs * 2 ** attempt;
+      let delayMs: number;
+      if (classified.code === 'rate_limited') {
+        const floorDelay = rateLimitBaseDelayMs * 3 ** attempt;
+        const headerRetryAfterMs = options?.getRetryAfterMs?.();
+        const retryAfterMs = classified.retryAfterMs ?? headerRetryAfterMs ?? 0;
+        delayMs = Math.min(Math.max(floorDelay, retryAfterMs), MAX_RETRY_AFTER_MS);
+      } else {
+        delayMs = baseDelayMs * 2 ** attempt;
+      }
       attempt += 1;
       await sleep(delayMs);
     }
@@ -93,6 +122,13 @@ export async function createFitbodMcpClient(
     fetchFn: baseFetch,
     now: deps?.now,
   });
+  // Monotonic shared rate-limit deadline so concurrent workers never clobber each other's Retry-After
+  let rateLimitedUntilMs = 0;
+  const getRetryAfterMs = (): number | undefined => {
+    const nowMs = deps?.now ? deps.now().getTime() : Date.now();
+    const remaining = rateLimitedUntilMs - nowMs;
+    return remaining > 0 ? Math.min(remaining, MAX_RETRY_AFTER_MS) : undefined;
+  };
 
   const authedFetch: typeof fetch = async (input, init) => {
     const buildHeaders = (token: string): Headers => {
@@ -123,6 +159,13 @@ export async function createFitbodMcpClient(
       });
       response = await doFetch(currentAccessToken);
     }
+    if (response.status === 429) {
+      const nowMs = deps?.now ? deps.now().getTime() : Date.now();
+      const parsedMs = parseRetryAfterMs(response.headers.get('retry-after'), nowMs);
+      if (parsedMs !== undefined) {
+        rateLimitedUntilMs = Math.max(rateLimitedUntilMs, nowMs + parsedMs);
+      }
+    }
     return response;
   };
 
@@ -145,7 +188,7 @@ export async function createFitbodMcpClient(
       async () => {
         await client.connect(transport);
       },
-      { maxRetries, sleep },
+      { maxRetries, sleep, getRetryAfterMs },
     );
   } catch (err) {
     await transport.close().catch(() => undefined);
@@ -176,7 +219,7 @@ export async function createFitbodMcpClient(
           }
           return result;
         },
-        { maxRetries, sleep },
+        { maxRetries, sleep, getRetryAfterMs },
       );
     },
     async close(): Promise<void> {

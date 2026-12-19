@@ -1,11 +1,41 @@
 import type { SyncErrorCode } from '@wb2/core/types';
 
+export const MAX_RETRY_AFTER_MS = 60_000;
+
+export function parseRetryAfterMs(
+  headerValue: string | null | undefined,
+  nowMs = Date.now(),
+  maxMs = MAX_RETRY_AFTER_MS,
+): number | undefined {
+  if (!headerValue) {
+    return undefined;
+  }
+  const trimmed = headerValue.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(Math.round(seconds * 1000), maxMs);
+    }
+    return undefined;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const delta = Math.max(0, dateMs - nowMs);
+    return Math.min(delta, maxMs);
+  }
+  return undefined;
+}
+
 export class FitbodSyncError extends Error {
   readonly code: SyncErrorCode;
   readonly userMessage: string;
   readonly status?: number;
   readonly retryable: boolean;
   readonly requiresReconnect: boolean;
+  readonly retryAfterMs?: number;
 
   constructor(options: {
     code: SyncErrorCode;
@@ -14,6 +44,7 @@ export class FitbodSyncError extends Error {
     status?: number;
     retryable: boolean;
     requiresReconnect: boolean;
+    retryAfterMs?: number;
   }) {
     super(options.message ?? options.userMessage);
     this.name = 'FitbodSyncError';
@@ -22,6 +53,7 @@ export class FitbodSyncError extends Error {
     this.status = options.status;
     this.retryable = options.retryable;
     this.requiresReconnect = options.requiresReconnect;
+    this.retryAfterMs = options.retryAfterMs;
   }
 }
 
@@ -34,7 +66,11 @@ export function createFitbodTokenExpiredError(): FitbodSyncError {
   });
 }
 
-export function classifyFitbodHttpError(status: number, bodyText = ''): FitbodSyncError {
+export function classifyFitbodHttpError(
+  status: number,
+  bodyText = '',
+  retryAfterMs?: number,
+): FitbodSyncError {
   const lowerBody = bodyText.toLowerCase();
   const isInvalidGrant =
     lowerBody.includes('invalid_grant') ||
@@ -63,6 +99,7 @@ export function classifyFitbodHttpError(status: number, bodyText = ''): FitbodSy
       status,
       retryable: true,
       requiresReconnect: false,
+      retryAfterMs,
     });
   }
 
