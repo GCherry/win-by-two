@@ -57,6 +57,10 @@ function renderShell(customSources?: unknown[]) {
       return new Response(JSON.stringify(settingsState), { status: 200 });
     }
 
+    if (input === '/api/conversations') {
+      return new Response(JSON.stringify({ conversations: [] }), { status: 200 });
+    }
+
     if (input === '/api/sync' && init?.method === 'POST') {
       return new Response(
         JSON.stringify({
@@ -353,6 +357,22 @@ describe('AppShell', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+  });
+
+  it('expands Ask WB2 Right-Rail widget into the slide-over Conversation drawer', async () => {
+    renderShell();
+
+    const expandButton = await screen.findByRole('button', {
+      name: /Expand Ask WB2 Conversation drawer/i,
+    });
+    fireEvent.click(expandButton);
+
+    const drawer = await screen.findByTestId('ask-wb2-drawer');
+    expect(drawer).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close Ask WB2 drawer' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Ask WB2 drawer' }));
+    expect(screen.queryByTestId('ask-wb2-drawer')).not.toBeInTheDocument();
   });
 
   it('shows proactive <= 24h expiry badge in Top Bar when Google Health refresh token is expiring soon', async () => {

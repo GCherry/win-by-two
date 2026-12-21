@@ -1,6 +1,8 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { PersonalRecordsParams, UnifiedFeedParams, Wb2Client } from '../api/index.js';
 import type {
+  AppendConversationMessageInput,
+  CreateConversationInput,
   DataSourceId,
   SyncTriggerMode,
   TimeRange,
@@ -15,6 +17,8 @@ export const wb2Keys = {
   dashboards: () => [...wb2Keys.all, 'dashboard'] as const,
   dashboard: (range: TimeRange, month?: string) =>
     [...wb2Keys.dashboards(), range, month ?? 'current'] as const,
+  conversations: () => [...wb2Keys.all, 'conversations'] as const,
+  conversation: (id: string) => [...wb2Keys.conversations(), id] as const,
   feeds: () => [...wb2Keys.all, 'feed'] as const,
   feed: (params: UnifiedFeedParams) =>
     [
@@ -176,5 +180,49 @@ export function triggerParallelSyncMutationOptions(client: Wb2Client) {
 export function disconnectSourceMutationOptions(client: Wb2Client) {
   return {
     mutationFn: (source: DataSourceId) => client.disconnectSource(source),
+  };
+}
+
+export function conversationsQueryOptions(client: Wb2Client) {
+  return queryOptions({
+    queryKey: wb2Keys.conversations(),
+    queryFn: ({ signal }) => client.listConversations({ signal }),
+    staleTime: 15_000,
+    retry: 1,
+  });
+}
+
+export function conversationQueryOptions(client: Wb2Client, id: string | null) {
+  return queryOptions({
+    queryKey: wb2Keys.conversation(id ?? 'none'),
+    queryFn: ({ signal }) => client.getConversation(id!, { signal }),
+    enabled: id !== null,
+    staleTime: 15_000,
+    retry: 1,
+  });
+}
+
+export function createConversationMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (input?: CreateConversationInput) => client.createConversation(input),
+  };
+}
+
+export function appendConversationMessageMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (input: { conversationId: string; message: AppendConversationMessageInput }) =>
+      client.appendConversationMessage(input.conversationId, input.message),
+  };
+}
+
+export function deleteConversationMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (id: string) => client.deleteConversation(id),
+  };
+}
+
+export function clearConversationsMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: () => client.clearConversations(),
   };
 }

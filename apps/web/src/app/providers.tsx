@@ -30,6 +30,11 @@ export interface ShellContextValue {
   setActiveNav: (dest: NavDestination) => void;
   workoutsTab: WorkoutsTab;
   setWorkoutsTab: (tab: WorkoutsTab) => void;
+  isAskDrawerOpen: boolean;
+  activeConversationId: string | null;
+  openAskDrawer: (conversationId?: string | null) => void;
+  closeAskDrawer: () => void;
+  setActiveConversationId: (id: string | null) => void;
   palette: ThemePalette;
   setPalette: (palette: ThemePalette) => void;
   mode: ThemeMode;
@@ -104,8 +109,28 @@ function mergeSettings(
 
 function ShellStateProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [activeNav, setActiveNav] = useState<NavDestination>('dashboard');
+  const [activeNav, setActiveNavState] = useState<NavDestination>('dashboard');
   const [workoutsTab, setWorkoutsTab] = useState<WorkoutsTab>('feed');
+  const [isAskDrawerOpen, setIsAskDrawerOpen] = useState(false);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+
+  const setActiveNav = (dest: NavDestination) => {
+    setActiveNavState(dest);
+    if (dest === 'ask-wb2') {
+      setIsAskDrawerOpen(false);
+    }
+  };
+
+  const openAskDrawer = (conversationId?: string | null) => {
+    if (conversationId !== undefined) {
+      setActiveConversationId(conversationId);
+    }
+    setIsAskDrawerOpen(true);
+  };
+
+  const closeAskDrawer = () => {
+    setIsAskDrawerOpen(false);
+  };
 
   const settingsQuery = useQuery(settingsQueryOptions(wb2Client));
   const settings = normalizeSettings(settingsQuery.data);
@@ -165,6 +190,11 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
         setActiveNav,
         workoutsTab,
         setWorkoutsTab,
+        isAskDrawerOpen,
+        activeConversationId,
+        openAskDrawer,
+        closeAskDrawer,
+        setActiveConversationId,
         palette,
         setPalette: (next) => applyPatch({ themePalette: next }),
         mode,

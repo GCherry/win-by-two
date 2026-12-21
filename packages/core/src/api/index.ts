@@ -1,9 +1,17 @@
 import type {
   ActivityDetailResponse,
+  AppendConversationMessageInput,
   AppSettings,
   BiometricsResponse,
+  ClearConversationsResponse,
+  ConversationContextWindow,
+  ConversationDetail,
+  ConversationListResponse,
+  ConversationMessage,
+  CreateConversationInput,
   DashboardResponse,
   DataSourceId,
+  DeleteConversationResponse,
   DeleteDedupOverrideResponse,
   FeedSourceFilter,
   HealthResponse,
@@ -132,6 +140,29 @@ export interface Wb2Client {
     source: DataSourceId,
     options?: { signal?: Wb2AbortSignal },
   ): Promise<SyncSourceStatus>;
+  listConversations(options?: { signal?: Wb2AbortSignal }): Promise<ConversationListResponse>;
+  getConversation(
+    id: string,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<ConversationDetail>;
+  getConversationContext(
+    id: string,
+    options?: { limit?: number; signal?: Wb2AbortSignal },
+  ): Promise<ConversationContextWindow>;
+  createConversation(
+    input?: CreateConversationInput,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<ConversationDetail>;
+  appendConversationMessage(
+    conversationId: string,
+    input: AppendConversationMessageInput,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<ConversationMessage>;
+  deleteConversation(
+    id: string,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<DeleteConversationResponse>;
+  clearConversations(options?: { signal?: Wb2AbortSignal }): Promise<ClearConversationsResponse>;
 }
 
 function authRouteSegment(source: DataSourceId): string {
@@ -316,6 +347,55 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
     disconnectSource(source, options) {
       return requestJson<SyncSourceStatus>(`/auth/${authRouteSegment(source)}/disconnect`, {
         method: 'POST',
+        signal: options?.signal,
+      });
+    },
+    listConversations(options) {
+      return requestJson<ConversationListResponse>('/api/conversations', options);
+    },
+    getConversation(id, options) {
+      return requestJson<ConversationDetail>(
+        `/api/conversations/${encodeURIComponent(id)}`,
+        options,
+      );
+    },
+    getConversationContext(id, options) {
+      const query =
+        options?.limit !== undefined ? `?limit=${encodeURIComponent(String(options.limit))}` : '';
+      return requestJson<ConversationContextWindow>(
+        `/api/conversations/${encodeURIComponent(id)}/context${query}`,
+        { signal: options?.signal },
+      );
+    },
+    createConversation(input, options) {
+      return requestJson<ConversationDetail>('/api/conversations', {
+        method: 'POST',
+        body: input ?? {},
+        signal: options?.signal,
+      });
+    },
+    appendConversationMessage(conversationId, input, options) {
+      return requestJson<ConversationMessage>(
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+        {
+          method: 'POST',
+          body: input,
+          signal: options?.signal,
+        },
+      );
+    },
+    deleteConversation(id, options) {
+      return requestJson<DeleteConversationResponse>(
+        `/api/conversations/${encodeURIComponent(id)}`,
+        {
+          method: 'DELETE',
+          signal: options?.signal,
+        },
+      );
+    },
+    clearConversations(options) {
+      return requestJson<ClearConversationsResponse>('/api/conversations', {
+        method: 'DELETE',
         signal: options?.signal,
       });
     },

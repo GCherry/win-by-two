@@ -1,5 +1,17 @@
 import { Hono } from 'hono';
 import type { DataSourceId, HealthResponse, SyncTriggerMode } from '@wb2/core/types';
+import {
+  appendConversationMessage,
+  clearAllConversations,
+  ConversationValidationError,
+  createConversation,
+  deleteConversation,
+  getConversation,
+  getConversationContextWindow,
+  listConversations,
+  validateAppendMessageInput,
+  validateCreateConversationInput,
+} from './conversations/store.js';
 import { createDb, type Wb2DbHandle } from './db/client.js';
 import {
   DashboardQueryError,
@@ -795,6 +807,94 @@ export function createApp(options?: CreateAppOptions) {
       }
       throw err;
     }
+  });
+
+  app.get('/api/conversations', (c) => {
+    return c.json({ conversations: listConversations(dbHandle.db) });
+  });
+
+  app.post('/api/conversations', async (c) => {
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+
+    try {
+      const validated = validateCreateConversationInput(bodyResult.data);
+      const created = createConversation(dbHandle.db, validated, getNow());
+      return c.json(created, 201);
+    } catch (err) {
+      if (err instanceof ConversationValidationError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.delete('/api/conversations', (c) => {
+    return c.json(clearAllConversations(dbHandle.db));
+  });
+
+  app.get('/api/conversations/:id', (c) => {
+    const id = c.req.param('id');
+    const detail = getConversation(dbHandle.db, id);
+    if (!detail) {
+      return c.json({ error: `Conversation not found: ${id}` }, 404);
+    }
+    return c.json(detail);
+  });
+
+  app.get('/api/conversations/:id/context', (c) => {
+    const id = c.req.param('id');
+    const limitParam = c.req.query('limit');
+    let limit = 10;
+    if (limitParam !== undefined) {
+      if (!/^\d+$/.test(limitParam)) {
+        return c.json({ error: 'limit must be an integer between 1 and 50' }, 400);
+      }
+      const parsed = Number.parseInt(limitParam, 10);
+      if (parsed < 1 || parsed > 50) {
+        return c.json({ error: 'limit must be an integer between 1 and 50' }, 400);
+      }
+      limit = parsed;
+    }
+
+    const contextWindow = getConversationContextWindow(dbHandle.db, id, limit);
+    if (!contextWindow) {
+      return c.json({ error: `Conversation not found: ${id}` }, 404);
+    }
+    return c.json(contextWindow);
+  });
+
+  app.post('/api/conversations/:id/messages', async (c) => {
+    const id = c.req.param('id');
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    if (!bodyResult.data) {
+      return c.json({ error: 'Message payload must be a JSON object' }, 400);
+    }
+
+    try {
+      const validated = validateAppendMessageInput(bodyResult.data);
+      const created = appendConversationMessage(dbHandle.db, id, validated, getNow());
+      return c.json(created, 201);
+    } catch (err) {
+      if (err instanceof ConversationValidationError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.delete('/api/conversations/:id', (c) => {
+    const id = c.req.param('id');
+    const deleted = deleteConversation(dbHandle.db, id);
+    if (!deleted) {
+      return c.json({ error: `Conversation not found: ${id}` }, 404);
+    }
+    return c.json({ deleted: true, id });
   });
 
   return app;
