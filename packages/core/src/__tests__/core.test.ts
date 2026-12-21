@@ -1,28 +1,43 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createWb2Client, Wb2ApiError } from '../api/index.js';
 import {
+  BASELINE_MIN_SAMPLES,
+  computePercentileRange,
+  computeTargetRingProgress,
   DEFAULT_THEME_MODE,
   DEFAULT_THEME_PALETTE,
   DEFAULT_TIME_RANGE,
   DEFAULT_USER_TARGETS,
+  evaluateBaselineStatus,
   formatSyncFreshness,
+  getCurrentMonthIso,
   getDefaultAppSettings,
   getInitialShellPreferences,
   getRefreshTokenRemainingHours,
   isRefreshTokenExpired,
   isRefreshTokenExpiringSoon,
   isSourceStale,
+  scaleWeeklyTarget,
+  shapeDualWaveSeries,
+  shiftMonthIso,
 } from '../domain/index.js';
 import {
   displayWeightToKg,
   formatBodyFat,
   formatCalories,
+  formatCount,
   formatDistance,
   formatDuration,
+  formatMonthLabel,
+  formatPersonalRecordValue,
   formatSleepHours,
+  formatTimeRangeKicker,
   formatTimeRangeLabel,
+  formatVolume,
   formatWeight,
+  formatWeightDelta,
   hoursToSleepSec,
+  kgToDisplayVolume,
   kgToDisplayWeight,
   kgToLb,
   lbToKg,
@@ -30,6 +45,7 @@ import {
   milesToMeters,
   sleepSecToHours,
 } from '../format/index.js';
+import { dashboardQueryOptions, wb2Keys } from '../hooks/index.js';
 
 describe('@wb2/core formatters', () => {
   it('converts SI weight and distance to imperial and metric', () => {
@@ -307,4 +323,157 @@ describe('@wb2/core API client', () => {
 
     await expect(client.getHealth()).rejects.toBeInstanceOf(Wb2ApiError);
   });
+
+  it('fetches dashboard data with range/month query params and AbortSignal', async () => {
+    const payload = {
+      range: '30D',
+      windowStartDate: '2026-11-20',
+      windowEndDate: '2026-12-19',
+      windowDays: 30,
+      generatedAt: '2026-12-19T12:00:00.000Z',
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }));
+    const controller = new AbortController();
+    const client = createWb2Client({ baseUrl: 'http://127.0.0.1:8765', fetch: fetchMock });
+
+    await client.getDashboard({ range: '30D', month: '2026-11' }, { signal: controller.signal });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:8765/api/dashboard?range=30D&month=2026-11',
+      expect.objectContaining({ signal: controller.signal }),
+    );
+
+    await client.getDashboard();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:8765/api/dashboard',
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    const opts = dashboardQueryOptions(client, { range: '90D', month: '2026-12' });
+    expect(opts.queryKey).toEqual([...wb2Keys.dashboards(), '90D', '2026-12']);
+    expect(wb2Keys.dashboard('7D')).toEqual(['wb2', 'dashboard', '7D', 'current']);
+  });
 });
+
+describe('@wb2/core dashboard formatters and domain math', () => {
+  it('formats volume, weight deltas, PR values, counts, month labels, and kickers', () => {
+    expect(kgToDisplayVolume(1000, 'metric')).toBe(1000);
+    expect(kgToDisplayVolume(1000, 'imperial')).toBe(2205);
+    expect(formatVolume(1000, 'imperial')).toBe('2,205 lb');
+    expect(formatVolume(1000, 'metric')).toBe('1,000 kg');
+
+    expect(formatWeightDelta(-1, 'metric')).toBe('-1.0 kg');
+    expect(formatWeightDelta(1, 'metric')).toBe('+1.0 kg');
+    expect(formatWeightDelta(-0.01, 'metric')).toBe('0.0 kg');
+    expect(formatWeightDelta(2, 'imperial')).toBe('+4.4 lb');
+
+    expect(formatPersonalRecordValue(100, 'kg', 'imperial')).toBe('220.5 lb');
+    expect(formatPersonalRecordValue(100, 'kg', 'metric')).toBe('100.0 kg');
+    expect(formatPersonalRecordValue(5000, 'm', 'imperial')).toBe('3.11 mi');
+    expect(formatPersonalRecordValue(3600, 's', 'metric')).toBe('1h');
+    expect(formatPersonalRecordValue(12, 'reps', 'imperial')).toBe('12 reps');
+    expect(formatPersonalRecordValue(42, 'pts', 'imperial')).toBe('42 pts');
+
+    expect(formatCount(10450.4)).toBe('10,450');
+    expect(formatMonthLabel('2026-12')).toBe('Dec 2026');
+    expect(formatMonthLabel('2027-01')).toBe('Jan 2027');
+    expect(formatMonthLabel('invalid')).toBe('invalid');
+    expect(formatTimeRangeKicker('7D')).toBe('7D · Current Training Week');
+    expect(formatTimeRangeKicker('All')).toBe('All Time · Complete History');
+  });
+
+  it('computes ring progress, multi-week scaling, percentiles, baseline status, wave series, and month shifts', () => {
+    expect(computeTargetRingProgress(4, 4)).toEqual({ ratio: 1, percent: 100, hasTarget: true });
+    expect(computeTargetRingProgress(6, 4)).toEqual({ ratio: 1, percent: 150, hasTarget: true });
+    expect(computeTargetRingProgress(null, 4)).toEqual({
+      ratio: 0,
+      percent: null,
+      hasTarget: true,
+    });
+    expect(computeTargetRingProgress(4, null)).toEqual({
+      ratio: 0,
+      percent: null,
+      hasTarget: false,
+    });
+    expect(computeTargetRingProgress(4, 0)).toEqual({
+      ratio: 0,
+      percent: null,
+      hasTarget: false,
+    });
+
+    expect(scaleWeeklyTarget(4, 7)).toBe(4);
+    expect(scaleWeeklyTarget(4, 30)).toBe(17);
+    expect(scaleWeeklyTarget(150, 30)).toBe(643);
+    expect(scaleWeeklyTarget(4, 90)).toBe(51);
+    expect(scaleWeeklyTarget(null, 30)).toBeNull();
+    expect(scaleWeeklyTarget(0, 30)).toBe(0);
+
+    expect(computePercentileRange([])).toBeNull();
+    expect(computePercentileRange([60])).toEqual({ min: 60, max: 60 });
+    expect(computePercentileRange([50, 55, 60, 65, 70, 75, 80])).toEqual({ min: 53, max: 77 });
+
+    expect(evaluateBaselineStatus(null, 50, 70, 10)).toBe('no-data');
+    expect(evaluateBaselineStatus(60, null, null, 3, BASELINE_MIN_SAMPLES)).toBe('building');
+    expect(evaluateBaselineStatus(60, null, null, 5, BASELINE_MIN_SAMPLES)).toBe('no-data');
+    expect(evaluateBaselineStatus(48, 50, 70, 10)).toBe('below');
+    expect(evaluateBaselineStatus(72, 50, 70, 10)).toBe('above');
+    expect(evaluateBaselineStatus(60, 50, 70, 10)).toBe('in-range');
+
+    const shapedImperial = shapeDualWaveSeries(
+      [
+        {
+          bucketKey: '2026-12-18',
+          label: 'Dec 18',
+          startDate: '2026-12-18',
+          endDate: '2026-12-18',
+          volumeKg: 1000,
+          hrvMs: 64,
+          workoutCount: 1,
+        },
+        {
+          bucketKey: '2026-12-19',
+          label: 'Dec 19',
+          startDate: '2026-12-19',
+          endDate: '2026-12-19',
+          volumeKg: null,
+          hrvMs: null,
+          workoutCount: 0,
+        },
+      ],
+      'imperial',
+    );
+    expect(shapedImperial.volumeUnitLabel).toBe('lb');
+    expect(shapedImperial.hasVolumeData).toBe(true);
+    expect(shapedImperial.hasHrvData).toBe(true);
+    expect(shapedImperial.points[0]?.volumeDisplay).toBe(2205);
+    expect(shapedImperial.points[1]?.volumeDisplay).toBeNull();
+
+    const shapedMetric = shapeDualWaveSeries(
+      [
+        {
+          bucketKey: '2026-12-19',
+          label: 'Dec 19',
+          startDate: '2026-12-19',
+          endDate: '2026-12-19',
+          volumeKg: 0,
+          hrvMs: null,
+          workoutCount: 0,
+        },
+      ],
+      'metric',
+    );
+    expect(shapedMetric.volumeUnitLabel).toBe('kg');
+    expect(shapedMetric.hasVolumeData).toBe(false);
+    expect(shapedMetric.hasHrvData).toBe(false);
+
+    expect(getCurrentMonthIso(new Date('2026-12-19T23:00:00.000Z'))).toBe('2026-12');
+    expect(shiftMonthIso('2026-12', 1)).toBe('2027-01');
+    expect(shiftMonthIso('2026-01', -1)).toBe('2025-12');
+    expect(shiftMonthIso('bad', 1)).toBe('bad');
+  });
+});
+

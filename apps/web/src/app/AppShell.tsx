@@ -24,6 +24,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { DashboardView } from '../features/dashboard/DashboardView.js';
 import { SettingsView } from '../features/settings/SettingsView.js';
 import { ReconnectBanner } from '../features/sync/ReconnectBanner.js';
 import { SourceStatusPills } from '../features/sync/SourceStatusPills.js';
@@ -108,14 +109,20 @@ export function AppShell() {
   const syncMutation = useMutation({
     ...triggerSyncMutationOptions(wb2Client),
     onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
+      ]);
     },
   });
 
   const parallelSyncMutation = useMutation({
     ...triggerParallelSyncMutationOptions(wb2Client),
     onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
+      ]);
     },
   });
 
@@ -135,6 +142,7 @@ export function AppShell() {
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
       window.history.replaceState({}, '', nextUrl);
       void queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
+      void queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() });
     }
   }, [queryClient]);
 
@@ -378,7 +386,9 @@ export function AppShell() {
 
         {/* Main Content Area */}
         <main id="main-content" tabIndex={-1} className="flex-1 p-6 space-y-6">
-          {activeNav === 'settings' ? (
+          {activeNav === 'dashboard' ? (
+            <DashboardView />
+          ) : activeNav === 'settings' ? (
             <SettingsView />
           ) : (
             <section className="rounded-[18px] border border-line bg-surface p-6 space-y-3">

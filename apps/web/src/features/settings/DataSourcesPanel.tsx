@@ -75,14 +75,20 @@ export function DataSourcesPanel() {
   const syncMutation = useMutation({
     ...triggerSyncMutationOptions(wb2Client),
     onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
+      ]);
     },
   });
 
   const disconnectMutation = useMutation({
     ...disconnectSourceMutationOptions(wb2Client),
     onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
+      ]);
     },
   });
 

@@ -1,5 +1,8 @@
+import { kgToDisplayVolume } from '../format/index.js';
 import type {
   AppSettings,
+  BaselineRangeStatus,
+  DualWavePoint,
   ThemeMode,
   ThemePalette,
   TimeRange,
@@ -127,4 +130,170 @@ export const DEDUP_CROSS_SOURCE_START_WINDOW_MS = 15 * 60 * 1000;
 export const DEDUP_CROSS_SOURCE_DURATION_TOLERANCE = 0.2;
 export const DEDUP_IN_SOURCE_CARDIO_START_WINDOW_MS = 5 * 60 * 1000;
 
+export const BASELINE_MIN_SAMPLES = 5;
+export const BASELINE_LOOKBACK_DAYS = 30;
+export const MUSCLE_NEGLECTED_THRESHOLD_PCT = 60;
 
+export interface TargetRingProgress {
+  ratio: number;
+  percent: number | null;
+  hasTarget: boolean;
+}
+
+export function computeTargetRingProgress(
+  actual: number | null,
+  target: number | null,
+): TargetRingProgress {
+  if (target === null || !Number.isFinite(target) || target <= 0) {
+    return { ratio: 0, percent: null, hasTarget: false };
+  }
+  if (actual === null || !Number.isFinite(actual)) {
+    return { ratio: 0, percent: null, hasTarget: true };
+  }
+  const rawRatio = Math.max(0, actual) / target;
+  return {
+    ratio: Math.min(1, rawRatio),
+    percent: Math.round(rawRatio * 100),
+    hasTarget: true,
+  };
+}
+
+export function scaleWeeklyTarget(
+  weeklyTarget: number | null,
+  windowDays: number,
+): number | null {
+  if (weeklyTarget === null || !Number.isFinite(weeklyTarget)) {
+    return null;
+  }
+  if (weeklyTarget <= 0) {
+    return 0;
+  }
+  if (windowDays <= 7) {
+    return weeklyTarget;
+  }
+  return Math.max(1, Math.round(weeklyTarget * (windowDays / 7)));
+}
+
+function interpolateSorted(sorted: readonly number[], percentile: number): number {
+  if (sorted.length === 1) {
+    return sorted[0]!;
+  }
+  const clamped = Math.min(1, Math.max(0, percentile));
+  const idx = (sorted.length - 1) * clamped;
+  const lowIdx = Math.floor(idx);
+  const highIdx = Math.ceil(idx);
+  if (lowIdx === highIdx) {
+    return sorted[lowIdx]!;
+  }
+  const weight = idx - lowIdx;
+  return sorted[lowIdx]! + (sorted[highIdx]! - sorted[lowIdx]!) * weight;
+}
+
+export function computePercentileRange(
+  values: readonly number[],
+  lowPercentile = 0.1,
+  highPercentile = 0.9,
+): { min: number; max: number } | null {
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (finite.length === 0) {
+    return null;
+  }
+  const sorted = [...finite].sort((a, b) => a - b);
+  const min = Math.round(interpolateSorted(sorted, lowPercentile) * 10) / 10;
+  const max = Math.round(interpolateSorted(sorted, highPercentile) * 10) / 10;
+  return { min, max };
+}
+
+export function evaluateBaselineStatus(
+  value: number | null,
+  min: number | null,
+  max: number | null,
+  sampleCount: number,
+  minRequiredSamples = BASELINE_MIN_SAMPLES,
+): BaselineRangeStatus {
+  if (value === null || !Number.isFinite(value)) {
+    return 'no-data';
+  }
+  if (min === null || max === null || !Number.isFinite(min) || !Number.isFinite(max)) {
+    return sampleCount < minRequiredSamples ? 'building' : 'no-data';
+  }
+  if (value < min) {
+    return 'below';
+  }
+  if (value > max) {
+    return 'above';
+  }
+  return 'in-range';
+}
+
+export interface ShapedDualWavePoint {
+  bucketKey: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  volumeDisplay: number | null;
+  hrvMs: number | null;
+  workoutCount: number;
+}
+
+export interface ShapedDualWaveSeries {
+  points: ShapedDualWavePoint[];
+  volumeUnitLabel: 'lb' | 'kg';
+  hasVolumeData: boolean;
+  hasHrvData: boolean;
+}
+
+export function shapeDualWaveSeries(
+  points: readonly DualWavePoint[],
+  units: UnitSystem,
+): ShapedDualWaveSeries {
+  let hasVolumeData = false;
+  let hasHrvData = false;
+
+  const shaped = points.map((point) => {
+    const volumeDisplay =
+      point.volumeKg !== null && Number.isFinite(point.volumeKg)
+        ? kgToDisplayVolume(point.volumeKg, units)
+        : null;
+    if (volumeDisplay !== null && volumeDisplay > 0) {
+      hasVolumeData = true;
+    }
+    const hrvMs = point.hrvMs !== null && Number.isFinite(point.hrvMs) ? point.hrvMs : null;
+    if (hrvMs !== null) {
+      hasHrvData = true;
+    }
+    return {
+      bucketKey: point.bucketKey,
+      label: point.label,
+      startDate: point.startDate,
+      endDate: point.endDate,
+      volumeDisplay,
+      hrvMs,
+      workoutCount: point.workoutCount,
+    };
+  });
+
+  return {
+    points: shaped,
+    volumeUnitLabel: units === 'imperial' ? 'lb' : 'kg',
+    hasVolumeData,
+    hasHrvData,
+  };
+}
+
+export function getCurrentMonthIso(date = new Date()): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+export function shiftMonthIso(monthIso: string, deltaMonths: number): string {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthIso);
+  if (!match) {
+    return monthIso;
+  }
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const shifted = new Date(Date.UTC(year, monthIndex + deltaMonths, 1));
+  return getCurrentMonthIso(shifted);
+}
