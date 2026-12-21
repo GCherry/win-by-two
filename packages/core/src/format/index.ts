@@ -89,3 +89,87 @@ export function formatTimeRangeLabel(range: TimeRange): string {
       return 'All Time';
   }
 }
+
+export function kgToDisplayVolume(volumeKg: number, units: UnitSystem): number {
+  const raw = units === 'imperial' ? kgToLb(volumeKg) : volumeKg;
+  return Math.round(raw);
+}
+
+export function formatVolume(volumeKg: number, units: UnitSystem): string {
+  const value = kgToDisplayVolume(volumeKg, units);
+  return `${value.toLocaleString('en-US')} ${units === 'imperial' ? 'lb' : 'kg'}`;
+}
+
+export function formatWeightDelta(deltaKg: number, units: UnitSystem): string {
+  const raw = units === 'imperial' ? kgToLb(deltaKg) : deltaKg;
+  const rounded = Math.round(raw * 10) / 10;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  const sign = normalized > 0 ? '+' : '';
+  return `${sign}${normalized.toFixed(1)} ${units === 'imperial' ? 'lb' : 'kg'}`;
+}
+
+export function formatPersonalRecordValue(
+  value: number,
+  prUnit: string,
+  units: UnitSystem,
+): string {
+  const normalized = prUnit.trim().toLowerCase();
+  if (normalized === 'kg') {
+    return formatWeight(value, units);
+  }
+  if (normalized === 'm') {
+    return formatDistance(value, units);
+  }
+  if (normalized === 's') {
+    return formatDuration(value);
+  }
+  if (normalized === 'reps') {
+    return `${Math.round(value)} reps`;
+  }
+  return `${value} ${prUnit}`;
+}
+
+export function formatCount(value: number): string {
+  return Math.round(value).toLocaleString('en-US');
+}
+
+const MONTH_SHORT_NAMES: readonly string[] = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+export function formatMonthLabel(monthIso: string): string {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthIso);
+  if (!match) {
+    return monthIso;
+  }
+  const year = match[1]!;
+  const monthIdx = Number(match[2]) - 1;
+  return `${MONTH_SHORT_NAMES[monthIdx]!} ${year}`;
+}
+
+export function formatTimeRangeKicker(range: TimeRange): string {
+  switch (range) {
+    case '7D':
+      return '7D · Current Training Week';
+    case '30D':
+      return '30D · Monthly Progress';
+    case '90D':
+      return '90D · Quarterly Block';
+    case 'YTD':
+      return 'YTD · Year to Date';
+    case 'All':
+      return 'All Time · Complete History';
+  }
+}
+

@@ -1,11 +1,13 @@
 import type {
   AppSettings,
+  DashboardResponse,
   DataSourceId,
   HealthResponse,
   ParallelSyncResponse,
   SyncRunResult,
   SyncSourceStatus,
   SyncTriggerMode,
+  TimeRange,
   UpdateAppSettingsInput,
 } from '../types/index.js';
 
@@ -45,8 +47,17 @@ export interface Wb2ClientConfig {
   fetch?: Wb2Fetch;
 }
 
+export interface DashboardQueryParams {
+  range?: TimeRange;
+  month?: string;
+}
+
 export interface Wb2Client {
   getHealth(options?: { signal?: Wb2AbortSignal }): Promise<HealthResponse>;
+  getDashboard(
+    params?: DashboardQueryParams,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<DashboardResponse>;
   getSettings(options?: { signal?: Wb2AbortSignal }): Promise<AppSettings>;
   updateSettings(
     input: UpdateAppSettingsInput,
@@ -69,6 +80,17 @@ export interface Wb2Client {
 
 function authRouteSegment(source: DataSourceId): string {
   return source === 'google-health' ? 'google' : source;
+}
+
+function buildDashboardPath(params?: DashboardQueryParams): string {
+  const parts: string[] = [];
+  if (params?.range) {
+    parts.push(`range=${encodeURIComponent(params.range)}`);
+  }
+  if (params?.month) {
+    parts.push(`month=${encodeURIComponent(params.month)}`);
+  }
+  return parts.length > 0 ? `/api/dashboard?${parts.join('&')}` : '/api/dashboard';
 }
 
 export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
@@ -119,6 +141,9 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
     getHealth(options) {
       return requestJson<HealthResponse>('/api/health', options);
     },
+    getDashboard(params, options) {
+      return requestJson<DashboardResponse>(buildDashboardPath(params), options);
+    },
     getSettings(options) {
       return requestJson<AppSettings>('/api/settings', options);
     },
@@ -157,3 +182,4 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
     },
   };
 }
+

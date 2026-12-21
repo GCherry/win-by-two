@@ -2,6 +2,11 @@ import { Hono } from 'hono';
 import type { DataSourceId, HealthResponse, SyncTriggerMode } from '@wb2/core/types';
 import { createDb, type Wb2DbHandle } from './db/client.js';
 import {
+  DashboardQueryError,
+  queryDashboard,
+  validateDashboardQueryParams,
+} from './dashboard/query.js';
+import {
   getOrInitAppSettings,
   getSyncSourceStatuses,
   SettingsValidationError,
@@ -177,6 +182,27 @@ export function createApp(options?: CreateAppOptions) {
       }),
     };
     return c.json(payload);
+  });
+
+  app.get('/api/dashboard', (c) => {
+    try {
+      const validated = validateDashboardQueryParams(c.req.query('range'), c.req.query('month'));
+      const nowDate = getNow();
+      const googleConfig = resolveGoogleConfig();
+      const payload = queryDashboard(dbHandle.db, {
+        range: validated.range,
+        month: validated.month,
+        now: nowDate,
+        googleOAuthConfigured: googleConfig !== null,
+        fitbodOAuthConfigured: true,
+      });
+      return c.json(payload);
+    } catch (err) {
+      if (err instanceof DashboardQueryError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
   });
 
   app.get('/api/settings', (c) => {

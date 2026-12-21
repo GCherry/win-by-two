@@ -110,6 +110,129 @@ function renderShell(customSources?: unknown[]) {
       );
     }
 
+    if (input.startsWith('/api/dashboard')) {
+      const url = new URL(input, 'http://127.0.0.1:8765');
+      const reqRange = url.searchParams.get('range') ?? settingsState.timeRange;
+      return new Response(
+        JSON.stringify({
+          range: reqRange,
+          windowStartDate: '2026-12-13',
+          windowEndDate: '2026-12-19',
+          windowDays: reqRange === '30D' ? 30 : 7,
+          generatedAt: '2026-12-19T12:00:00.000Z',
+          sources: {
+            fitbod: (customSources ?? defaultSources).find(
+              (s) => (s as { source: string }).source === 'fitbod',
+            ) ?? defaultSources[0],
+            googleHealth: (customSources ?? defaultSources).find(
+              (s) => (s as { source: string }).source === 'google-health',
+            ) ?? defaultSources[1],
+          },
+          availability: {
+            hasFitbodData: true,
+            hasGoogleHealthData: true,
+            fitbodWorkoutCount: 3,
+            googleHealthDayCount: 7,
+            hasAnyFitbodCache: true,
+            hasAnyGoogleHealthCache: true,
+          },
+          overview: {
+            totalVolumeKg: 10000,
+            workoutsCount: 3,
+            workoutsTargetWeekly: 4,
+            workoutsTargetPeriod: reqRange === '30D' ? 17 : 4,
+            workoutsWeeklyAvg: 3,
+            strengthScore: 78.5,
+            strengthScoreDelta: 3,
+            strengthScoreCapturedAt: '2026-12-19T11:00:00.000Z',
+            avgDailySteps: 9800,
+            stepsTargetDaily: 10000,
+            totalAzm: 180,
+            azmTargetWeekly: 150,
+            azmTargetPeriod: reqRange === '30D' ? 643 : 150,
+            azmWeeklyAvg: 180,
+            weightDeltaKg: -1,
+          },
+          dailyTargets: {
+            sleep: {
+              avgDurationSec: 27600,
+              avgEfficiencyPct: 91.2,
+              avgDeepSec: 5100,
+              avgLightSec: 14100,
+              avgRemSec: 6900,
+              avgAwakeSec: 1500,
+              targetSec: 28800,
+              nightsCount: 7,
+            },
+            recovery: {
+              latestHrvMs: 68,
+              avgHrvMs: 64,
+              hrvRange: {
+                min: 54,
+                max: 72,
+                source: 'derived-30d',
+                sampleCount: 14,
+                minRequiredSamples: 5,
+                status: 'in-range',
+              },
+              latestRhrBpm: 54,
+              avgRhrBpm: 55,
+              rhrRange: {
+                min: 52,
+                max: 58,
+                source: 'derived-30d',
+                sampleCount: 14,
+                minRequiredSamples: 5,
+                status: 'in-range',
+              },
+              daysCount: 7,
+            },
+            body: {
+              latestWeightKg: 80,
+              weightDeltaKg: -1,
+              latestBodyFatPct: 15.2,
+              bodyFatDeltaPct: -0.4,
+              targetWeightKg: null,
+              targetBodyFatPct: null,
+              measuredAt: '2026-12-19T07:00:00.000Z',
+            },
+            calories: {
+              avgDailyKcal: 2640,
+              targetDailyKcal: null,
+              daysCount: 7,
+            },
+          },
+          waveGranularity: 'day',
+          waveSeries: [
+            {
+              bucketKey: '2026-12-19',
+              label: 'Dec 19',
+              startDate: '2026-12-19',
+              endDate: '2026-12-19',
+              volumeKg: 10000,
+              hrvMs: 68,
+              workoutCount: 3,
+            },
+          ],
+          recentPrs: [],
+          muscleLoad: { source: 'none', items: [], neglected: null },
+          attendance: {
+            month: '2026-12',
+            label: 'Dec 2026',
+            daysInMonth: 31,
+            firstWeekday: 2,
+            days: Array.from({ length: 31 }, (_, i) => ({
+              date: `2026-12-${String(i + 1).padStart(2, '0')}`,
+              dayOfMonth: i + 1,
+              fitbodWorkouts: 0,
+              cardioActivities: 0,
+            })),
+          },
+        }),
+        { status: 200 },
+      );
+    }
+
     return new Response(
       JSON.stringify({
         status: 'ok',
@@ -136,7 +259,7 @@ function renderShell(customSources?: unknown[]) {
 }
 
 describe('AppShell', () => {
-  it('defaults to Mint Gold Black (Dark), 7D time range, and US Imperial units', () => {
+  it('defaults to Mint Gold Black (Dark), 7D time range, and US Imperial units', async () => {
     renderShell();
 
     expect(document.documentElement.getAttribute('data-palette')).toBe('mint-gold-black');
@@ -146,7 +269,9 @@ describe('AppShell', () => {
       'aria-pressed',
       'true',
     );
-    expect(screen.getByText('220.5 lb')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('overview-total-volume')).toHaveTextContent('22,046 lb');
+    });
   });
 
   it('switches palettes, Dark/Light mode, time-range pills, and units live without reload', async () => {
@@ -169,7 +294,7 @@ describe('AppShell', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Metric' }));
     await waitFor(() => {
-      expect(screen.getByText('100.0 kg')).toBeInTheDocument();
+      expect(screen.getByTestId('overview-total-volume')).toHaveTextContent('10,000 kg');
     });
   });
 
