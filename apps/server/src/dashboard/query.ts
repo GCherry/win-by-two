@@ -519,7 +519,7 @@ function buildWaveSeries(
   hrvByDate: ReadonlyMap<string, number>,
 ): { granularity: WaveGranularity; series: DualWavePoint[] } {
   const buckets: Array<{ bucketKey: string; label: string; startDate: string; endDate: string }> = [];
-  let granularity: WaveGranularity = 'day';
+  let granularity: WaveGranularity;
 
   if (range === '7D' || range === '30D') {
     granularity = 'day';
