@@ -32,6 +32,7 @@ decisions.tsv
 .audit/
 .agents/skills/*
 !.agents/skills/wb2-react/
+!.agents/skills/ask-wb2/
 .claude/skills
 .cursor/skills
 
