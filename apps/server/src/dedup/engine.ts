@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import {
   DEDUP_CROSS_SOURCE_DURATION_TOLERANCE,
   DEDUP_CROSS_SOURCE_START_WINDOW_MS,
   DEDUP_IN_SOURCE_CARDIO_START_WINDOW_MS,
+  TIME_RANGES,
 } from '@wb2/core/domain';
 import type {
   DataSourceId,
@@ -13,13 +14,128 @@ import type {
   DedupOverride,
   DedupOverrideAction,
   DedupRecordKind,
+  FeedSourceFilter,
+  KeptBothLink,
+  TimeRange,
   UnifiedActivityRecord,
   UnifiedFeedItem,
   UnifiedFeedResponse,
   UpsertDedupOverrideInput,
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
-import { activities, dedupOverrides, workouts, workoutSets } from '../db/schema.js';
+import { activities, dedupOverrides, personalRecords, workouts, workoutSets } from '../db/schema.js';
+
+export type PersonalRecordRow = typeof personalRecords.$inferSelect;
+
+const VALID_FEED_SOURCES: readonly FeedSourceFilter[] = ['all', 'fitbod', 'google-health'];
+const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
+const POSITIVE_INT_RE = /^\d+$/;
+const PR_MATCH_WINDOW_PAD_MS = 3_600_000;
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function toUtcDateStr(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function parseDatePrefix(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const match = DATE_PREFIX_RE.exec(raw);
+  return match ? match[0] : null;
+}
+
+function addDaysToUtcDateStr(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, (m ?? 1) - 1, d ?? 1));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return toUtcDateStr(dt);
+}
+
+/**
+ * Resolves inclusive UTC `[windowStartDate, windowEndDate]` matching dashboard/query.ts.
+ * Lives here (and is re-exported by workouts/query.ts) to keep module imports acyclic.
+ */
+export function resolveUtcDateWindow(
+  range: TimeRange,
+  now: Date,
+  earliestDate?: string,
+): { windowStartDate: string; windowEndDate: string } {
+  const today = toUtcDateStr(now);
+  if (range === '7D') {
+    return { windowStartDate: addDaysToUtcDateStr(today, -6), windowEndDate: today };
+  }
+  if (range === '30D') {
+    return { windowStartDate: addDaysToUtcDateStr(today, -29), windowEndDate: today };
+  }
+  if (range === '90D') {
+    return { windowStartDate: addDaysToUtcDateStr(today, -89), windowEndDate: today };
+  }
+  if (range === 'YTD') {
+    return { windowStartDate: `${today.slice(0, 4)}-01-01`, windowEndDate: today };
+  }
+
+  const sevenDayFloor = addDaysToUtcDateStr(today, -6);
+  const parsedEarliest = parseDatePrefix(earliestDate);
+  const minDate = parsedEarliest ?? sevenDayFloor;
+  const clampedMin = minDate > today ? today : minDate;
+  const windowStartDate = clampedMin > sevenDayFloor ? sevenDayFloor : clampedMin;
+  return { windowStartDate, windowEndDate: today };
+}
+
+/**
+ * Matches PR rows to a workout by explicit `workoutId`, or for live Fitbod compound PRs
+ * (`workoutId === null`) by case-insensitive exercise name on the same UTC date or within ±1h.
+ * Lives here (and is re-exported by workouts/query.ts) to keep module imports acyclic.
+ */
+export function matchPersonalRecordsForWorkout(
+  workout: { id: string; startedAt: string; endedAt: string },
+  exerciseNamesLower: ReadonlySet<string>,
+  allPrs: readonly PersonalRecordRow[],
+): PersonalRecordRow[] {
+  const workoutDate = workout.startedAt.slice(0, 10);
+  const startMs = Date.parse(workout.startedAt);
+  const endMs = Date.parse(workout.endedAt);
+  const hasStartWindow = Number.isFinite(startMs);
+  const windowStartMs = hasStartWindow ? startMs - PR_MATCH_WINDOW_PAD_MS : NaN;
+  const windowEndMs = hasStartWindow
+    ? Math.max(startMs, Number.isFinite(endMs) ? endMs : startMs) + PR_MATCH_WINDOW_PAD_MS
+    : NaN;
+
+  const matched = new Map<string, PersonalRecordRow>();
+  for (const pr of allPrs) {
+    if (pr.workoutId === workout.id) {
+      matched.set(pr.id, pr);
+      continue;
+    }
+    if (pr.workoutId !== null) {
+      continue;
+    }
+    const exerciseLower = pr.exerciseName.trim().toLowerCase();
+    if (!exerciseNamesLower.has(exerciseLower)) {
+      continue;
+    }
+    const sameUtcDate = pr.achievedAt.slice(0, 10) === workoutDate;
+    const achievedMs = Date.parse(pr.achievedAt);
+    const withinTimeWindow =
+      hasStartWindow &&
+      Number.isFinite(achievedMs) &&
+      achievedMs >= windowStartMs &&
+      achievedMs <= windowEndMs;
+    if (sameUtcDate || withinTimeWindow) {
+      matched.set(pr.id, pr);
+    }
+  }
+
+  return [...matched.values()].sort(
+    (a, b) =>
+      b.achievedAt.localeCompare(a.achievedAt) ||
+      a.exerciseName.localeCompare(b.exerciseName) ||
+      a.metricType.localeCompare(b.metricType) ||
+      a.id.localeCompare(b.id),
+  );
+}
 
 const VALID_OVERRIDE_ACTIONS: readonly DedupOverrideAction[] = [
   'prefer-primary',
@@ -130,18 +246,33 @@ function rowToOverride(row: typeof dedupOverrides.$inferSelect): DedupOverride {
   };
 }
 
-function loadInternalRecords(db: Wb2Database): InternalRecord[] {
+function loadInternalRecordsWithExercises(db: Wb2Database): {
+  records: InternalRecord[];
+  exerciseNamesByWorkoutId: Map<string, Set<string>>;
+} {
   const workoutRows = db.select().from(workouts).all();
   const activityRows = db.select().from(activities).all();
-  const setCountRows = db
+  const setRows = db
     .select({
       workoutId: workoutSets.workoutId,
-      count: sql<number>`count(*)`,
+      exerciseName: workoutSets.exerciseName,
     })
     .from(workoutSets)
-    .groupBy(workoutSets.workoutId)
     .all();
-  const setCounts = new Map<string, number>(setCountRows.map((r) => [r.workoutId, Number(r.count)]));
+
+  const setCounts = new Map<string, number>();
+  const exerciseNamesByWorkoutId = new Map<string, Set<string>>();
+  for (const row of setRows) {
+    setCounts.set(row.workoutId, (setCounts.get(row.workoutId) ?? 0) + 1);
+    const normalized = row.exerciseName.trim().toLowerCase();
+    if (!normalized) continue;
+    let set = exerciseNamesByWorkoutId.get(row.workoutId);
+    if (!set) {
+      set = new Set<string>();
+      exerciseNamesByWorkoutId.set(row.workoutId, set);
+    }
+    set.add(normalized);
+  }
 
   const records: InternalRecord[] = [];
 
@@ -188,7 +319,11 @@ function loadInternalRecords(db: Wb2Database): InternalRecord[] {
     });
   }
 
-  return records;
+  return { records, exerciseNamesByWorkoutId };
+}
+
+function loadInternalRecords(db: Wb2Database): InternalRecord[] {
+  return loadInternalRecordsWithExercises(db).records;
 }
 
 function toPublicRecord(rec: InternalRecord): UnifiedActivityRecord {
@@ -656,10 +791,188 @@ export function getDedupGroups(db: Wb2Database): DedupGroupsResponse {
 }
 
 export interface UnifiedFeedQueryOptions {
+  range?: TimeRange;
+  source?: FeedSourceFilter;
   includeDuplicates?: boolean;
   from?: string;
   to?: string;
   limit?: number;
+  now?: Date;
+}
+
+export interface ValidatedUnifiedFeedParams {
+  range?: TimeRange;
+  source: FeedSourceFilter;
+  includeDuplicates: boolean;
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
+export function validateUnifiedFeedQueryParams(raw: {
+  range?: string;
+  source?: string;
+  includeDuplicates?: string;
+  from?: string;
+  to?: string;
+  limit?: string;
+}): ValidatedUnifiedFeedParams {
+  let range: TimeRange | undefined;
+  if (raw.range !== undefined && raw.range.trim() !== '') {
+    const trimmed = raw.range.trim() as TimeRange;
+    if (!TIME_RANGES.includes(trimmed)) {
+      throw new DedupValidationError(
+        `Invalid range "${raw.range}". Expected one of: ${TIME_RANGES.join(', ')}`,
+        400,
+      );
+    }
+    range = trimmed;
+  }
+
+  let source: FeedSourceFilter = 'all';
+  if (raw.source !== undefined && raw.source.trim() !== '') {
+    const trimmed = raw.source.trim() as FeedSourceFilter;
+    if (!VALID_FEED_SOURCES.includes(trimmed)) {
+      throw new DedupValidationError(
+        `Invalid source "${raw.source}". Expected one of: ${VALID_FEED_SOURCES.join(', ')}`,
+        400,
+      );
+    }
+    source = trimmed;
+  }
+
+  const includeDuplicates = raw.includeDuplicates === 'true' || raw.includeDuplicates === '1';
+
+  let from: string | undefined;
+  let fromMs: number | null = null;
+  if (raw.from !== undefined && raw.from.trim() !== '') {
+    const trimmed = raw.from.trim();
+    const parsed = Date.parse(trimmed);
+    if (!Number.isFinite(parsed)) {
+      throw new DedupValidationError(`Invalid from timestamp "${raw.from}"`, 400);
+    }
+    from = trimmed;
+    fromMs = parsed;
+  }
+
+  let to: string | undefined;
+  let toMs: number | null = null;
+  if (raw.to !== undefined && raw.to.trim() !== '') {
+    const trimmed = raw.to.trim();
+    const parsed = Date.parse(trimmed);
+    if (!Number.isFinite(parsed)) {
+      throw new DedupValidationError(`Invalid to timestamp "${raw.to}"`, 400);
+    }
+    to = trimmed;
+    toMs = parsed;
+  }
+
+  if (fromMs !== null && toMs !== null && fromMs > toMs) {
+    throw new DedupValidationError('from must be earlier than or equal to to', 400);
+  }
+
+  let limit: number | undefined;
+  if (raw.limit !== undefined && raw.limit.trim() !== '') {
+    const trimmed = raw.limit.trim();
+    if (!POSITIVE_INT_RE.test(trimmed)) {
+      throw new DedupValidationError('limit must be a positive integer', 400);
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isSafeInteger(parsed) || parsed < 1) {
+      throw new DedupValidationError('limit must be a positive integer', 400);
+    }
+    limit = parsed;
+  }
+
+  return { range, source, includeDuplicates, from, to, limit };
+}
+
+function buildUnifiedFeedItem(
+  rec: InternalRecord,
+  computed: ComputedDedupState,
+  byId: ReadonlyMap<string, InternalRecord>,
+  groupById: ReadonlyMap<string, DedupGroup>,
+  exerciseNamesByWorkoutId: ReadonlyMap<string, ReadonlySet<string>>,
+  allPrs: readonly PersonalRecordRow[],
+): UnifiedFeedItem {
+  const state = computed.assignments.get(rec.id) ?? { dedupGroupId: null, isDuplicate: false };
+  const group = state.dedupGroupId ? groupById.get(state.dedupGroupId) : undefined;
+  const linkedDuplicates = group
+    ? group.primary.id === rec.id
+      ? group.duplicates
+      : [group.primary, ...group.duplicates.filter((d) => d.id !== rec.id)]
+    : [];
+
+  const keptBothLinks: KeptBothLink[] = [];
+  for (const ov of computed.suppressedPairs) {
+    if (ov.primaryRecordId !== rec.id && ov.secondaryRecordId !== rec.id) {
+      continue;
+    }
+    const partnerId = ov.primaryRecordId === rec.id ? ov.secondaryRecordId : ov.primaryRecordId;
+    const partner = byId.get(partnerId);
+    if (!partner) {
+      continue;
+    }
+    const partnerState = computed.assignments.get(partner.id) ?? {
+      dedupGroupId: null,
+      isDuplicate: false,
+    };
+    const matchReason: DedupMatchReason =
+      rec.kind !== partner.kind ? 'cross-source-overlap' : 'in-source-cardio';
+    keptBothLinks.push({
+      override: ov,
+      linkedRecord: toPublicRecord({
+        ...partner,
+        dedupGroupId: partnerState.dedupGroupId,
+        isDuplicate: partnerState.isDuplicate,
+      }),
+      matchReason,
+    });
+  }
+  keptBothLinks.sort(
+    (a, b) =>
+      b.linkedRecord.startedAt.localeCompare(a.linkedRecord.startedAt) ||
+      a.override.id.localeCompare(b.override.id),
+  );
+
+  const prCount =
+    rec.kind === 'workout'
+      ? matchPersonalRecordsForWorkout(
+          rec,
+          exerciseNamesByWorkoutId.get(rec.id) ?? EMPTY_STRING_SET,
+          allPrs,
+        ).length
+      : 0;
+
+  return {
+    ...toPublicRecord({
+      ...rec,
+      dedupGroupId: state.dedupGroupId,
+      isDuplicate: state.isDuplicate,
+    }),
+    duplicateCount: linkedDuplicates.length,
+    linkedDuplicates,
+    matchReason: group?.reason ?? null,
+    activeOverride: group?.activeOverride ?? null,
+    keptBothLinks,
+    prCount,
+  };
+}
+
+export function buildFeedItemForRecord(db: Wb2Database, recordId: string): UnifiedFeedItem | null {
+  const { records, exerciseNamesByWorkoutId } = loadInternalRecordsWithExercises(db);
+  const byId = new Map<string, InternalRecord>(records.map((r) => [r.id, r]));
+  const target = byId.get(recordId);
+  if (!target) {
+    return null;
+  }
+
+  const overrides = listDedupOverrides(db);
+  const computed = computeDedupState(records, overrides);
+  const groupById = new Map<string, DedupGroup>(computed.groups.map((g) => [g.dedupGroupId, g]));
+  const allPrs = target.kind === 'workout' ? db.select().from(personalRecords).all() : [];
+
+  return buildUnifiedFeedItem(target, computed, byId, groupById, exerciseNamesByWorkoutId, allPrs);
 }
 
 export function queryUnifiedFeed(
@@ -667,21 +980,47 @@ export function queryUnifiedFeed(
   options?: UnifiedFeedQueryOptions,
 ): UnifiedFeedResponse {
   const includeDuplicates = options?.includeDuplicates ?? false;
+  const sourceFilter: FeedSourceFilter = options?.source ?? 'all';
   const fromMs = options?.from ? Date.parse(options.from) : null;
   const toMs = options?.to ? Date.parse(options.to) : null;
   const limit = Math.min(Math.max(1, options?.limit ?? 200), 1000);
 
-  const records = loadInternalRecords(db);
+  const { records, exerciseNamesByWorkoutId } = loadInternalRecordsWithExercises(db);
   const overrides = listDedupOverrides(db);
+  const allPrs = db.select().from(personalRecords).all();
+  // Always compute dedup over the full cached record set BEFORE filtering by range/source
   const computed = computeDedupState(records, overrides);
 
+  const byId = new Map<string, InternalRecord>(records.map((r) => [r.id, r]));
   const groupById = new Map<string, DedupGroup>(computed.groups.map((g) => [g.dedupGroupId, g]));
 
+  const dateWindow = options?.range
+    ? (() => {
+        let earliestDate: string | undefined;
+        for (const rec of records) {
+          const datePrefix = parseDatePrefix(rec.startedAt);
+          if (datePrefix && (!earliestDate || datePrefix < earliestDate)) {
+            earliestDate = datePrefix;
+          }
+        }
+        return resolveUtcDateWindow(options.range, options.now ?? new Date(), earliestDate);
+      })()
+    : null;
+
   const filtered = records.filter((rec) => {
+    if (dateWindow) {
+      const recDate = parseDatePrefix(rec.startedAt);
+      if (!recDate || recDate < dateWindow.windowStartDate || recDate > dateWindow.windowEndDate) {
+        return false;
+      }
+    }
     if (fromMs !== null && Number.isFinite(fromMs) && rec.startedAtMs < fromMs) {
       return false;
     }
     if (toMs !== null && Number.isFinite(toMs) && rec.startedAtMs > toMs) {
+      return false;
+    }
+    if (sourceFilter !== 'all' && rec.source !== sourceFilter) {
       return false;
     }
     return true;
@@ -703,27 +1042,9 @@ export function queryUnifiedFeed(
     .sort((a, b) => b.startedAtMs - a.startedAtMs || a.id.localeCompare(b.id))
     .slice(0, limit);
 
-  const items: UnifiedFeedItem[] = visible.map((rec) => {
-    const state = computed.assignments.get(rec.id) ?? { dedupGroupId: null, isDuplicate: false };
-    const group = state.dedupGroupId ? groupById.get(state.dedupGroupId) : undefined;
-    const linkedDuplicates = group
-      ? group.primary.id === rec.id
-        ? group.duplicates
-        : [group.primary, ...group.duplicates.filter((d) => d.id !== rec.id)]
-      : [];
-
-    return {
-      ...toPublicRecord({
-        ...rec,
-        dedupGroupId: state.dedupGroupId,
-        isDuplicate: state.isDuplicate,
-      }),
-      duplicateCount: linkedDuplicates.length,
-      linkedDuplicates,
-      matchReason: group?.reason ?? null,
-      activeOverride: group?.activeOverride ?? null,
-    };
-  });
+  const items: UnifiedFeedItem[] = visible.map((rec) =>
+    buildUnifiedFeedItem(rec, computed, byId, groupById, exerciseNamesByWorkoutId, allPrs),
+  );
 
   const workoutsCount = items.filter((i) => i.kind === 'workout').length;
   const activitiesCount = items.filter((i) => i.kind === 'activity').length;

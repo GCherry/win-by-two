@@ -17,6 +17,7 @@ export interface FocusHighlightCardsProps {
   recovery: DashboardRecoverySummary;
   units: UnitSystem;
   onNavigate: (dest: NavDestination) => void;
+  onViewPrs?: () => void;
 }
 
 function summarizeRange(label: string, value: number | null, unit: string, range: BiometricBaselineRange): string {
@@ -39,6 +40,7 @@ export function FocusHighlightCards({
   recovery,
   units,
   onNavigate,
+  onViewPrs,
 }: FocusHighlightCardsProps) {
   const topPr = recentPrs[0] ?? null;
   const neglected = muscleLoad.neglected;
@@ -106,7 +108,13 @@ export function FocusHighlightCards({
           <button
             type="button"
             aria-label={hasFitbodCache ? 'View PRs in Workouts & Biometrics' : 'Open Settings to connect Fitbod'}
-            onClick={() => onNavigate(prDestination)}
+            onClick={() => {
+              if (hasFitbodCache && onViewPrs) {
+                onViewPrs();
+                return;
+              }
+              onNavigate(prDestination);
+            }}
             className="min-w-8 min-h-8 w-8 h-8 rounded-full flex items-center justify-center bg-invert/20 text-accent-ink transition hover:bg-invert/30"
           >
             <ArrowRight className="w-4 h-4" aria-hidden="true" />

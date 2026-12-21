@@ -28,6 +28,7 @@ import { DashboardView } from '../features/dashboard/DashboardView.js';
 import { SettingsView } from '../features/settings/SettingsView.js';
 import { ReconnectBanner } from '../features/sync/ReconnectBanner.js';
 import { SourceStatusPills } from '../features/sync/SourceStatusPills.js';
+import { WorkoutsBiometricsView } from '../features/workouts/WorkoutsBiometricsView.js';
 import { useShellPreferences, wb2Client } from './providers.js';
 
 interface NavItem {
@@ -106,23 +107,29 @@ export function AppShell() {
   const sources = healthQuery.data?.sources ?? DEFAULT_SOURCES;
   const activeItem = NAV_ITEMS.find((item) => item.id === activeNav) ?? NAV_ITEMS[0]!;
 
+  const invalidateSyncedData = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
+      queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
+      queryClient.invalidateQueries({ queryKey: wb2Keys.feeds() }),
+      queryClient.invalidateQueries({ queryKey: wb2Keys.workoutDetails() }),
+      queryClient.invalidateQueries({ queryKey: wb2Keys.activityDetails() }),
+      queryClient.invalidateQueries({ queryKey: wb2Keys.personalRecordsAll() }),
+      queryClient.invalidateQueries({ queryKey: wb2Keys.biometricsAll() }),
+    ]);
+  };
+
   const syncMutation = useMutation({
     ...triggerSyncMutationOptions(wb2Client),
     onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
-      ]);
+      await invalidateSyncedData();
     },
   });
 
   const parallelSyncMutation = useMutation({
     ...triggerParallelSyncMutationOptions(wb2Client),
     onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
-      ]);
+      await invalidateSyncedData();
     },
   });
 
@@ -143,6 +150,11 @@ export function AppShell() {
       window.history.replaceState({}, '', nextUrl);
       void queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
       void queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() });
+      void queryClient.invalidateQueries({ queryKey: wb2Keys.feeds() });
+      void queryClient.invalidateQueries({ queryKey: wb2Keys.workoutDetails() });
+      void queryClient.invalidateQueries({ queryKey: wb2Keys.activityDetails() });
+      void queryClient.invalidateQueries({ queryKey: wb2Keys.personalRecordsAll() });
+      void queryClient.invalidateQueries({ queryKey: wb2Keys.biometricsAll() });
     }
   }, [queryClient]);
 
@@ -388,6 +400,8 @@ export function AppShell() {
         <main id="main-content" tabIndex={-1} className="flex-1 p-6 space-y-6">
           {activeNav === 'dashboard' ? (
             <DashboardView />
+          ) : activeNav === 'workouts-biometrics' ? (
+            <WorkoutsBiometricsView />
           ) : activeNav === 'settings' ? (
             <SettingsView />
           ) : (

@@ -419,4 +419,147 @@ describe('dedup engine & API routes', () => {
     });
     expect(missingDelete.status).toBe(404);
   });
+
+  it('preserves cross-source dedup grouping when filtering by source and range', async () => {
+    // Fixed now is 2026-12-19T08:00:00.000Z -> 7D window is 2026-12-13..2026-12-19
+    seedWorkout(dbHandle, {
+      id: 'fitbod:recent:1',
+      startedAt: '2026-12-17T10:00:00.000Z',
+      durationSec: 3600,
+      totalVolumeKg: 4200,
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:recent:dup',
+      startedAt: '2026-12-17T10:05:00.000Z',
+      durationSec: 3500,
+      name: 'Strength Training',
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:recent:solo',
+      startedAt: '2026-12-16T07:00:00.000Z',
+      durationSec: 2400,
+      name: 'Morning Run',
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:old:solo',
+      startedAt: '2026-12-01T07:00:00.000Z',
+      durationSec: 2400,
+      name: 'Older Run',
+    });
+
+    recomputeDeduplication(dbHandle.db);
+
+    // source=google-health must NOT resurrect the duplicate whose primary is Fitbod
+    const google7dRes = await app.request('/api/workouts-activities?range=7D&source=google-health');
+    expect(google7dRes.status).toBe(200);
+    const google7d = (await google7dRes.json()) as UnifiedFeedResponse;
+    expect(google7d.counts).toEqual({
+      totalRaw: 2,
+      totalDeduplicated: 1,
+      hiddenDuplicates: 1,
+      workouts: 0,
+      activities: 1,
+    });
+    expect(google7d.items.map((i) => i.id)).toEqual(['google-health:recent:solo']);
+
+    // includeDuplicates=true still shows the deduped Google Health row linked to Fitbod primary
+    const google7dDupRes = await app.request(
+      '/api/workouts-activities?range=7D&source=google-health&includeDuplicates=true',
+    );
+    const google7dDup = (await google7dDupRes.json()) as UnifiedFeedResponse;
+    expect(google7dDup.items.map((i) => i.id)).toEqual([
+      'google-health:recent:dup',
+      'google-health:recent:solo',
+    ]);
+    const dupRow = google7dDup.items.find((i) => i.id === 'google-health:recent:dup');
+    expect(dupRow?.isDuplicate).toBe(true);
+    expect(dupRow?.linkedDuplicates[0]?.id).toBe('fitbod:recent:1');
+
+    // range=All includes the older activity
+    const googleAllRes = await app.request('/api/workouts-activities?range=All&source=google-health');
+    const googleAll = (await googleAllRes.json()) as UnifiedFeedResponse;
+    expect(googleAll.items.map((i) => i.id)).toEqual([
+      'google-health:recent:solo',
+      'google-health:old:solo',
+    ]);
+
+    // source=fitbod returns only Fitbod workouts
+    const fitbodRes = await app.request('/api/workouts-activities?range=7D&source=fitbod');
+    const fitbod = (await fitbodRes.json()) as UnifiedFeedResponse;
+    expect(fitbod.items.map((i) => i.id)).toEqual(['fitbod:recent:1']);
+  });
+
+  it('populates keptBothLinks on both records after keep-both and clears them after delete', async () => {
+    seedWorkout(dbHandle, {
+      id: 'fitbod:kb:1',
+      startedAt: '2026-12-15T10:00:00.000Z',
+      durationSec: 3000,
+      totalVolumeKg: 3000,
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:kb:1',
+      startedAt: '2026-12-15T10:04:00.000Z',
+      durationSec: 2950,
+      name: 'Strength',
+    });
+    recomputeDeduplication(dbHandle.db);
+
+    const putRes = await app.request('/api/dedup/overrides', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        primaryRecordId: 'fitbod:kb:1',
+        secondaryRecordId: 'google-health:kb:1',
+        action: 'keep-both',
+      }),
+    });
+    expect(putRes.status).toBe(200);
+    const { override } = (await putRes.json()) as { override: DedupOverride };
+
+    const feedRes = await app.request('/api/workouts-activities?range=7D');
+    expect(feedRes.status).toBe(200);
+    const feed = (await feedRes.json()) as UnifiedFeedResponse;
+    expect(feed.items).toHaveLength(2);
+
+    const fitbodItem = feed.items.find((i) => i.id === 'fitbod:kb:1');
+    const googleItem = feed.items.find((i) => i.id === 'google-health:kb:1');
+    expect(fitbodItem?.keptBothLinks).toHaveLength(1);
+    expect(fitbodItem?.keptBothLinks?.[0]?.linkedRecord.id).toBe('google-health:kb:1');
+    expect(fitbodItem?.keptBothLinks?.[0]?.matchReason).toBe('cross-source-overlap');
+    expect(fitbodItem?.keptBothLinks?.[0]?.override.id).toBe(override.id);
+
+    expect(googleItem?.keptBothLinks).toHaveLength(1);
+    expect(googleItem?.keptBothLinks?.[0]?.linkedRecord.id).toBe('fitbod:kb:1');
+    expect(googleItem?.keptBothLinks?.[0]?.matchReason).toBe('cross-source-overlap');
+    expect(googleItem?.keptBothLinks?.[0]?.override.id).toBe(override.id);
+
+    const delRes = await app.request(`/api/dedup/overrides/${override.id}`, {
+      method: 'DELETE',
+    });
+    expect(delRes.status).toBe(200);
+
+    const afterDeleteRes = await app.request('/api/workouts-activities?range=7D');
+    const afterDelete = (await afterDeleteRes.json()) as UnifiedFeedResponse;
+    expect(afterDelete.items).toHaveLength(1);
+    expect(afterDelete.items[0]?.id).toBe('fitbod:kb:1');
+    expect(afterDelete.items[0]?.keptBothLinks).toEqual([]);
+  });
+
+  it('rejects invalid query params on GET /api/workouts-activities with 400', async () => {
+    const badQueries = [
+      'range=14D',
+      'source=apple-health',
+      'from=not-a-date',
+      'to=not-a-date',
+      'from=2026-12-20T00:00:00.000Z&to=2026-12-10T00:00:00.000Z',
+      'limit=0',
+      'limit=-1',
+      'limit=12abc',
+    ];
+
+    for (const query of badQueries) {
+      const res = await app.request(`/api/workouts-activities?${query}`);
+      expect(res.status, `expected 400 for ?${query}`).toBe(400);
+    }
+  });
 });
