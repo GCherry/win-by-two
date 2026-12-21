@@ -294,4 +294,210 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
       }
     }
   });
+
+  test('renders embedded Dashboard feed, lazy Workout drill-down, dedup drawer, and Workouts & Biometrics tabs', async ({
+    page,
+  }) => {
+    const workoutItem = {
+      id: 'w-1',
+      kind: 'workout',
+      source: 'fitbod',
+      name: 'Push Day',
+      startedAt: '2026-12-18T14:00:00.000Z',
+      endedAt: '2026-12-18T14:55:00.000Z',
+      durationSec: 3300,
+      totalVolumeKg: 10000,
+      muscleGroups: ['Chest', 'Triceps'],
+      distanceM: null,
+      caloriesKcal: 420,
+      setsCount: 12,
+      dedupGroupId: 'grp-1',
+      isDuplicate: false,
+      duplicateCount: 1,
+      linkedDuplicates: [
+        {
+          id: 'gh/act/1',
+          kind: 'activity',
+          source: 'google-health',
+          name: 'Strength Training',
+          startedAt: '2026-12-18T14:05:00.000Z',
+          endedAt: '2026-12-18T14:55:00.000Z',
+          durationSec: 3000,
+          totalVolumeKg: null,
+          muscleGroups: [],
+          distanceM: null,
+          caloriesKcal: 410,
+          setsCount: 0,
+          dedupGroupId: 'grp-1',
+          isDuplicate: true,
+        },
+      ],
+      matchReason: 'cross-source-overlap',
+      activeOverride: null,
+      keptBothLinks: [],
+      prCount: 1,
+    };
+
+    await page.route('**/api/workouts-activities*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          includeDuplicates: false,
+          items: [workoutItem],
+          counts: {
+            totalRaw: 2,
+            totalDeduplicated: 1,
+            hiddenDuplicates: 1,
+            workouts: 1,
+            activities: 0,
+          },
+        }),
+      });
+    });
+
+    await page.route('**/api/workouts/detail*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          workout: workoutItem,
+          exerciseCount: 1,
+          setsCount: 1,
+          exercises: [
+            {
+              exerciseName: 'Barbell Bench Press',
+              muscleGroup: 'Chest',
+              setsCount: 1,
+              totalVolumeKg: 500,
+              sets: [
+                {
+                  id: 's-1',
+                  setOrder: 1,
+                  exerciseName: 'Barbell Bench Press',
+                  reps: 5,
+                  weightKg: 100,
+                  durationSec: null,
+                  distanceM: null,
+                  volumeKg: 500,
+                  isPr: true,
+                  prMetricTypes: ['max_weight'],
+                },
+              ],
+              prs: [
+                {
+                  id: 'pr-1',
+                  exerciseName: 'Barbell Bench Press',
+                  metricType: 'max_weight',
+                  value: 100,
+                  unit: 'kg',
+                  achievedAt: '2026-12-18T14:30:00.000Z',
+                  workoutId: 'w-1',
+                },
+              ],
+            },
+          ],
+          prs: [
+            {
+              id: 'pr-1',
+              exerciseName: 'Barbell Bench Press',
+              metricType: 'max_weight',
+              value: 100,
+              unit: 'kg',
+              achievedAt: '2026-12-18T14:30:00.000Z',
+              workoutId: 'w-1',
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.route('**/api/personal-records*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          range: '7D',
+          exercise: null,
+          totalCount: 1,
+          exercises: ['Barbell Bench Press'],
+          records: [
+            {
+              id: 'pr-1',
+              exerciseName: 'Barbell Bench Press',
+              metricType: 'max_weight',
+              value: 100,
+              unit: 'kg',
+              achievedAt: '2026-12-18T14:30:00.000Z',
+              workoutId: 'w-1',
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.route('**/api/biometrics*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          range: '7D',
+          windowStartDate: '2026-12-13',
+          windowEndDate: '2026-12-19',
+          days: [
+            {
+              date: '2026-12-18',
+              sleepDurationSec: 27600,
+              sleepEfficiencyPct: 91,
+              sleepDeepSec: 5100,
+              sleepLightSec: 14100,
+              sleepRemSec: 6900,
+              sleepAwakeSec: 1500,
+              hrvMs: 68,
+              restingHeartRateBpm: 54,
+              steps: 10500,
+              activeZoneMinutes: 45,
+              caloriesKcal: 2650,
+              weightKg: 80,
+              bodyFatPct: 15.2,
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: 'US Imperial' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Recent Workouts & Activities' })).toBeVisible();
+    await expect(page.getByText('Push Day')).toBeVisible();
+    await expect(page.getByText('Workout · Fitbod')).toBeVisible();
+
+    // Expand Workout drill-down
+    await page.getByRole('button', { name: /^Workout · Fitbod.*Push Day/i }).click();
+    await expect(page.getByText('Barbell Bench Press')).toBeVisible();
+    await expect(page.getByText('5 × 220.5 lb')).toBeVisible();
+
+    // Open dedup controls
+    await page.getByRole('button', { name: 'Overlap · 1 for Push Day' }).click();
+    await expect(page.getByRole('button', { name: 'Prefer Google Health' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Keep both' })).toBeVisible();
+
+    // Navigate via View all (1)
+    await page.getByRole('button', { name: /View all \(1\)/i }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Workouts & Biometrics' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Show hidden duplicates (1)' })).toBeVisible();
+
+    // Switch to PR History tab
+    await page.getByRole('tab', { name: 'PR History' }).click();
+    await expect(page.getByRole('cell', { name: 'Barbell Bench Press' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: '220.5 lb' })).toBeVisible();
+
+    // Switch to Daily Biometrics tab
+    await page.getByRole('tab', { name: 'Daily Biometrics' }).click();
+    await expect(page.getByRole('cell', { name: '68 ms' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: '176.4 lb' })).toBeVisible();
+    await expect(page.getByText(/readiness score/i)).toHaveCount(0);
+    await expect(page.getByText(/sleep score/i)).toHaveCount(0);
+  });
 });

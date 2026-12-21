@@ -32,8 +32,18 @@ import {
   listDedupOverrides,
   queryUnifiedFeed,
   upsertDedupOverride,
+  validateUnifiedFeedQueryParams,
   validateUpsertDedupOverrideInput,
 } from './dedup/engine.js';
+import {
+  getActivityDetail,
+  getWorkoutDetail,
+  queryBiometrics,
+  queryPersonalRecords,
+  validateBiometricsParams,
+  validatePersonalRecordsParams,
+  WorkoutsQueryError,
+} from './workouts/query.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
 import {
   loadFitbodOAuthConfig,
@@ -683,27 +693,120 @@ export function createApp(options?: CreateAppOptions) {
   });
 
   app.get('/api/workouts-activities', (c) => {
-    const includeRaw = c.req.query('includeDuplicates');
-    const includeDuplicates = includeRaw === 'true' || includeRaw === '1';
-    const from = c.req.query('from');
-    const to = c.req.query('to');
-    const limitParam = c.req.query('limit');
-    let limit: number | undefined;
-    if (limitParam !== undefined) {
-      const parsed = Number.parseInt(limitParam, 10);
-      if (!Number.isFinite(parsed) || parsed < 1) {
-        return c.json({ error: 'limit must be a positive integer' }, 400);
+    try {
+      const validated = validateUnifiedFeedQueryParams({
+        range: c.req.query('range'),
+        source: c.req.query('source'),
+        includeDuplicates: c.req.query('includeDuplicates'),
+        from: c.req.query('from'),
+        to: c.req.query('to'),
+        limit: c.req.query('limit'),
+      });
+      const result = queryUnifiedFeed(dbHandle.db, {
+        range: validated.range,
+        source: validated.source,
+        includeDuplicates: validated.includeDuplicates,
+        from: validated.from,
+        to: validated.to,
+        limit: validated.limit,
+        now: getNow(),
+      });
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof DedupValidationError) {
+        return c.json({ error: err.message }, err.status);
       }
-      limit = parsed;
+      throw err;
     }
+  });
 
-    const result = queryUnifiedFeed(dbHandle.db, {
-      includeDuplicates,
-      from,
-      to,
-      limit,
-    });
-    return c.json(result);
+  // Register /detail routes BEFORE /:id so Hono resolves static path first
+  app.get('/api/workouts/detail', (c) => {
+    const id = c.req.query('id')?.trim() ?? '';
+    if (!id) {
+      return c.json({ error: 'Query parameter "id" is required' }, 400);
+    }
+    try {
+      return c.json(getWorkoutDetail(dbHandle.db, id));
+    } catch (err) {
+      if (err instanceof WorkoutsQueryError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.get('/api/workouts/:id', (c) => {
+    const id = c.req.param('id').trim();
+    if (!id) {
+      return c.json({ error: 'Workout id is required' }, 400);
+    }
+    try {
+      return c.json(getWorkoutDetail(dbHandle.db, id));
+    } catch (err) {
+      if (err instanceof WorkoutsQueryError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.get('/api/activities/detail', (c) => {
+    const id = c.req.query('id')?.trim() ?? '';
+    if (!id) {
+      return c.json({ error: 'Query parameter "id" is required' }, 400);
+    }
+    try {
+      return c.json(getActivityDetail(dbHandle.db, id));
+    } catch (err) {
+      if (err instanceof WorkoutsQueryError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.get('/api/activities/:id', (c) => {
+    const id = c.req.param('id').trim();
+    if (!id) {
+      return c.json({ error: 'Activity id is required' }, 400);
+    }
+    try {
+      return c.json(getActivityDetail(dbHandle.db, id));
+    } catch (err) {
+      if (err instanceof WorkoutsQueryError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.get('/api/personal-records', (c) => {
+    try {
+      const validated = validatePersonalRecordsParams(
+        c.req.query('range'),
+        c.req.query('exercise'),
+        c.req.query('limit'),
+      );
+      return c.json(queryPersonalRecords(dbHandle.db, { ...validated, now: getNow() }));
+    } catch (err) {
+      if (err instanceof WorkoutsQueryError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.get('/api/biometrics', (c) => {
+    try {
+      const validated = validateBiometricsParams(c.req.query('range'));
+      return c.json(queryBiometrics(dbHandle.db, { ...validated, now: getNow() }));
+    } catch (err) {
+      if (err instanceof WorkoutsQueryError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
   });
 
   app.get('/api/conversations', (c) => {

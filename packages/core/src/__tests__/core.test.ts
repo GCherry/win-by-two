@@ -33,8 +33,14 @@ import {
   formatCount,
   formatDistance,
   formatDuration,
+  formatElevation,
   formatMonthLabel,
+  formatPace,
   formatPersonalRecordValue,
+  formatPrMetricLabel,
+  formatSetPrescription,
+  formatShortDate,
+  formatShortDateTime,
   formatSleepHours,
   formatTimeRangeKicker,
   formatTimeRangeLabel,
@@ -50,7 +56,17 @@ import {
   milesToMeters,
   sleepSecToHours,
 } from '../format/index.js';
-import { dashboardQueryOptions, wb2Keys } from '../hooks/index.js';
+import {
+  activityDetailQueryOptions,
+  biometricsQueryOptions,
+  dashboardQueryOptions,
+  deleteDedupOverrideMutationOptions,
+  personalRecordsQueryOptions,
+  unifiedFeedQueryOptions,
+  upsertDedupOverrideMutationOptions,
+  wb2Keys,
+  workoutDetailQueryOptions,
+} from '../hooks/index.js';
 
 describe('@wb2/core formatters', () => {
   it('converts SI weight and distance to imperial and metric', () => {
@@ -610,3 +626,166 @@ describe('@wb2/core dashboard formatters and domain math', () => {
   });
 });
 
+describe('@wb2/core workouts & biometrics formatters, API client, and hooks', () => {
+  it('formats pace, set prescriptions, PR metric labels, and UTC dates/times', () => {
+    // 1609.344m = 1 mile in 494s = 8:14 /mi
+    expect(formatPace(494, 1609.344, 'imperial')).toBe('8:14 /mi');
+    // 1000m = 1 km in 307s = 5:07 /km
+    expect(formatPace(307, 1000, 'metric')).toBe('5:07 /km');
+    // Rounds 59.6s properly to 1:00
+    expect(formatPace(59.6, 1000, 'metric')).toBe('1:00 /km');
+    // Zero / negative / non-finite edge cases
+    expect(formatPace(0, 1000, 'metric')).toBeNull();
+    expect(formatPace(300, 0, 'imperial')).toBeNull();
+    expect(formatPace(Number.NaN, 1000, 'metric')).toBeNull();
+
+    expect(
+      formatSetPrescription(
+        { reps: 5, weightKg: 100, durationSec: null, distanceM: null },
+        'imperial',
+      ),
+    ).toBe('5 × 220.5 lb');
+    expect(
+      formatSetPrescription(
+        { reps: 5, weightKg: 100, durationSec: null, distanceM: null },
+        'metric',
+      ),
+    ).toBe('5 × 100.0 kg');
+    expect(
+      formatSetPrescription(
+        { reps: 15, weightKg: 0, durationSec: null, distanceM: null },
+        'imperial',
+      ),
+    ).toBe('15 reps · BW');
+    expect(
+      formatSetPrescription(
+        { reps: null, weightKg: null, durationSec: 600, distanceM: 1609.344 },
+        'imperial',
+      ),
+    ).toBe('10m · 1.00 mi');
+    expect(
+      formatSetPrescription(
+        { reps: null, weightKg: null, durationSec: null, distanceM: null },
+        'metric',
+      ),
+    ).toBe('—');
+
+    expect(formatPrMetricLabel('max_weight')).toBe('Max Weight');
+    expect(formatPrMetricLabel('max_reps')).toBe('Max Reps');
+    expect(formatPrMetricLabel('max_volume_set')).toBe('Max Set Volume');
+    expect(formatPrMetricLabel('estimated_1rm')).toBe('Est. 1RM');
+    expect(formatPrMetricLabel('best_distance_run')).toBe('Best Distance Run');
+
+    expect(formatShortDate('2026-12-18T14:30:00.000Z')).toBe('Dec 18, 2026');
+    expect(formatShortDate('2026-01-05')).toBe('Jan 5, 2026');
+    expect(formatShortDate('invalid')).toBe('invalid');
+
+    expect(formatShortDateTime('2026-12-18T14:30:00.000Z')).toBe('Dec 18, 2026 · 2:30 PM');
+    expect(formatShortDateTime('2026-12-18T00:05:00.000Z')).toBe('Dec 18, 2026 · 12:05 AM');
+    expect(formatShortDateTime('not-a-date')).toBe('not-a-date');
+
+    expect(formatElevation(100, 'imperial')).toBe('328 ft');
+    expect(formatElevation(100, 'metric')).toBe('100 m');
+    expect(formatElevation(0, 'imperial')).toBe('0 ft');
+  });
+
+  it('encodes feed, slash-containing detail IDs, PRs, biometrics, and dedup override mutations', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const controller = new AbortController();
+    const client = createWb2Client({ baseUrl: 'http://127.0.0.1:8765', fetch: fetchMock });
+
+    await client.getUnifiedFeed(
+      { range: '30D', source: 'fitbod', includeDuplicates: true, limit: 50 },
+      { signal: controller.signal },
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:8765/api/workouts-activities?range=30D&source=fitbod&includeDuplicates=true&limit=50',
+      expect.objectContaining({ signal: controller.signal }),
+    );
+
+    await client.getWorkoutDetail('fitbod:workout/123');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'http://127.0.0.1:8765/api/workouts/detail?id=fitbod%3Aworkout%2F123',
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    const slashActivityId = 'google-health:exercise:users/me/dataTypes/exercise/dataPoints/99';
+    await client.getActivityDetail(slashActivityId);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      `http://127.0.0.1:8765/api/activities/detail?id=${encodeURIComponent(slashActivityId)}`,
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    await client.getPersonalRecords({ range: '90D', exercise: 'Barbell Bench Press', limit: 25 });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      'http://127.0.0.1:8765/api/personal-records?range=90D&exercise=Barbell%20Bench%20Press&limit=25',
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    await client.getBiometrics({ range: '30D' });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      'http://127.0.0.1:8765/api/biometrics?range=30D',
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    await client.upsertDedupOverride({
+      primaryRecordId: 'fitbod:1',
+      secondaryRecordId: 'google-health:2',
+      action: 'prefer-google-health',
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      'http://127.0.0.1:8765/api/dedup/overrides',
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({
+          primaryRecordId: 'fitbod:1',
+          secondaryRecordId: 'google-health:2',
+          action: 'prefer-google-health',
+        }),
+      }),
+    );
+
+    await client.deleteDedupOverride('dedup-override:abc/123');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      'http://127.0.0.1:8765/api/dedup/overrides/dedup-override%3Aabc%2F123',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+
+    expect(unifiedFeedQueryOptions(client, { range: '7D', source: 'all' }).queryKey).toEqual([
+      ...wb2Keys.feeds(),
+      '7D',
+      'all',
+      'deduped',
+      '',
+      '',
+      'default',
+    ]);
+    expect(workoutDetailQueryOptions(client, 'fitbod:1', false).enabled).toBe(false);
+    expect(workoutDetailQueryOptions(client, '   ', true).enabled).toBe(false);
+    expect(activityDetailQueryOptions(client, slashActivityId, true).queryKey).toEqual(
+      wb2Keys.activityDetail(slashActivityId),
+    );
+    expect(personalRecordsQueryOptions(client, { range: '30D' }).queryKey).toEqual([
+      ...wb2Keys.personalRecordsAll(),
+      '30D',
+      '',
+      'default',
+    ]);
+    expect(biometricsQueryOptions(client, '7D').queryKey).toEqual(wb2Keys.biometrics('7D'));
+
+    await upsertDedupOverrideMutationOptions(client).mutationFn({
+      primaryRecordId: 'a',
+      secondaryRecordId: 'b',
+      action: 'keep-both',
+    });
+    await deleteDedupOverrideMutationOptions(client).mutationFn('dedup-override:1');
+    expect(fetchMock).toHaveBeenCalledTimes(9);
+  });
+});

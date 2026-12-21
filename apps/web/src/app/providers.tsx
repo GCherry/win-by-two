@@ -23,9 +23,13 @@ import type {
 } from '@wb2/core/types';
 import { createContext, use, useEffect, useState, type ReactNode } from 'react';
 
+export type WorkoutsTab = 'feed' | 'prs' | 'biometrics';
+
 export interface ShellContextValue {
   activeNav: NavDestination;
   setActiveNav: (dest: NavDestination) => void;
+  workoutsTab: WorkoutsTab;
+  setWorkoutsTab: (tab: WorkoutsTab) => void;
   isAskDrawerOpen: boolean;
   activeConversationId: string | null;
   openAskDrawer: (conversationId?: string | null) => void;
@@ -106,6 +110,7 @@ function mergeSettings(
 function ShellStateProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [activeNav, setActiveNavState] = useState<NavDestination>('dashboard');
+  const [workoutsTab, setWorkoutsTab] = useState<WorkoutsTab>('feed');
   const [isAskDrawerOpen, setIsAskDrawerOpen] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
 
@@ -183,6 +188,8 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
       value={{
         activeNav,
         setActiveNav,
+        workoutsTab,
+        setWorkoutsTab,
         isAskDrawerOpen,
         activeConversationId,
         openAskDrawer,

@@ -2,6 +2,7 @@ import type { TimeRange, UnitSystem } from '../types/index.js';
 
 const KG_TO_LB = 2.2046226218;
 const METERS_TO_MILES = 0.000621371192;
+const METERS_TO_FEET = 3.280839895;
 
 export function kgToLb(kg: number): number {
   return kg * KG_TO_LB;
@@ -171,5 +172,100 @@ export function formatTimeRangeKicker(range: TimeRange): string {
     case 'All':
       return 'All Time · Complete History';
   }
+}
+
+export function formatPace(
+  durationSec: number,
+  distanceM: number,
+  units: UnitSystem,
+): string | null {
+  if (!Number.isFinite(durationSec) || !Number.isFinite(distanceM) || durationSec <= 0 || distanceM <= 0) {
+    return null;
+  }
+  const distanceInUnits = units === 'imperial' ? metersToMiles(distanceM) : distanceM / 1000;
+  if (!Number.isFinite(distanceInUnits) || distanceInUnits <= 0) {
+    return null;
+  }
+  const totalSec = Math.round(durationSec / distanceInUnits);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')} /${units === 'imperial' ? 'mi' : 'km'}`;
+}
+
+export function formatSetPrescription(
+  set: {
+    reps: number | null;
+    weightKg: number | null;
+    durationSec: number | null;
+    distanceM: number | null;
+  },
+  units: UnitSystem,
+): string {
+  if (set.reps !== null && Number.isFinite(set.reps) && set.reps > 0) {
+    if (set.weightKg !== null && Number.isFinite(set.weightKg) && set.weightKg > 0) {
+      return `${Math.round(set.reps)} × ${formatWeight(set.weightKg, units)}`;
+    }
+    return `${Math.round(set.reps)} reps · BW`;
+  }
+  const parts: string[] = [];
+  if (set.durationSec !== null && Number.isFinite(set.durationSec) && set.durationSec > 0) {
+    parts.push(formatDuration(set.durationSec));
+  }
+  if (set.distanceM !== null && Number.isFinite(set.distanceM) && set.distanceM > 0) {
+    parts.push(formatDistance(set.distanceM, units));
+  }
+  return parts.length > 0 ? parts.join(' · ') : '—';
+}
+
+export function formatPrMetricLabel(metricType: string): string {
+  const normalized = metricType.trim().toLowerCase();
+  if (normalized === 'max_weight') return 'Max Weight';
+  if (normalized === 'max_reps') return 'Max Reps';
+  if (normalized === 'max_volume_set') return 'Max Set Volume';
+  if (normalized === 'estimated_1rm') return 'Est. 1RM';
+  return normalized
+    .split(/[_\-\s]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+export function formatShortDate(isoOrDate: string): string {
+  const prefixMatch = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])/.exec(isoOrDate.trim());
+  if (prefixMatch) {
+    const year = prefixMatch[1]!;
+    const monthIdx = Number(prefixMatch[2]) - 1;
+    const day = Number(prefixMatch[3]);
+    return `${MONTH_SHORT_NAMES[monthIdx]!} ${day}, ${year}`;
+  }
+  const ms = Date.parse(isoOrDate);
+  if (!Number.isFinite(ms)) {
+    return isoOrDate;
+  }
+  const dt = new Date(ms);
+  return `${MONTH_SHORT_NAMES[dt.getUTCMonth()]!} ${dt.getUTCDate()}, ${dt.getUTCFullYear()}`;
+}
+
+export function formatShortDateTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) {
+    return iso;
+  }
+  const dt = new Date(ms);
+  const month = MONTH_SHORT_NAMES[dt.getUTCMonth()]!;
+  const day = dt.getUTCDate();
+  const year = dt.getUTCFullYear();
+  const rawHour = dt.getUTCHours();
+  const meridiem = rawHour >= 12 ? 'PM' : 'AM';
+  const hour12 = rawHour % 12 || 12;
+  const minutes = String(dt.getUTCMinutes()).padStart(2, '0');
+  return `${month} ${day}, ${year} · ${hour12}:${minutes} ${meridiem}`;
+}
+
+export function formatElevation(elevationGainM: number, units: UnitSystem): string {
+  if (units === 'imperial') {
+    return `${formatCount(elevationGainM * METERS_TO_FEET)} ft`;
+  }
+  return `${formatCount(elevationGainM)} m`;
 }
 

@@ -230,6 +230,47 @@ function renderDashboard(options?: {
       };
       return new Response(JSON.stringify(payload), { status: 200 });
     }
+    if (input.startsWith('/api/workouts-activities')) {
+      return new Response(
+        JSON.stringify({
+          includeDuplicates: false,
+          items: [],
+          counts: {
+            totalRaw: 0,
+            totalDeduplicated: 0,
+            hiddenDuplicates: 0,
+            workouts: 0,
+            activities: 0,
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    if (input.startsWith('/api/personal-records')) {
+      const url = new URL(input, 'http://127.0.0.1:8765');
+      return new Response(
+        JSON.stringify({
+          range: url.searchParams.get('range') ?? settings.timeRange,
+          exercise: url.searchParams.get('exercise'),
+          totalCount: 0,
+          exercises: [],
+          records: [],
+        }),
+        { status: 200 },
+      );
+    }
+    if (input.startsWith('/api/biometrics')) {
+      const url = new URL(input, 'http://127.0.0.1:8765');
+      return new Response(
+        JSON.stringify({
+          range: url.searchParams.get('range') ?? settings.timeRange,
+          windowStartDate: '2026-12-13',
+          windowEndDate: '2026-12-19',
+          days: [],
+        }),
+        { status: 200 },
+      );
+    }
     return new Response(JSON.stringify({ status: 'ok', sources: [] }), { status: 200 });
   });
 

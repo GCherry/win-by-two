@@ -1,6 +1,8 @@
 import type {
+  ActivityDetailResponse,
   AppendConversationMessageInput,
   AppSettings,
+  BiometricsResponse,
   ClearConversationsResponse,
   ConversationContextWindow,
   ConversationDetail,
@@ -10,13 +12,20 @@ import type {
   DashboardResponse,
   DataSourceId,
   DeleteConversationResponse,
+  DeleteDedupOverrideResponse,
+  FeedSourceFilter,
   HealthResponse,
   ParallelSyncResponse,
+  PersonalRecordsResponse,
   SyncRunResult,
   SyncSourceStatus,
   SyncTriggerMode,
   TimeRange,
+  UnifiedFeedResponse,
   UpdateAppSettingsInput,
+  UpsertDedupOverrideInput,
+  UpsertDedupOverrideResponse,
+  WorkoutDetailResponse,
 } from '../types/index.js';
 
 export interface Wb2AbortSignal {
@@ -60,12 +69,59 @@ export interface DashboardQueryParams {
   month?: string;
 }
 
+export interface UnifiedFeedParams {
+  range?: TimeRange;
+  source?: FeedSourceFilter;
+  includeDuplicates?: boolean;
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
+export interface PersonalRecordsParams {
+  range?: TimeRange;
+  exercise?: string;
+  limit?: number;
+}
+
+export interface BiometricsQueryParams {
+  range?: TimeRange;
+}
+
 export interface Wb2Client {
   getHealth(options?: { signal?: Wb2AbortSignal }): Promise<HealthResponse>;
   getDashboard(
     params?: DashboardQueryParams,
     options?: { signal?: Wb2AbortSignal },
   ): Promise<DashboardResponse>;
+  getUnifiedFeed(
+    params?: UnifiedFeedParams,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<UnifiedFeedResponse>;
+  getWorkoutDetail(
+    workoutId: string,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<WorkoutDetailResponse>;
+  getActivityDetail(
+    activityId: string,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<ActivityDetailResponse>;
+  getPersonalRecords(
+    params?: PersonalRecordsParams,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<PersonalRecordsResponse>;
+  getBiometrics(
+    params?: BiometricsQueryParams,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<BiometricsResponse>;
+  upsertDedupOverride(
+    input: UpsertDedupOverrideInput,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<UpsertDedupOverrideResponse>;
+  deleteDedupOverride(
+    overrideId: string,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<DeleteDedupOverrideResponse>;
   getSettings(options?: { signal?: Wb2AbortSignal }): Promise<AppSettings>;
   updateSettings(
     input: UpdateAppSettingsInput,
@@ -124,6 +180,52 @@ function buildDashboardPath(params?: DashboardQueryParams): string {
   return parts.length > 0 ? `/api/dashboard?${parts.join('&')}` : '/api/dashboard';
 }
 
+function buildUnifiedFeedPath(params?: UnifiedFeedParams): string {
+  const parts: string[] = [];
+  if (params?.range) {
+    parts.push(`range=${encodeURIComponent(params.range)}`);
+  }
+  if (params?.source) {
+    parts.push(`source=${encodeURIComponent(params.source)}`);
+  }
+  if (params?.includeDuplicates) {
+    parts.push('includeDuplicates=true');
+  }
+  if (params?.from) {
+    parts.push(`from=${encodeURIComponent(params.from)}`);
+  }
+  if (params?.to) {
+    parts.push(`to=${encodeURIComponent(params.to)}`);
+  }
+  if (params?.limit !== undefined) {
+    parts.push(`limit=${encodeURIComponent(String(params.limit))}`);
+  }
+  return parts.length > 0
+    ? `/api/workouts-activities?${parts.join('&')}`
+    : '/api/workouts-activities';
+}
+
+function buildPersonalRecordsPath(params?: PersonalRecordsParams): string {
+  const parts: string[] = [];
+  if (params?.range) {
+    parts.push(`range=${encodeURIComponent(params.range)}`);
+  }
+  if (params?.exercise) {
+    parts.push(`exercise=${encodeURIComponent(params.exercise)}`);
+  }
+  if (params?.limit !== undefined) {
+    parts.push(`limit=${encodeURIComponent(String(params.limit))}`);
+  }
+  return parts.length > 0 ? `/api/personal-records?${parts.join('&')}` : '/api/personal-records';
+}
+
+function buildBiometricsPath(params?: BiometricsQueryParams): string {
+  if (params?.range) {
+    return `/api/biometrics?range=${encodeURIComponent(params.range)}`;
+  }
+  return '/api/biometrics';
+}
+
 export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
 
@@ -174,6 +276,43 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
     },
     getDashboard(params, options) {
       return requestJson<DashboardResponse>(buildDashboardPath(params), options);
+    },
+    getUnifiedFeed(params, options) {
+      return requestJson<UnifiedFeedResponse>(buildUnifiedFeedPath(params), options);
+    },
+    getWorkoutDetail(workoutId, options) {
+      return requestJson<WorkoutDetailResponse>(
+        `/api/workouts/detail?id=${encodeURIComponent(workoutId)}`,
+        options,
+      );
+    },
+    getActivityDetail(activityId, options) {
+      return requestJson<ActivityDetailResponse>(
+        `/api/activities/detail?id=${encodeURIComponent(activityId)}`,
+        options,
+      );
+    },
+    getPersonalRecords(params, options) {
+      return requestJson<PersonalRecordsResponse>(buildPersonalRecordsPath(params), options);
+    },
+    getBiometrics(params, options) {
+      return requestJson<BiometricsResponse>(buildBiometricsPath(params), options);
+    },
+    upsertDedupOverride(input, options) {
+      return requestJson<UpsertDedupOverrideResponse>('/api/dedup/overrides', {
+        method: 'PUT',
+        body: input,
+        signal: options?.signal,
+      });
+    },
+    deleteDedupOverride(overrideId, options) {
+      return requestJson<DeleteDedupOverrideResponse>(
+        `/api/dedup/overrides/${encodeURIComponent(overrideId)}`,
+        {
+          method: 'DELETE',
+          signal: options?.signal,
+        },
+      );
     },
     getSettings(options) {
       return requestJson<AppSettings>('/api/settings', options);
@@ -262,4 +401,3 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
     },
   };
 }
-
