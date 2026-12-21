@@ -95,20 +95,29 @@ Built the docked Right-Rail `AskWb2RightRailWidget`, slide-over `AskWb2Drawer`, 
 
 ### Phase 3: Full Workspace Verification, Read-Only Review, Archival & PR
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
-- [ ] Run `pnpm build && pnpm typecheck && pnpm lint && pnpm test`.
-- [ ] Complete independent read-only `Reviewer` (`code-review`, 2-axis Standards + Spec) on `main...HEAD`.
-- [ ] Update Issue `#20` checkboxes (`- [x]`), archive `plans/ask-wb2-panel-and-conversations.md` → `plans/archive/ask-wb2-panel-and-conversations.md`, push branch, and open PR with `Closes #20`.
+- [x] Run `pnpm build && pnpm typecheck && pnpm lint && pnpm test`.
+- [x] Complete independent read-only `Reviewer` (`code-review`, 2-axis Standards + Spec) on `main...HEAD`.
+- [x] Update Issue `#20` checkboxes (`- [x]`), archive `plans/ask-wb2-panel-and-conversations.md` → `plans/archive/ask-wb2-panel-and-conversations.md`, push branch, and open PR with `Closes #20`.
 
 #### Verification Plan
 
-- `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test` all exit `0`.
+- `corepack pnpm --filter @wb2/core build && corepack pnpm --filter @wb2/server build && corepack pnpm --filter @wb2/web build && corepack pnpm -r typecheck && corepack pnpm lint && corepack pnpm -r test` — **exit `0`**:
+  - `@wb2/core`: `1` test file, `15` tests passed
+  - `@wb2/server`: `14` test files passed, `1` skipped (`fitbod.live.test.ts`); `54` tests passed, `1` skipped
+  - `@wb2/web`: `4` test files, `23` tests passed
+  - `tsc` (core, server, web) and `eslint .`: `0` errors, `0` warnings
+- Zero hardcoded hex colors in `apps/web/src/features/ask-wb2`.
+- Independent read-only `Reviewer` (`code-review`): **`PASS` (Standards) / `PASS` (Spec), `0 blocking findings`** on `64fe845f7e79b62830d6e56e0691a5d9e3e82071`.
 
 ## Final Recap
 
-_Pending completion._
+Implemented the docked Right-Rail **Ask WB2** widget, expandable slide-over **Conversation** drawer, full `Ask WB2` nav view, SQLite **Conversation** persistence, and first-class **No-LLM** mode (`#20`) across `@wb2/core`, `@wb2/server`, and `@wb2/web` with zero DB migrations:
+- **Expo-portable `@wb2/core`:** Added Conversation DTOs, `ASK_WB2_BENCHMARK_QUESTIONS` (6 chips), `compactConversationProvenance`, `buildConversationContextWindow` (10-message cap), `formatConversationAsMarkdown`, `Wb2Client` conversation methods, and `wb2Keys.conversations()` / TanStack Query options.
+- **SQLite API (`@wb2/server`):** Added `apps/server/src/conversations/store.ts` and `/api/conversations` endpoints (`GET`, `POST`, `DELETE`, `GET /:id`, `GET /:id/context`, `POST /:id/messages`, `DELETE /:id`) over existing `conversations` and `conversation_messages` tables (`ON DELETE CASCADE`) with fail-closed validation and CSRF protection.
+- **No-LLM & Conversation UI (`@wb2/web`):** Added `AskWb2RightRailWidget` (docked on Dashboard Right Rail), `AskWb2Drawer` (slide-over dialog with `Escape` and backdrop dismissal), `AskWb2View` (Left Icon Rail destination), `NoLlmPanel` (per-source freshness, `Refresh / Sync` CTA, 6 one-click copy chips), and `ConversationHistoryPanel` (SQLite list/view, 10-message context-window indicator, copy-as-Markdown, single delete, confirmed clear-all).
 
 ## Deployment Plan
 
-_Pending completion._
+Local-only desktop web application (`127.0.0.1:8765`). Zero DB migrations or environment variable changes required. Two-way door (`Medium` risk): cleanly reversible via PR revert. Merge PR into `main` after human review.
