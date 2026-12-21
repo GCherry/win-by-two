@@ -130,7 +130,7 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Coordinator (Engineering) — Dec 21, 2026 01:47:29 PM PST
 
 - [x] Extend `packages/core/src/types/index.ts` with canonical SI DTOs: `FeedSourceFilter` (`'all' | 'fitbod' | 'google-health'`), `KeptBothLink` and optional `keptBothLinks`/`prCount` on `UnifiedFeedItem`, `PersonalRecordItem`, `PersonalRecordsResponse`, `WorkoutSetDetail`, `WorkoutExerciseGroup`, `WorkoutDetailResponse`, `ActivitySessionMetrics`, `ActivityDetailResponse`, `BiometricDayRow`, `BiometricsResponse`, `UpsertDedupOverrideResponse`, `DeleteDedupOverrideResponse`.
-- [x] Extend `packages/core/src/format/index.ts` with display-time formatters: `formatPace`, `formatSetPrescription`, `formatPrMetricLabel`, `formatShortDate`, and `formatShortDateTime` (keeping all unit conversion in `@wb2/core/format` only).
+- [x] Extend `packages/core/src/format/index.ts` with display-time formatters: `formatPace`, `formatSetPrescription`, `formatPrMetricLabel`, `formatShortDate`, `formatShortDateTime`, and `formatElevation` (keeping all unit conversion in `@wb2/core/format` only).
 - [x] Confirm `packages/core/src/domain/index.ts` needs no additional helpers (zero DOM/Node imports, honoring `ES2022` / `nodenext`).
 - [x] Extend `packages/core/src/api/index.ts` with `getUnifiedFeed(params, options)`, `getWorkoutDetail(id, options)` (using `/api/workouts/detail?id=...`), `getActivityDetail(id, options)` (using `/api/activities/detail?id=...` for slash-containing IDs), `getPersonalRecords(params, options)`, `getBiometrics(params, options)`, `upsertDedupOverride(input, options)`, and `deleteDedupOverride(id, options)`.
 - [x] Extend `packages/core/src/hooks/index.ts` with `wb2Keys` factories (`feeds()`, `feed(params)`, `workoutDetails()`, `workoutDetail(id)`, `activityDetails()`, `activityDetail(id)`, `personalRecordsAll()`, `personalRecords(params)`, `biometricsAll()`, `biometrics(range)`), `queryOptions` factories, and `upsertDedupOverrideMutationOptions` / `deleteDedupOverrideMutationOptions`.
@@ -151,7 +151,7 @@ Completed `@wb2/core` canonical SI contracts, display-time formatters, query-par
 
 ### Phase 2A: `apps/server` Cache-First Feed, Drill-Down & PR History Endpoints
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Subagent (Wave 2A — Engineering) — Dec 21, 2026 01:48:54 PM PST
 
 - **File ownership:** `apps/server/src/dedup/engine.ts`, `apps/server/src/workouts/query.ts` (new), `apps/server/src/app.ts`, `apps/server/src/__tests__/dedup.test.ts`, `apps/server/src/__tests__/workouts.test.ts`.
@@ -172,7 +172,7 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-Implemented `apps/server/src/workouts/query.ts`, enhanced `apps/server/src/dedup/engine.ts` (acyclic helper placement for `resolveUtcDateWindow`, `matchPersonalRecordsForWorkout`, and `buildFeedItemForRecord`; filter-after-dedup; `keptBothLinks`; `prCount`; fail-closed `validateUnifiedFeedQueryParams`), and wired all new routes in `apps/server/src/app.ts` with `/detail` registered ahead of `/:id`. Verification: `pnpm --filter @wb2/server typecheck && pnpm --filter @wb2/server test` exited `0` (`12 passed | 1 skipped` files, `49 passed | 1 skipped` tests; `dedup.test.ts` `8/8`, `workouts.test.ts` `4/4`; skipped file is `fitbod.live.test.ts`).
+Implemented `apps/server/src/workouts/query.ts`, enhanced `apps/server/src/dedup/engine.ts` (acyclic helper placement for `resolveUtcDateWindow`, `matchPersonalRecordsForWorkout`, and `buildFeedItemForRecord`; filter-after-dedup; `keptBothLinks`; `prCount`; fail-closed `validateUnifiedFeedQueryParams`), and wired all new routes in `apps/server/src/app.ts` with `/detail` registered ahead of `/:id`. Round 1 polish (`523d563`) tightened `max_volume_set` matching to an `isKg` allowlist and added regression checks for different-`workoutId` exclusion and non-`kg` `max_volume_set`. Verification: `12 passed | 1 skipped` files, `49 passed | 1 skipped` tests pre-merge; `14 passed | 1 skipped` files, `57 passed | 1 skipped` tests after merging `origin/main` (`bfaf1fd`).
 
 ### Phase 2B: `apps/web` Feed, Drill-Down, Dedup Controls, Dashboard Embed & `Workouts & Biometrics` View
 
@@ -181,10 +181,10 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 - **File ownership:** `apps/web/src/features/workouts/**`, `apps/web/src/app/providers.tsx`, `apps/web/src/app/AppShell.tsx`, `apps/web/src/features/dashboard/DashboardView.tsx`, `apps/web/src/features/dashboard/components/FocusHighlightCards.tsx`, `apps/web/src/features/settings/DataSourcesPanel.tsx`, `apps/web/src/__tests__/WorkoutsFeed.test.tsx`, `apps/web/src/__tests__/AppShell.test.tsx`, `apps/web/src/__tests__/DashboardView.test.tsx`, `apps/web/e2e/app-shell.spec.ts`.
 - [x] Build modular components under `apps/web/src/features/workouts/`:
-  - `ActivityFeedList.tsx` (shared between Dashboard embed per `Q2` and full `Workouts & Biometrics` view): source badges (`Workout · Fitbod` / `Activity · Fitbod` / `Activity · Google Health`), active unit formatting, source filter pills (`All` / `Fitbod` / `Google Health`), `"Show hidden duplicates (N)"` toggle per `Q3`, overlap deduplication badge + `"Kept both"` badge, inline `dedup_overrides` controls (`prefer-fitbod`/`prefer-google-health`/`keep-both` for cross-source; `prefer-primary`/`keep-both` for in-source Fitbod cardio; `Reset to default` via `DELETE /api/dedup/overrides/:id`), and native `<button aria-expanded>` click-to-expand triggers.
+  - `ActivityFeedList.tsx` (shared between Dashboard embed per `Q2` and full `Workouts & Biometrics` view): source badges (`Workout · Fitbod` / `Activity · Fitbod` / `Activity · Google Health`), active unit formatting, source filter pills (`All` / `Fitbod` / `Google Health`), `"Show hidden duplicates (N)"` / `"Hide duplicates (N)"` toggle per `Q3`, overlap deduplication badge + `"Kept both"` badge, inline `dedup_overrides` controls (`prefer-fitbod`/`prefer-google-health`/`keep-both` for cross-source; `prefer-primary`/`keep-both` for in-source Fitbod cardio; `Reset to default` via `DELETE /api/dedup/overrides/:id`), and native `<button aria-expanded>` click-to-expand triggers.
   - `WorkoutDrillDown.tsx`: lazy cache-only `GET /api/workouts/detail?id=...` fetch on expand, grouped exercises, set-by-set table (`Set`, `Prescription`, `Volume`, `PR` badge), and exercise PR summary chips.
-  - `ActivityDrillDown.tsx`: lazy cache-only `GET /api/activities/detail?id=...` fetch on expand (slash-safe), session metrics (type, duration, distance, pace, calories, avg/max HR, AZM, steps, elevation when present).
-  - `PersonalRecordsPanel.tsx`: newest-first PR history with exercise filter and active unit formatting.
+  - `ActivityDrillDown.tsx`: lazy cache-only `GET /api/activities/detail?id=...` fetch on expand (slash-safe), session metrics (type, duration, distance, pace, calories, avg/max HR, AZM, steps, elevation via `@wb2/core/format` `formatElevation`).
+  - `PersonalRecordsPanel.tsx`: newest-first PR history with exercise filter (preserving selected exercise option across range switches) and active unit formatting.
   - `DailyBiometricsPanel.tsx`: raw daily Health Metrics, Sleep duration/efficiency, and Body Measurements with zero synthetic scores.
   - `WorkoutsBiometricsView.tsx`: accessible `<h1>Workouts & Biometrics</h1>` header, time-range context, tabbed workspace (`Feed | PR History | Daily Biometrics`) per `Q1`, partial-source & empty-state handling.
 - [x] Embed `ActivityFeedList` (`variant="compact"`, `limit: 5`) in `apps/web/src/features/dashboard/DashboardView.tsx` per `Q2`, linking `"View all (N) →"` to `Workouts & Biometrics` and PR card `onViewPrs` straight to the `PR History` tab.
@@ -200,7 +200,7 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-Implemented modular UI under `apps/web/src/features/workouts/`, added `workoutsTab` state in `providers.tsx`, embedded compact feed (`limit: 5`) in `DashboardView.tsx`, routed `WorkoutsBiometricsView` in `AppShell.tsx`, added `onViewPrs` in `FocusHighlightCards.tsx`, and updated cache invalidations in `AppShell.tsx` and `DataSourcesPanel.tsx`. Verification: `pnpm --filter @wb2/web typecheck && pnpm --filter @wb2/web test` exited `0` (4 test files, `28/28` tests: `WorkoutsFeed` 8, `AppShell` 9, `DashboardView` 5, `SettingsView` 6). Hex color and forbidden-hook/fetch/synthetic-score audits passed (`0` matches).
+Implemented modular UI under `apps/web/src/features/workouts/`, added `workoutsTab` state in `providers.tsx`, embedded compact feed (`limit: 5`) in `DashboardView.tsx`, routed `WorkoutsBiometricsView` in `AppShell.tsx`, added `onViewPrs` in `FocusHighlightCards.tsx`, and updated cache invalidations in `AppShell.tsx` and `DataSourcesPanel.tsx`. Round 1 fixes (`523d563`) moved `formatElevation` to `@wb2/core/format`, preserved `selectedExercise` in `PersonalRecordsPanel`'s `<select>`, clarified compact `Showing N of M` and `Hide duplicates (N)` labels, added row-specific overlap `aria-label`s, and added regression tests. Verification: `4` test files, `30/30` tests (`WorkoutsFeed` 10, `AppShell` 9, `DashboardView` 5, `SettingsView` 6). Hex color, unit-conversion, forbidden-hook/fetch, and synthetic-score audits passed (`0` matches).
 
 ## Wave 3: Full Verification, Review, Acceptance Check & Release <!-- serial -->
 
@@ -208,13 +208,13 @@ Implemented modular UI under `apps/web/src/features/workouts/`, added `workoutsT
 
 ### Phase 3: Full Verification, Code Review, Acceptance Check & Release
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Coordinator (Engineering) — Dec 21, 2026 01:53:25 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Release) — Dec 21, 2026 02:05:36 PM PST
 
 - [x] Run full workspace suite (`pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e`) and confirm exit code `0`.
-- [ ] Complete independent read-only `Reviewer` two-axis `code-review` (Standards + Spec) with `0` blocking findings.
-- [ ] Complete read-only `Planner` `Acceptance Check` confirming every plan checkbox and issue `#18` acceptance criterion is `met`.
-- [ ] Complete `Release` (`pre-merge`): sync `main`, archive `plans/workouts-biometrics-feed.md` → `plans/archive/workouts-biometrics-feed.md`, tick verified issue `#18` checkboxes, push branch, open PR with `Closes #18`, and watch CI green.
+- [x] Complete independent read-only `Reviewer` two-axis `code-review` (Standards + Spec) with `0` blocking findings.
+- [x] Complete read-only `Planner` `Acceptance Check` confirming every plan checkbox and issue `#18` acceptance criterion is `met`.
+- [x] Complete `Release` (`pre-merge`): sync `main`, archive `plans/workouts-biometrics-feed.md` → `plans/archive/workouts-biometrics-feed.md`, tick verified issue `#18` checkboxes, push branch, open PR with `Closes #18`, and watch CI green.
 
 #### Verification Plan
 
@@ -225,12 +225,16 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-Stage 4 verification passed cleanly (`pnpm build && pnpm typecheck && pnpm lint && pnpm test` exit `0`: `@wb2/core` 15/15, `@wb2/server` 49 passed / 1 skipped live, `@wb2/web` 28/28; `WB2_DB_PATH=/tmp/wb2-e2e.sqlite pnpm test:e2e` exit `0`: `5/5` Playwright tests passed in `16.1s`; zero hardcoded hex colors in `apps/web/src/features/workouts/`; zero `[DEBUG-` probes anywhere and zero `console.log` in any modified file). Next: independent `Reviewer` (`L2`) and `Planner` `Acceptance Check` (`T4`).
+Completed Stage 4 verification on `523d563` (`pnpm build && pnpm typecheck && pnpm lint && pnpm test` exit `0`: `@wb2/core` `15/15`, `@wb2/server` `49 passed | 1 skipped`, `@wb2/web` `30/30`; `WB2_DB_PATH=/tmp/wb2-e2e.sqlite pnpm test:e2e` exit `0`: `5/5` passed in `13.7s`; `0` hardcoded hex colors, `0` debug probes). Independent `Reviewer` Round 1 flagged 2 blocking issues (`formatElevation` in `ActivityDrillDown.tsx` and `PersonalRecordsPanel` `<select>` range-switch sync); both fixed plus 6 small polish/regression items in `523d563`. Independent `Reviewer` Round 2 returned `Standards: CLEAN`, `Spec: CLEAN` (`0` blocking findings). Independent `Planner` `Acceptance Check` (Run 1) returned `ACCEPTANCE: MET`. Merged `origin/main` (`bfaf1fd`, including `#19`) cleanly and re-verified `pnpm build && pnpm typecheck && pnpm lint && pnpm test` exit `0` (`@wb2/server` `14 passed | 1 skipped` files / `57 passed | 1 skipped` tests, `@wb2/web` `30/30`, `@wb2/core` `15/15`). Archiving plan and opening PR targeting `main` with `Closes #18`.
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Delivered (`GCherry/win-by-two#18`):** Cache-first unified **Recent Workouts & Activities Feed** embedded in the Dashboard (`limit: 5`, inline source filter, `"View all (N) →"`) and expanded in the tabbed **`Workouts & Biometrics`** workspace (`Feed` | `PR History` | `Daily Biometrics`) across `@wb2/core`, `@wb2/server`, and `@wb2/web`.
+- **Key guarantees:** Zero DB schema migrations, zero live network calls on read/drill-down endpoints, canonical SI wire units (display conversions exclusively in `@wb2/core/format`, including `formatElevation`), lossless filter-after-dedup with `keptBothLinks` reversibility and `prefer-primary` safety for in-source Fitbod cardio duplicates, live `workout_id: null` PR matching, semantic Tailwind v4 tokens (`0` hardcoded hex), and zero synthetic readiness/sleep scores.
+- **Review & acceptance:** `Reviewer` Round 2 `CLEAN` on both Standards and Spec (`0` blocking findings) and `Planner` `Acceptance Check` `MET` at `523d563`, followed by clean merge of `origin/main` (`bfaf1fd`) and passing workspace suite.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Risk / reversibility:** **Two-way door** — zero SQLite schema migrations, zero new runtime dependencies, and zero secret/env changes. Reverting the squash merge PR restores prior state cleanly.
+- **Post-merge steps:** None required. Local users running `pnpm dev` / `pnpm build && pnpm start` pick up the new endpoints and UI automatically against existing `./data/wb2.sqlite`.
+
