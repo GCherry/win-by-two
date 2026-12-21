@@ -23,9 +23,13 @@ import type {
 } from '@wb2/core/types';
 import { createContext, use, useEffect, useState, type ReactNode } from 'react';
 
+export type WorkoutsTab = 'feed' | 'prs' | 'biometrics';
+
 export interface ShellContextValue {
   activeNav: NavDestination;
   setActiveNav: (dest: NavDestination) => void;
+  workoutsTab: WorkoutsTab;
+  setWorkoutsTab: (tab: WorkoutsTab) => void;
   palette: ThemePalette;
   setPalette: (palette: ThemePalette) => void;
   mode: ThemeMode;
@@ -101,6 +105,7 @@ function mergeSettings(
 function ShellStateProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [activeNav, setActiveNav] = useState<NavDestination>('dashboard');
+  const [workoutsTab, setWorkoutsTab] = useState<WorkoutsTab>('feed');
 
   const settingsQuery = useQuery(settingsQueryOptions(wb2Client));
   const settings = normalizeSettings(settingsQuery.data);
@@ -158,6 +163,8 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
       value={{
         activeNav,
         setActiveNav,
+        workoutsTab,
+        setWorkoutsTab,
         palette,
         setPalette: (next) => applyPatch({ themePalette: next }),
         mode,

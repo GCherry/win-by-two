@@ -9,6 +9,7 @@ import { dashboardQueryOptions } from '@wb2/core/hooks';
 import { Settings } from 'lucide-react';
 import { useState } from 'react';
 import { useShellPreferences, wb2Client } from '../../app/providers.js';
+import { ActivityFeedList } from '../workouts/components/ActivityFeedList.js';
 import { AttendanceCalendar } from './components/AttendanceCalendar.js';
 import { DailyTargetsGrid } from './components/DailyTargetsGrid.js';
 import { DualWaveChart } from './components/DualWaveChart.js';
@@ -17,7 +18,7 @@ import { MuscleLoadCard } from './components/MuscleLoadCard.js';
 import { OverviewHeroCard } from './components/OverviewHeroCard.js';
 
 export function DashboardView() {
-  const { timeRange, units, setActiveNav } = useShellPreferences();
+  const { timeRange, units, setActiveNav, setWorkoutsTab } = useShellPreferences();
   const [calendarMonth, setCalendarMonth] = useState<string>(() => getCurrentMonthIso());
 
   const dashboardQuery = useQuery(
@@ -150,6 +151,19 @@ export function DashboardView() {
                 recovery={data.dailyTargets.recovery}
                 units={units}
                 onNavigate={setActiveNav}
+                onViewPrs={() => {
+                  setWorkoutsTab('prs');
+                  setActiveNav('workouts-biometrics');
+                }}
+              />
+
+              <ActivityFeedList
+                variant="compact"
+                onViewAll={() => {
+                  setWorkoutsTab('feed');
+                  setActiveNav('workouts-biometrics');
+                }}
+                onOpenSettings={() => setActiveNav('settings')}
               />
             </div>
 

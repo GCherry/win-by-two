@@ -78,6 +78,11 @@ export function DataSourcesPanel() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
         queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.feeds() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.workoutDetails() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.activityDetails() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.personalRecordsAll() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.biometricsAll() }),
       ]);
     },
   });
@@ -88,6 +93,11 @@ export function DataSourcesPanel() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
         queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.feeds() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.workoutDetails() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.activityDetails() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.personalRecordsAll() }),
+        queryClient.invalidateQueries({ queryKey: wb2Keys.biometricsAll() }),
       ]);
     },
   });
