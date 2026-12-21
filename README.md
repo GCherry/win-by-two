@@ -55,7 +55,7 @@ If you run a fork or change the callback port, host your own HTTPS `oauth-client
    - Copy `.env.example` to `.env` (git-ignored) and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 6. Restart `pnpm dev`, open **Settings -> Data Sources & Connections** at `http://127.0.0.1:5173`, and select **Connect Google Health**.
 
-WB2 requests read-only Google Health scopes (`googlehealth.activity_and_fitness.readonly`, `googlehealth.health_metrics_and_measurements.readonly`, `googlehealth.sleep.readonly`, `googlehealth.profile.readonly`, `googlehealth.settings.readonly`) plus `drive.file`.
+WB2 requests read-only Google Health scopes (`googlehealth.activity_and_fitness.readonly`, `googlehealth.health_metrics_and_measurements.readonly`, `googlehealth.sleep.readonly`, `googlehealth.profile.readonly`, `googlehealth.settings.readonly`). Do not bundle non-Health scopes (such as `drive.file`) into this token — Google Health API `v4` rejects them with `403 DISALLOWED_OAUTH_SCOPES`.
 
 Optional `.env` overrides (see `.env.example`):
 
@@ -103,3 +103,10 @@ Once the first green workflow run registers check names on `main`, enable branch
 - `CodeQL SAST (JavaScript / TypeScript)`
 - `Secret Scan (Gitleaks)`
 
+## Documentation
+
+- [DESIGN.md](DESIGN.md) — Locked `mint-gold-black` and `gold-black-white` palettes (Dark & Light modes) and layout tokens
+- [docs/integrations/fitbod-mcp.md](docs/integrations/fitbod-mcp.md) — Fitbod MCP transport, OAuth 2.1 CIMD flow, live tools, sync resilience, and beta constraints
+- [docs/integrations/google-health-api.md](docs/integrations/google-health-api.md) — Google Health API `v4` scopes, scope separation, endpoints, filters, quotas, and personal-use OAuth caveats
+- [docs/architecture/react-expo-portable.md](docs/architecture/react-expo-portable.md) — `pnpm` monorepo boundaries, `@wb2/core` exports, API/hooks pattern, and Expo portability notes
+- [.agents/skills/wb2-react/SKILL.md](.agents/skills/wb2-react/SKILL.md) — Repo-specific frontend conventions for `packages/core/` and `apps/web/`
