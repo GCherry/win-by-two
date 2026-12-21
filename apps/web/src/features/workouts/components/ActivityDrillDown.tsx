@@ -4,6 +4,7 @@ import {
   formatCount,
   formatDistance,
   formatDuration,
+  formatElevation,
   formatPace,
   formatShortDateTime,
 } from '@wb2/core/format';
@@ -19,15 +20,6 @@ export interface ActivityDrillDownProps {
 interface MetricTile {
   label: string;
   value: string;
-}
-
-const METERS_TO_FEET = 3.280839895;
-
-function formatElevation(elevationGainM: number, units: UnitSystem): string {
-  if (units === 'imperial') {
-    return `${formatCount(elevationGainM * METERS_TO_FEET)} ft`;
-  }
-  return `${formatCount(elevationGainM)} m`;
 }
 
 export function ActivityDrillDown({ activityId, units }: ActivityDrillDownProps) {

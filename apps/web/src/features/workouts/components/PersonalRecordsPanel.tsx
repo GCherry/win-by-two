@@ -58,6 +58,9 @@ export function PersonalRecordsPanel() {
             className="min-h-8 rounded-xl border border-line-strong bg-bg px-2.5 py-1 text-xs font-medium text-ink focus:outline-none focus:ring-2 focus:ring-accent"
           >
             <option value="">All exercises</option>
+            {selectedExercise && !exercises.includes(selectedExercise) && (
+              <option value={selectedExercise}>{selectedExercise}</option>
+            )}
             {exercises.map((exerciseName) => (
               <option key={exerciseName} value={exerciseName}>
                 {exerciseName}

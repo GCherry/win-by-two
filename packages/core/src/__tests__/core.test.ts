@@ -28,6 +28,7 @@ import {
   formatCount,
   formatDistance,
   formatDuration,
+  formatElevation,
   formatMonthLabel,
   formatPace,
   formatPersonalRecordValue,
@@ -549,6 +550,10 @@ describe('@wb2/core workouts & biometrics formatters, API client, and hooks', ()
     expect(formatShortDateTime('2026-12-18T14:30:00.000Z')).toBe('Dec 18, 2026 · 2:30 PM');
     expect(formatShortDateTime('2026-12-18T00:05:00.000Z')).toBe('Dec 18, 2026 · 12:05 AM');
     expect(formatShortDateTime('not-a-date')).toBe('not-a-date');
+
+    expect(formatElevation(100, 'imperial')).toBe('328 ft');
+    expect(formatElevation(100, 'metric')).toBe('100 m');
+    expect(formatElevation(0, 'imperial')).toBe('0 ft');
   });
 
   it('encodes feed, slash-containing detail IDs, PRs, biometrics, and dedup override mutations', async () => {
@@ -637,7 +642,7 @@ describe('@wb2/core workouts & biometrics formatters, API client, and hooks', ()
     expect(personalRecordsQueryOptions(client, { range: '30D' }).queryKey).toEqual([
       ...wb2Keys.personalRecordsAll(),
       '30D',
-      'all',
+      '',
       'default',
     ]);
     expect(biometricsQueryOptions(client, '7D').queryKey).toEqual(wb2Keys.biometrics('7D'));

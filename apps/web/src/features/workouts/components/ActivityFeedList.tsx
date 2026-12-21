@@ -117,9 +117,13 @@ export function ActivityFeedList({
           </h2>
           {data && (
             <p className="text-[11px] text-muted num">
-              {formatTimeRangeLabel(timeRange)} · {data.counts.workouts}{' '}
-              {data.counts.workouts === 1 ? 'Workout' : 'Workouts'} · {data.counts.activities}{' '}
-              {data.counts.activities === 1 ? 'Activity' : 'Activities'}
+              {variant === 'compact' && totalDeduplicated > data.items.length
+                ? `${formatTimeRangeLabel(timeRange)} · Showing ${data.items.length} of ${totalDeduplicated}`
+                : `${formatTimeRangeLabel(timeRange)} · ${data.counts.workouts} ${
+                    data.counts.workouts === 1 ? 'Workout' : 'Workouts'
+                  } · ${data.counts.activities} ${
+                    data.counts.activities === 1 ? 'Activity' : 'Activities'
+                  }`}
             </p>
           )}
         </div>
@@ -161,7 +165,9 @@ export function ActivityFeedList({
                   : 'border border-line-strong bg-bg text-ink hover:bg-surface-2'
               }`}
             >
-              Show hidden duplicates ({hiddenDuplicates})
+              {showDuplicates
+                ? `Hide duplicates (${hiddenDuplicates})`
+                : `Show hidden duplicates (${hiddenDuplicates})`}
             </button>
           )}
 

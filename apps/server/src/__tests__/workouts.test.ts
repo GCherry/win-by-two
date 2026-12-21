@@ -160,6 +160,12 @@ describe('workouts, activities, personal records, and biometrics API routes', ()
       ])
       .run();
 
+    seedWorkout(dbHandle, {
+      id: 'fitbod:w-other',
+      startedAt: '2026-12-18T11:00:00.000Z',
+      durationSec: 1800,
+    });
+
     dbHandle.db
       .insert(personalRecords)
       .values([
@@ -223,6 +229,30 @@ describe('workouts, activities, personal records, and biometrics API routes', ()
           rawJson: '{}',
           updatedAt: FIXED_NOW,
         },
+        // PR explicitly linked to a DIFFERENT workout must NOT match fitbod:w1 even on same day
+        {
+          id: 'pr:bench:other-workout',
+          exerciseName: 'Barbell Bench Press',
+          metricType: 'max_weight',
+          value: 100,
+          unit: 'kg',
+          achievedAt: '2026-12-18T11:00:00.000Z',
+          workoutId: 'fitbod:w-other',
+          rawJson: '{}',
+          updatedAt: FIXED_NOW,
+        },
+        // Non-kg max_volume_set PR must NOT match kg set volume even if numerically equal
+        {
+          id: 'pr:bench:non-kg-vol',
+          exerciseName: 'Barbell Bench Press',
+          metricType: 'max_volume_set',
+          value: 400,
+          unit: 'lb',
+          achievedAt: '2026-12-18T10:30:00.000Z',
+          workoutId: 'fitbod:w1',
+          rawJson: '{}',
+          updatedAt: FIXED_NOW,
+        },
       ])
       .run();
 
@@ -237,10 +267,8 @@ describe('workouts, activities, personal records, and biometrics API routes', ()
     const feedRes = await app.request('/api/workouts-activities?range=7D');
     expect(feedRes.status).toBe(200);
     const feed = (await feedRes.json()) as UnifiedFeedResponse;
-    expect(feed.items).toHaveLength(1);
-    expect(feed.items[0]?.id).toBe('fitbod:w1');
-    expect(feed.items[0]?.prCount).toBe(4);
-    expect(feed.items[0]?.duplicateCount).toBe(1);
+    expect(feed.items.find((i) => i.id === 'fitbod:w1')?.prCount).toBe(5);
+    expect(feed.items.find((i) => i.id === 'fitbod:w1')?.duplicateCount).toBe(1);
 
     // Test both /detail?id=... and /:id routes
     const detailQueryRes = await app.request('/api/workouts/detail?id=fitbod%3Aw1');
@@ -253,11 +281,12 @@ describe('workouts, activities, personal records, and biometrics API routes', ()
     expect(detailViaParam).toEqual(detail);
 
     expect(detail.workout.id).toBe('fitbod:w1');
-    expect(detail.workout.prCount).toBe(4);
+    expect(detail.workout.prCount).toBe(5);
     expect(detail.workout.duplicateCount).toBe(1);
     expect(detail.exerciseCount).toBe(3);
     expect(detail.setsCount).toBe(4);
-    expect(detail.prs).toHaveLength(4);
+    expect(detail.prs).toHaveLength(5);
+    expect(detail.prs.some((p) => p.id === 'pr:bench:other-workout')).toBe(false);
 
     // Exercise ordering preserves first-appearance setOrder
     expect(detail.exercises.map((e) => e.exerciseName)).toEqual([
@@ -270,7 +299,7 @@ describe('workouts, activities, personal records, and biometrics API routes', ()
     expect(bench.muscleGroup).toBe('Chest');
     expect(bench.setsCount).toBe(2);
     expect(bench.totalVolumeKg).toBe(900);
-    expect(bench.prs).toHaveLength(2);
+    expect(bench.prs).toHaveLength(3);
     expect(bench.sets[0]?.volumeKg).toBe(400);
     expect(bench.sets[0]?.isPr).toBe(false);
     expect(bench.sets[1]?.volumeKg).toBe(500);

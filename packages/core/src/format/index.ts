@@ -2,6 +2,7 @@ import type { TimeRange, UnitSystem } from '../types/index.js';
 
 const KG_TO_LB = 2.2046226218;
 const METERS_TO_MILES = 0.000621371192;
+const METERS_TO_FEET = 3.280839895;
 
 export function kgToLb(kg: number): number {
   return kg * KG_TO_LB;
@@ -260,3 +261,11 @@ export function formatShortDateTime(iso: string): string {
   const minutes = String(dt.getUTCMinutes()).padStart(2, '0');
   return `${month} ${day}, ${year} · ${hour12}:${minutes} ${meridiem}`;
 }
+
+export function formatElevation(elevationGainM: number, units: UnitSystem): string {
+  if (units === 'imperial') {
+    return `${formatCount(elevationGainM * METERS_TO_FEET)} ft`;
+  }
+  return `${formatCount(elevationGainM)} m`;
+}
+

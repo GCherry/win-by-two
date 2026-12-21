@@ -113,6 +113,7 @@ export function FeedRow({
               <button
                 type="button"
                 aria-expanded={dedupOpen}
+                aria-label={`Overlap · ${item.duplicateCount} for ${item.name}`}
                 onClick={onToggleDedup}
                 className="min-h-7 px-2.5 py-0.5 rounded-full border border-line-strong bg-surface text-ink text-[11px] font-semibold inline-flex items-center gap-1 transition hover:bg-surface-2 num"
               >
@@ -124,6 +125,7 @@ export function FeedRow({
               <button
                 type="button"
                 aria-expanded={dedupOpen}
+                aria-label={`Kept both for ${item.name}`}
                 onClick={onToggleDedup}
                 className="min-h-7 px-2.5 py-0.5 rounded-full border border-line bg-ok-soft text-ok text-[11px] font-semibold inline-flex items-center gap-1 transition hover:opacity-90"
               >
@@ -135,6 +137,7 @@ export function FeedRow({
               <button
                 type="button"
                 aria-expanded={dedupOpen}
+                aria-label={`Override for ${item.name}`}
                 onClick={onToggleDedup}
                 className="min-h-7 px-2.5 py-0.5 rounded-full border border-line-strong bg-surface text-muted text-[11px] font-semibold inline-flex items-center gap-1 transition hover:text-ink"
               >

@@ -474,12 +474,12 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     await expect(page.getByText('Workout · Fitbod')).toBeVisible();
 
     // Expand Workout drill-down
-    await page.getByRole('button', { name: /Push Day/i }).click();
+    await page.getByRole('button', { name: /^Workout · Fitbod.*Push Day/i }).click();
     await expect(page.getByText('Barbell Bench Press')).toBeVisible();
     await expect(page.getByText('5 × 220.5 lb')).toBeVisible();
 
     // Open dedup controls
-    await page.getByRole('button', { name: 'Overlap · 1' }).click();
+    await page.getByRole('button', { name: 'Overlap · 1 for Push Day' }).click();
     await expect(page.getByRole('button', { name: 'Prefer Google Health' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Keep both' })).toBeVisible();
 

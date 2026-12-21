@@ -297,7 +297,7 @@ function createFeedHarness(options?: {
         counts: {
           totalRaw: items.length + 1,
           totalDeduplicated: items.length,
-          hiddenDuplicates: includeDuplicates ? 0 : 1,
+          hiddenDuplicates: 1,
           workouts: result.filter((i) => i.kind === 'workout').length,
           activities: result.filter((i) => i.kind === 'activity').length,
         },
@@ -405,7 +405,7 @@ describe('Workouts & Biometrics Feed', () => {
     ).toBe(false);
 
     // Click to expand Fitbod Workout drill-down
-    fireEvent.click(screen.getByRole('button', { name: /Upper Body Strength/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Workout · Fitbod.*Upper Body Strength/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Barbell Bench Press')).toBeInTheDocument();
@@ -472,7 +472,9 @@ describe('Workouts & Biometrics Feed', () => {
       </AppProviders>,
     );
 
-    const overlapBtn = await screen.findByRole('button', { name: 'Overlap · 1' });
+    const overlapBtn = await screen.findByRole('button', {
+      name: 'Overlap · 1 for Upper Body Strength',
+    });
     fireEvent.click(overlapBtn);
 
     const preferGoogleBtn = await screen.findByRole('button', { name: 'Prefer Google Health' });
@@ -495,7 +497,9 @@ describe('Workouts & Biometrics Feed', () => {
     // Keep both transitions badge to "Kept both" with inline switch-back and Reset to default
     fireEvent.click(screen.getByRole('button', { name: 'Keep both' }));
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Kept both' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Kept both for Upper Body Strength' }),
+      ).toBeInTheDocument();
     });
 
     expect(screen.getByRole('button', { name: 'Prefer Fitbod' })).toBeInTheDocument();
@@ -509,7 +513,9 @@ describe('Workouts & Biometrics Feed', () => {
       );
     });
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Overlap · 1' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Overlap · 1 for Upper Body Strength' }),
+      ).toBeInTheDocument();
     });
   });
 
@@ -562,7 +568,9 @@ describe('Workouts & Biometrics Feed', () => {
       </AppProviders>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Overlap · 1' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Overlap · 1 for Outdoor Cycling (Primary)' }),
+    );
 
     expect(screen.queryByRole('button', { name: 'Prefer Fitbod' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Prefer this record' })).toBeInTheDocument();
@@ -592,7 +600,9 @@ describe('Workouts & Biometrics Feed', () => {
       </AppProviders>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Overlap · 1' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Overlap · 1 for Upper Body Strength' }),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Prefer Google Health' }));
 
     await waitFor(() => {
@@ -616,6 +626,10 @@ describe('Workouts & Biometrics Feed', () => {
     await waitFor(() => {
       expect(screen.getByText('Weightlifting Duplicate')).toBeInTheDocument();
     });
+    expect(screen.getByRole('button', { name: 'Hide duplicates (1)' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(screen.getByText('Duplicate')).toBeInTheDocument();
 
     // Filter to Fitbod only
@@ -724,4 +738,157 @@ describe('Workouts & Biometrics Feed', () => {
     fireEvent.click(viewAllBtn);
     expect(onViewAll).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps PR History select synced when selected exercise is absent in the active range', async () => {
+    const queryClient = createTestQueryClient();
+    const fetchMock = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://127.0.0.1:8765');
+      if (url.pathname === '/api/settings') {
+        return new Response(
+          JSON.stringify({
+            unitSystem: 'imperial',
+            themePalette: 'mint-gold-black',
+            themeMode: 'dark',
+            timeRange: '7D',
+            targets: {
+              workoutsPerWeek: 4,
+              dailySteps: 10000,
+              weeklyAzm: 150,
+              sleepSec: 28800,
+              weightKg: null,
+              bodyFatPct: null,
+              dailyCaloriesKcal: null,
+            },
+            updatedAt: '2026-12-19T12:00:00.000Z',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.pathname === '/api/personal-records') {
+        const exercise = url.searchParams.get('exercise');
+        if (!exercise) {
+          return new Response(
+            JSON.stringify({
+              range: '7D',
+              exercise: null,
+              totalCount: 1,
+              exercises: ['Overhead Press'],
+              records: [
+                {
+                  id: 'pr-ohp',
+                  exerciseName: 'Overhead Press',
+                  metricType: 'max_weight',
+                  value: 60,
+                  unit: 'kg',
+                  achievedAt: '2026-12-18T12:00:00.000Z',
+                  workoutId: null,
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        // Simulate time-range change where selected exercise no longer appears in exercises list
+        return new Response(
+          JSON.stringify({
+            range: '7D',
+            exercise,
+            totalCount: 0,
+            exercises: ['Barbell Bench Press'],
+            records: [],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          includeDuplicates: false,
+          items: [],
+          counts: { totalRaw: 0, totalDeduplicated: 0, hiddenDuplicates: 0, workouts: 0, activities: 0 },
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AppProviders queryClient={queryClient}>
+        <WorkoutsBiometricsView />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'PR History' }));
+    await waitFor(() => {
+      expect(screen.getByRole('cell', { name: 'Overhead Press' })).toBeInTheDocument();
+    });
+
+    const select = screen.getByLabelText('Exercise') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'Overhead Press' } });
+
+    await waitFor(() => {
+      expect(screen.getByText('No personal records for Overhead Press in Last 7 Days.')).toBeInTheDocument();
+    });
+    expect(select.value).toBe('Overhead Press');
+    expect(screen.getByRole('option', { name: 'Overhead Press' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all exercises' }));
+    await waitFor(() => {
+      expect(select.value).toBe('');
+    });
+  });
+
+  it('shows Showing N of M in compact mode when truncated by limit=5', async () => {
+    const queryClient = createTestQueryClient();
+    const baseWorkout = buildFeedItems()[0]!;
+    const fiveItems = Array.from({ length: 5 }, (_, idx) => ({
+      ...baseWorkout,
+      id: `fitbod:w-${idx}`,
+      name: `Workout ${idx + 1}`,
+    }));
+    const fetchMock = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://127.0.0.1:8765');
+      if (url.pathname === '/api/settings') {
+        return new Response(
+          JSON.stringify({
+            unitSystem: 'imperial',
+            themePalette: 'mint-gold-black',
+            themeMode: 'dark',
+            timeRange: '7D',
+            targets: {
+              workoutsPerWeek: 4,
+              dailySteps: 10000,
+              weeklyAzm: 150,
+              sleepSec: 28800,
+              weightKg: null,
+              bodyFatPct: null,
+              dailyCaloriesKcal: null,
+            },
+            updatedAt: '2026-12-19T12:00:00.000Z',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          includeDuplicates: false,
+          items: fiveItems,
+          counts: { totalRaw: 12, totalDeduplicated: 12, hiddenDuplicates: 0, workouts: 5, activities: 0 },
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AppProviders queryClient={queryClient}>
+        <ActivityFeedList variant="compact" onViewAll={vi.fn()} />
+      </AppProviders>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Last 7 Days · Showing 5 of 12')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /View all \(12\)/i })).toBeInTheDocument();
+  });
 });
+

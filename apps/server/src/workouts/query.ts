@@ -173,8 +173,7 @@ function matchPrMetricsForSet(
       matched.add(pr.metricType);
     } else if (
       metric === 'max_volume_set' &&
-      unit !== 'lb' &&
-      unit !== 'lbs' &&
+      isKg &&
       set.volumeKg !== null &&
       Math.abs(set.volumeKg - pr.value) <= 0.5
     ) {
