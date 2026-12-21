@@ -2,6 +2,14 @@ import { kgToDisplayVolume } from '../format/index.js';
 import type {
   AppSettings,
   BaselineRangeStatus,
+  BenchmarkQuestionChip,
+  ConversationContextMessage,
+  ConversationContextWindow,
+  ConversationDetail,
+  ConversationMessage,
+  ConversationMessageProvenance,
+  ConversationSourceProvenance,
+  DataSourceId,
   DualWavePoint,
   ThemeMode,
   ThemePalette,
@@ -296,4 +304,187 @@ export function shiftMonthIso(monthIso: string, deltaMonths: number): string {
   const monthIndex = Number(match[2]) - 1;
   const shifted = new Date(Date.UTC(year, monthIndex + deltaMonths, 1));
   return getCurrentMonthIso(shifted);
+}
+
+export const CONVERSATION_CONTEXT_WINDOW_SIZE = 10;
+
+export const ASK_WB2_BENCHMARK_QUESTIONS: readonly BenchmarkQuestionChip[] = [
+  {
+    id: 'recent-training-prs',
+    label: 'Recent workouts & PRs',
+    prompt:
+      'Summarize my Fitbod workouts, total lifting volume, top exercises, and personal records over the last 7 days.',
+    queryHint: 'recent-training',
+  },
+  {
+    id: 'muscle-balance-gaps',
+    label: 'Under-hit muscle groups',
+    prompt:
+      'Which muscle groups are under-hit (< 60% of my top group) in my recent training, and what is my current strength score?',
+    queryHint: 'muscle-balance',
+  },
+  {
+    id: 'recovery-baselines',
+    label: 'Sleep, HRV & RHR vs baseline',
+    prompt:
+      'How do my recent sleep duration, HRV, and resting heart rate compare against my personal 30-day baseline ranges?',
+    queryHint: 'recovery',
+  },
+  {
+    id: 'activity-balance-dedup',
+    label: 'Lifting vs cardio balance',
+    prompt:
+      'Compare my Fitbod strength workouts against my Google Health cardio activities, daily steps, and active zone minutes (deduplicated) over the last 30 days.',
+    queryHint: 'activity-balance',
+  },
+  {
+    id: 'body-composition-trends',
+    label: 'Weight, body fat & calories',
+    prompt:
+      'Show my weight, body fat %, and daily calorie trends over the last 90 days compared with my configured targets.',
+    queryHint: 'body-trends',
+  },
+  {
+    id: 'weekly-monthly-rollup',
+    label: 'Weekly & monthly progress',
+    prompt:
+      'Give me a weekly progress rollup across workouts, volume, cardio activities, steps, sleep, HRV, and weight for the last 90 days.',
+    queryHint: 'rollup',
+  },
+];
+
+export function compactConversationProvenance(
+  metadata: ConversationMessageProvenance | null | undefined,
+): ConversationMessageProvenance | null {
+  if (!metadata) {
+    return null;
+  }
+
+  const compact: ConversationMessageProvenance = {};
+
+  if (metadata.queries && metadata.queries.length > 0) {
+    compact.queries = [...metadata.queries];
+  }
+  if (metadata.windowRange !== undefined) {
+    compact.windowRange = metadata.windowRange;
+  }
+  if (metadata.from !== undefined && metadata.from !== null && metadata.from !== '') {
+    compact.from = metadata.from;
+  }
+  if (metadata.to !== undefined && metadata.to !== null && metadata.to !== '') {
+    compact.to = metadata.to;
+  }
+  if (metadata.sources) {
+    const cleanSources: Partial<Record<DataSourceId, ConversationSourceProvenance>> = {};
+    for (const key of ['fitbod', 'google-health'] as const) {
+      const entry = metadata.sources[key];
+      if (entry) {
+        cleanSources[key] = {
+          state: entry.state,
+          lastSyncedAt: entry.lastSyncedAt ?? null,
+          ...(entry.freshnessLabel ? { freshnessLabel: entry.freshnessLabel } : {}),
+        };
+      }
+    }
+    if (Object.keys(cleanSources).length > 0) {
+      compact.sources = cleanSources;
+    }
+  }
+  if (metadata.partialSource !== undefined) {
+    compact.partialSource = metadata.partialSource;
+  }
+  if (metadata.provider !== undefined && metadata.provider !== null && metadata.provider !== '') {
+    compact.provider = metadata.provider;
+  }
+  if (metadata.model !== undefined && metadata.model !== null && metadata.model !== '') {
+    compact.model = metadata.model;
+  }
+
+  return Object.keys(compact).length > 0 ? compact : null;
+}
+
+export function buildConversationContextWindow(
+  messages: readonly ConversationMessage[],
+  maxMessages = CONVERSATION_CONTEXT_WINDOW_SIZE,
+): ConversationContextWindow {
+  const safeMax =
+    Number.isFinite(maxMessages) && maxMessages >= 1
+      ? Math.floor(maxMessages)
+      : CONVERSATION_CONTEXT_WINDOW_SIZE;
+  const totalMessages = messages.length;
+  const sliceStart = Math.max(0, totalMessages - safeMax);
+  const sliced = messages.slice(sliceStart);
+
+  const contextMessages: ConversationContextMessage[] = sliced.map((msg) => ({
+    id: msg.id,
+    role: msg.role,
+    content: msg.content,
+    metadata: compactConversationProvenance(msg.metadata),
+    createdAt: msg.createdAt,
+  }));
+
+  return {
+    maxMessages: safeMax,
+    totalMessages,
+    truncatedCount: sliceStart,
+    messages: contextMessages,
+  };
+}
+
+function formatProvenanceLine(metadata: ConversationMessageProvenance): string | null {
+  const parts: string[] = [];
+  if (metadata.queries && metadata.queries.length > 0) {
+    parts.push(`queries: ${metadata.queries.join(', ')}`);
+  }
+  if (metadata.windowRange) {
+    parts.push(`range: ${metadata.windowRange}`);
+  }
+  if (metadata.from || metadata.to) {
+    parts.push(`window: ${metadata.from ?? '…'} to ${metadata.to ?? '…'}`);
+  }
+  if (metadata.sources) {
+    const srcParts: string[] = [];
+    for (const key of ['fitbod', 'google-health'] as const) {
+      const s = metadata.sources[key];
+      if (s) {
+        srcParts.push(`${key}=${s.state}${s.freshnessLabel ? ` (${s.freshnessLabel})` : ''}`);
+      }
+    }
+    if (srcParts.length > 0) {
+      parts.push(`sources: ${srcParts.join(', ')}`);
+    }
+  }
+  if (metadata.provider || metadata.model) {
+    parts.push(
+      `provider: ${[metadata.provider, metadata.model].filter(Boolean).join(' / ')}`,
+    );
+  }
+  if (parts.length === 0) {
+    return null;
+  }
+  return `*Data used: ${parts.join(' · ')}*`;
+}
+
+export function formatConversationAsMarkdown(conversation: ConversationDetail): string {
+  const lines: string[] = [
+    `# ${conversation.title}`,
+    '',
+    `- **Created:** ${conversation.createdAt}`,
+    `- **Updated:** ${conversation.updatedAt}`,
+    `- **Messages:** ${conversation.messages.length}`,
+  ];
+
+  for (const msg of conversation.messages) {
+    const heading = msg.role === 'user' ? '### You' : '### Ask WB2';
+    lines.push('', heading, '', msg.content);
+    const compact = compactConversationProvenance(msg.metadata);
+    if (compact) {
+      const provenance = formatProvenanceLine(compact);
+      if (provenance) {
+        lines.push('', provenance);
+      }
+    }
+  }
+
+  return lines.join('\n');
 }

@@ -141,6 +141,89 @@ export interface Conversation {
   updatedAt: string;
 }
 
+export type ConversationRole = 'user' | 'assistant';
+
+export interface ConversationSourceProvenance {
+  state: SyncConnectionState;
+  lastSyncedAt: string | null;
+  freshnessLabel?: string;
+}
+
+export interface ConversationMessageProvenance {
+  queries?: QueryName[];
+  windowRange?: TimeRange;
+  from?: string | null;
+  to?: string | null;
+  sources?: Partial<Record<DataSourceId, ConversationSourceProvenance>>;
+  partialSource?: boolean;
+  provider?: string | null;
+  model?: string | null;
+}
+
+export interface ConversationMessage {
+  id: string;
+  conversationId: string;
+  role: ConversationRole;
+  content: string;
+  metadata: ConversationMessageProvenance | null;
+  createdAt: string;
+}
+
+export interface ConversationSummary extends Conversation {
+  messageCount: number;
+  lastMessagePreview: string | null;
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: ConversationMessage[];
+}
+
+export interface ConversationContextMessage {
+  id: string;
+  role: ConversationRole;
+  content: string;
+  metadata: ConversationMessageProvenance | null;
+  createdAt: string;
+}
+
+export interface ConversationContextWindow {
+  maxMessages: number;
+  totalMessages: number;
+  truncatedCount: number;
+  messages: ConversationContextMessage[];
+}
+
+export interface AppendConversationMessageInput {
+  role: ConversationRole;
+  content: string;
+  metadata?: ConversationMessageProvenance | null;
+}
+
+export interface CreateConversationInput {
+  title?: string;
+  initialMessage?: AppendConversationMessageInput;
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+}
+
+export interface DeleteConversationResponse {
+  deleted: true;
+  id: string;
+}
+
+export interface ClearConversationsResponse {
+  deletedCount: number;
+}
+
+export interface BenchmarkQuestionChip {
+  id: string;
+  label: string;
+  prompt: string;
+  queryHint: QueryName;
+}
+
 export interface UserTargets {
   workoutsPerWeek: number | null;
   dailySteps: number | null;

@@ -1,14 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createWb2Client, Wb2ApiError } from '../api/index.js';
 import {
+  ASK_WB2_BENCHMARK_QUESTIONS,
   BASELINE_MIN_SAMPLES,
+  buildConversationContextWindow,
+  compactConversationProvenance,
   computePercentileRange,
   computeTargetRingProgress,
+  CONVERSATION_CONTEXT_WINDOW_SIZE,
   DEFAULT_THEME_MODE,
   DEFAULT_THEME_PALETTE,
   DEFAULT_TIME_RANGE,
   DEFAULT_USER_TARGETS,
   evaluateBaselineStatus,
+  formatConversationAsMarkdown,
   formatSyncFreshness,
   getCurrentMonthIso,
   getDefaultAppSettings,
@@ -474,6 +479,134 @@ describe('@wb2/core dashboard formatters and domain math', () => {
     expect(shiftMonthIso('2026-12', 1)).toBe('2027-01');
     expect(shiftMonthIso('2026-01', -1)).toBe('2025-12');
     expect(shiftMonthIso('bad', 1)).toBe('bad');
+  });
+
+  it('provides 6 benchmark questions, 10-message context window slicing, and Markdown export', () => {
+    expect(CONVERSATION_CONTEXT_WINDOW_SIZE).toBe(10);
+    expect(ASK_WB2_BENCHMARK_QUESTIONS).toHaveLength(6);
+    for (const chip of ASK_WB2_BENCHMARK_QUESTIONS) {
+      expect(chip.label.trim().length).toBeGreaterThan(0);
+      expect(chip.prompt.trim().length).toBeGreaterThan(0);
+    }
+
+    expect(compactConversationProvenance(null)).toBeNull();
+    expect(compactConversationProvenance({})).toBeNull();
+    expect(
+      compactConversationProvenance({
+        queries: ['recent-training'],
+        windowRange: '7D',
+        from: '',
+        sources: {
+          fitbod: { state: 'connected', lastSyncedAt: '2026-12-20T10:00:00.000Z' },
+        },
+        partialSource: false,
+      }),
+    ).toEqual({
+      queries: ['recent-training'],
+      windowRange: '7D',
+      sources: {
+        fitbod: { state: 'connected', lastSyncedAt: '2026-12-20T10:00:00.000Z' },
+      },
+      partialSource: false,
+    });
+
+    const twelveMessages = Array.from({ length: 12 }, (_, idx) => ({
+      id: `m-${idx + 1}`,
+      conversationId: 'conv-1',
+      role: (idx % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `Message ${idx + 1}`,
+      metadata:
+        idx === 11
+          ? {
+              queries: ['recovery' as const],
+              windowRange: '30D' as const,
+              partialSource: true,
+              sources: {
+                'google-health': {
+                  state: 'connected' as const,
+                  lastSyncedAt: '2026-12-20T12:00:00.000Z',
+                  freshnessLabel: '1h ago',
+                },
+              },
+            }
+          : null,
+      createdAt: `2026-12-20T12:${String(idx).padStart(2, '0')}:00.000Z`,
+    }));
+
+    const window = buildConversationContextWindow(twelveMessages);
+    expect(window.maxMessages).toBe(10);
+    expect(window.totalMessages).toBe(12);
+    expect(window.truncatedCount).toBe(2);
+    expect(window.messages).toHaveLength(10);
+    expect(window.messages[0]?.id).toBe('m-3');
+    expect(window.messages[9]?.id).toBe('m-12');
+    expect(window.messages[9]?.metadata?.queries).toEqual(['recovery']);
+
+    const emptyWindow = buildConversationContextWindow([]);
+    expect(emptyWindow.totalMessages).toBe(0);
+    expect(emptyWindow.truncatedCount).toBe(0);
+    expect(emptyWindow.messages).toEqual([]);
+
+    const md = formatConversationAsMarkdown({
+      id: 'conv-1',
+      title: 'Recovery check',
+      createdAt: '2026-12-20T12:00:00.000Z',
+      updatedAt: '2026-12-20T12:11:00.000Z',
+      messages: [twelveMessages[0]!, twelveMessages[11]!],
+    });
+    expect(md).toContain('# Recovery check');
+    expect(md).toContain('### You');
+    expect(md).toContain('### Ask WB2');
+    expect(md).toContain('*Data used: queries: recovery · range: 30D');
+  });
+
+  it('calls conversation endpoints via Wb2Client and builds conversation query keys', async () => {
+    const listPayload = { conversations: [] };
+    const detailPayload = {
+      id: 'c-1',
+      title: 'Test Thread',
+      createdAt: '2026-12-20T10:00:00.000Z',
+      updatedAt: '2026-12-20T10:00:00.000Z',
+      messages: [],
+    };
+    const msgPayload = {
+      id: 'm-1',
+      conversationId: 'c-1',
+      role: 'user',
+      content: 'How was my sleep?',
+      metadata: null,
+      createdAt: '2026-12-20T10:01:00.000Z',
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(listPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(detailPayload), { status: 201 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(detailPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(msgPayload), { status: 201 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ deleted: true, id: 'c-1' }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ deletedCount: 2 }), { status: 200 }),
+      );
+
+    const client = createWb2Client({ baseUrl: '', fetch: fetchMock });
+    expect((await client.listConversations()).conversations).toEqual([]);
+    expect((await client.createConversation({ title: 'Test Thread' })).id).toBe('c-1');
+    expect((await client.getConversation('c-1')).title).toBe('Test Thread');
+    expect(
+      (
+        await client.appendConversationMessage('c-1', {
+          role: 'user',
+          content: 'How was my sleep?',
+        })
+      ).id,
+    ).toBe('m-1');
+    expect((await client.deleteConversation('c-1')).deleted).toBe(true);
+    expect((await client.clearConversations()).deletedCount).toBe(2);
+
+    expect(wb2Keys.conversations()).toEqual(['wb2', 'conversations']);
+    expect(wb2Keys.conversation('c-1')).toEqual(['wb2', 'conversations', 'c-1']);
   });
 });
 

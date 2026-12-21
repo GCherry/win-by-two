@@ -9,6 +9,7 @@ import { dashboardQueryOptions } from '@wb2/core/hooks';
 import { Settings } from 'lucide-react';
 import { useState } from 'react';
 import { useShellPreferences, wb2Client } from '../../app/providers.js';
+import { AskWb2RightRailWidget } from '../ask-wb2/components/AskWb2RightRailWidget.js';
 import { AttendanceCalendar } from './components/AttendanceCalendar.js';
 import { DailyTargetsGrid } from './components/DailyTargetsGrid.js';
 import { DualWaveChart } from './components/DualWaveChart.js';
@@ -155,6 +156,7 @@ export function DashboardView() {
 
             {/* Right Rail (4 columns) */}
             <aside aria-label="Training calendar and muscle balance" className="xl:col-span-4 space-y-5 min-w-0">
+              <AskWb2RightRailWidget />
               <AttendanceCalendar
                 attendance={data.attendance}
                 onPrevMonth={() => setCalendarMonth((m) => shiftMonthIso(m, -1))}

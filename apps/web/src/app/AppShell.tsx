@@ -24,6 +24,8 @@ import {
   Sun,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { AskWb2View } from '../features/ask-wb2/AskWb2View.js';
+import { AskWb2Drawer } from '../features/ask-wb2/components/AskWb2Drawer.js';
 import { DashboardView } from '../features/dashboard/DashboardView.js';
 import { SettingsView } from '../features/settings/SettingsView.js';
 import { ReconnectBanner } from '../features/sync/ReconnectBanner.js';
@@ -388,6 +390,8 @@ export function AppShell() {
         <main id="main-content" tabIndex={-1} className="flex-1 p-6 space-y-6">
           {activeNav === 'dashboard' ? (
             <DashboardView />
+          ) : activeNav === 'ask-wb2' ? (
+            <AskWb2View />
           ) : activeNav === 'settings' ? (
             <SettingsView />
           ) : (
@@ -421,6 +425,8 @@ export function AppShell() {
           )}
         </main>
       </div>
+
+      <AskWb2Drawer />
     </div>
   );
 }
