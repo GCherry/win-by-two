@@ -156,28 +156,45 @@ Removed 418 lines of duplicated/cross-coupled server code across 16 modified fil
 
 ### Phase 4: Verify, Review, Archive Plan & Open Ready PR
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Coordinator (Engineering) — Dec 21, 2026 07:05:35 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Release) — Dec 21, 2026 07:16:13 PM PST
 
-- [ ] Run full monorepo `pnpm lint`, `pnpm typecheck`, `pnpm build`, and `pnpm test`.
-- [ ] Commit implementation + plan write-back and run fresh read-only two-axis `code-review` (`L2`) at pinned `HEAD` SHA.
-- [ ] Complete Planner `Acceptance Check` (`T4`) against every plan checkbox and Issue `#59` acceptance criterion.
-- [ ] Fill **Final Recap** and **Deployment Plan**, archive plan to `plans/archive/server-oauth-parity-and-415-guard.md`, push branch, verify remote SHA, open PR with `Closes #59`, sync Issue `#59` checkboxes, and stop at human merge gate.
+- [x] Run full monorepo `pnpm lint`, `pnpm typecheck`, `pnpm build`, and `pnpm test`.
+- [x] Commit implementation + plan write-back (`27c4c2d`) and run fresh read-only two-axis `code-review` (`L2`) — Round 1 caught 1 blocking Spec coverage gap (`security-contracts.test.ts` string body auto-setting `text/plain;charset=UTF-8`), fixed in `d4577cb`; Round 2 returned `Standards: PASS`, `Spec: PASS`, `Overall: PASS` (`0` blocking findings).
+- [x] Complete Planner `Acceptance Check` (`T4`) against every plan checkbox and Issue `#59` acceptance criterion (`3/3` met).
+- [x] Fill **Final Recap** and **Deployment Plan**, archive plan to `plans/archive/server-oauth-parity-and-415-guard.md`, push branch, verify remote SHA, open PR with `Closes #59`, sync Issue `#59` checkboxes, and stop at human merge gate.
 
 #### Verification Plan
 
-- `pnpm lint && pnpm typecheck && pnpm build && pnpm test` exits `0`.
-- Independent read-only review reports `0` blocking findings on both **Standards** and **Spec**.
-- `git ls-remote origin fix/server-oauth-parity-and-415` matches `git rev-parse HEAD` and PR `head.sha`.
+- `pnpm lint && pnpm typecheck && pnpm build && pnpm test` → **exit `0`** (`@wb2/core`: 1/1 file, 17/17 tests; `@wb2/server`: 17 passed / 1 skipped `fitbod.live.test.ts`, 73 passed / 1 skipped tests; `@wb2/web`: 5/5 files, 33/33 tests; total **123 passed, 1 skipped**).
+- Independent read-only review (`693e4a908cdc2d6f0e5108db2381f2f9`) Round 2 on `d4577cb` → **Standards: `PASS`**, **Spec: `PASS`**, **Overall: `PASS`** (`0` blocking findings, Narrowing Gate clean).
+- `git ls-remote origin fix/server-oauth-parity-and-415` matches `git rev-parse HEAD` and PR `head.sha` (verified on push in Release `Mode 1`).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed full monorepo verification, resolved Round 1's blocking Spec test gap plus symlink/sidecar/determinism polish in `d4577cb`, passed Round 2 read-only two-axis review (`PASS`/`PASS`), passed Planner `Acceptance Check` (`met` on all items), and archived this plan to `plans/archive/server-oauth-parity-and-415-guard.md` prior to opening the ready PR (`Risk: High` — stops at human merge gate).
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Delivered:**
+  - Extracted 5 shared modules under `apps/server/src/shared/`: `env.ts`, `oauth-common.ts`, `sync-state.ts`, `http-errors.ts`, `sleep.ts`.
+  - Eliminated all cross-imports from `fitbod/` into `google/` (`0` matches via `rg`) and migrated `cli.ts`, `sync/orchestrator.ts`, and `app.ts` to `shared/`.
+  - Fixed `loadFitbodOAuthConfig` to load `.env` and `PORT` (with explicit env overriding `.env`).
+  - Updated `disconnectFitbod` to call discovered `revocationEndpoint` best-effort while preserving cached workouts.
+  - Added `createDbSingleFlight` (`WeakMap` lock) to `syncFitbod` and reused it in `syncGoogleHealth`.
+  - Removed dead `auth_uri`/`token_uri` JSON fields from `GoogleClientSecretFile` and validated Google `explicitConfig` URIs via `assertSafeOAuthEndpoint`.
+  - Hardened POSIX SQLite directory (`0o700`, skipping `os.tmpdir()` via `realpathSync`), DB file (`O_CREAT | O_APPEND | O_NOFOLLOW` + `0o600`), and `-wal`/`-shm` sidecars (`0o600`).
+  - Added centralized strict `415 Content-Type: application/json` middleware across all 12 mutating routes (including `PUT /api/settings` and omitted-`Content-Type` non-empty `Uint8Array` bodies), while preserving bodyless legitimate requests.
+  - Aligned `docs/integrations/fitbod-mcp.md` with `shared/`, `PORT` redirect note, discovered best-effort revocation, and single-flight sync locking.
+- **Red → Green Proof:**
+  - Red (before production edits): `8 failed / 3 passed` (0 import errors) across `security-contracts.test.ts` and `oauth-parity.test.ts`.
+  - Green (after fixes, `d4577cb`): `12/12` new contract/parity tests passing; **123 passed / 1 skipped** across `@wb2/core`, `@wb2/server`, and `@wb2/web`.
+- **Commits:** `27c4c2d` (implementation + Red/Green suites + Phases 1–3 write-back), `d4577cb` (Round 1 review fixes), archival commit on `fix/server-oauth-parity-and-415`.
+- **Out of Scope (tracked separately):** `#71` (`[::1]` bracketed IPv6 loopback in `isLoopbackHost`), `#72` (cross-process SQLite refresh-token lease), `#60`, `#61`.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Local-only server change (two-way door / revertable PR):** No DB schema migrations, no new dependencies, and no env-var breaking changes.
+- **Upgrade behavior:** On next server/CLI start on POSIX systems, `createDb` automatically tightens the DB parent directory (unless `os.tmpdir()`) to `0o700` and `wb2.sqlite` + `-wal`/`-shm` sidecars to `0o600`.
+- **Rollback:** Revert the PR merge commit on `main` and restart the local server.
+- **Release Gate:** `Risk: High` targeting `main` — awaits human review of CI and manual PR merge.
