@@ -15,6 +15,13 @@
       "when": 1797647726270,
       "tag": "0001_wonderful_vanisher",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797962092075,
+      "tag": "0002_premium_darwin",
+      "breakpoints": true
     }
   ]
 }

@@ -9,7 +9,7 @@ import { ConversationHistoryPanel } from './components/ConversationHistoryPanel.
 import { NoLlmPanel } from './components/NoLlmPanel.js';
 
 export function AskWb2View() {
-  const { setActiveConversationId } = useShellPreferences();
+  const { setActiveConversationId, startAskStream } = useShellPreferences();
   const queryClient = useQueryClient();
 
   const createFromChipMutation = useMutation({
@@ -39,14 +39,18 @@ export function AskWb2View() {
         <div className="space-y-0.5">
           <h1 className="display-type text-3xl text-ink">Ask WB2</h1>
           <p className="text-xs text-muted">
-            Cache-first fitness Q&amp;A prompts and local SQLite Conversation history.
+            Cache-first fitness Q&amp;A prompts, in-app streaming AI providers, and local SQLite
+            Conversation history.
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-5">
-          <NoLlmPanel onSavePrompt={handleSavePrompt} />
+          <NoLlmPanel
+            onSavePrompt={handleSavePrompt}
+            onAskPrompt={(prompt) => void startAskStream(prompt)}
+          />
         </div>
         <div className="xl:col-span-7">
           <ConversationHistoryPanel />

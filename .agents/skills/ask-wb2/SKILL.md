@@ -22,6 +22,7 @@ Answer the user's fitness and health questions by querying the local WB2 SQLite 
 |---|---|---|
 | Recent workouts, volume, top exercises, PRs | `pnpm wb2 query recent-training` | `--range 7D\|30D\|90D\|YTD\|All`, `--limit N`, `--include-duplicates` |
 | Neglected muscles, muscle balance, strength score | `pnpm wb2 query muscle-balance` | `--range 7D\|30D\|90D\|All`, `--window-key 4w\|52w` |
+| Per-exercise weight, volume, estimated 1RM progression, PRs | `pnpm wb2 query exercise-progress` | `--exercise "<name>"`, `--range 30D\|90D\|YTD\|All`, `--limit N`, `--include-duplicates` |
 | Sleep, HRV, RHR vs. personal baseline ranges | `pnpm wb2 query recovery` | `--range 7D\|30D\|90D`, `--baseline-days 90` |
 | Fitbod workouts vs. Google Health activities, steps, AZM | `pnpm wb2 query activity-balance` | `--range 7D\|30D\|90D`, `--include-duplicates` |
 | Weight, body fat %, daily calorie trends vs. targets | `pnpm wb2 query body-trends` | `--range 30D\|90D\|YTD\|All` |

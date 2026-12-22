@@ -19,6 +19,7 @@ import { Check, Moon, Save, Sun } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useShellPreferences } from '../../app/providers.js';
 import { DataSourcesPanel } from './DataSourcesPanel.js';
+import { LlmProviderPanel } from './LlmProviderPanel.js';
 
 interface TargetFormDraft {
   workoutsPerWeek: string;
@@ -375,6 +376,8 @@ export function SettingsView() {
       </section>
 
       <DataSourcesPanel />
+
+      <LlmProviderPanel />
 
       <section
         aria-labelledby="preferences-heading"

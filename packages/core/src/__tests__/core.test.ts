@@ -22,6 +22,7 @@ import {
   isRefreshTokenExpired,
   isRefreshTokenExpiringSoon,
   isSourceStale,
+  parseSseChunk,
   scaleWeeklyTarget,
   shapeDualWaveSeries,
   shiftMonthIso,
@@ -59,10 +60,15 @@ import {
 import {
   activityDetailQueryOptions,
   biometricsQueryOptions,
+  clearLlmApiKeyMutationOptions,
   dashboardQueryOptions,
   deleteDedupOverrideMutationOptions,
+  llmSettingsQueryOptions,
+  ollamaModelsQueryOptions,
   personalRecordsQueryOptions,
+  testLlmConnectionMutationOptions,
   unifiedFeedQueryOptions,
+  updateLlmSettingsMutationOptions,
   upsertDedupOverrideMutationOptions,
   wb2Keys,
   workoutDetailQueryOptions,
@@ -787,5 +793,137 @@ describe('@wb2/core workouts & biometrics formatters, API client, and hooks', ()
     });
     await deleteDedupOverrideMutationOptions(client).mutationFn('dedup-override:1');
     expect(fetchMock).toHaveBeenCalledTimes(9);
+  });
+});
+
+describe('@wb2/core Ask WB2 LLM provenance, SSE parser & client', () => {
+  it('compacts and formats snapshot-fallback mode and partial-source provenance', () => {
+    const compacted = compactConversationProvenance({
+      queries: ['exercise-progress', 'recovery'],
+      windowRange: '90D',
+      partialSource: true,
+      provider: 'ollama',
+      model: 'llama3.2',
+      mode: 'snapshot-fallback',
+      fallbackReason: '  model does not support tools  ',
+    });
+    expect(compacted).toEqual({
+      queries: ['exercise-progress', 'recovery'],
+      windowRange: '90D',
+      partialSource: true,
+      provider: 'ollama',
+      model: 'llama3.2',
+      mode: 'snapshot-fallback',
+      fallbackReason: 'model does not support tools',
+    });
+
+    const md = formatConversationAsMarkdown({
+      id: 'c-1',
+      title: 'Bench Check',
+      createdAt: '2026-12-22T10:00:00.000Z',
+      updatedAt: '2026-12-22T10:01:00.000Z',
+      messages: [
+        {
+          id: 'm-1',
+          conversationId: 'c-1',
+          role: 'assistant',
+          content: 'Bench is trending up.',
+          metadata: compacted,
+          createdAt: '2026-12-22T10:01:00.000Z',
+        },
+      ],
+    });
+    expect(md).toContain('exercise-progress');
+    expect(md).toContain('partial source');
+    expect(md).toContain('mode: snapshot-fallback (model does not support tools)');
+  });
+
+  it('parses split and multi-line SSE frames with CRLF boundaries', () => {
+    const first = parseSseChunk('event: delta\r\ndata: {"type":"delta",');
+    expect(first.events).toEqual([]);
+    const second = parseSseChunk(
+      '"text":"hi"}\r\n\r\n: keepalive\r\n\r\ndata: line1\r\ndata: line2\n\n',
+      first.buffer,
+    );
+    expect(second.buffer).toBe('');
+    expect(second.events).toEqual([
+      { event: 'delta', data: '{"type":"delta","text":"hi"}' },
+      { event: 'message', data: 'line1\nline2' },
+    ]);
+  });
+
+  it('calls LLM settings, Ollama discovery, connection test, and streaming SSE endpoints', async () => {
+    const encoder = new TextEncoder();
+    const sseChunks = [
+      encoder.encode('data: {"type":"start","conversationId":"c1","userMessageId":"u1","provider":"ollama","model":"qwen2.5","partialSource":false,"warnings":[]}\n\n'),
+      encoder.encode('data: {"type":"delta","text":"Hel"}\n\n'),
+      encoder.encode('data: {"type":"delta","text":"lo!"}\n\n'),
+    ];
+    let idx = 0;
+    const streamResponse = {
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+      body: {
+        getReader: () => ({
+          read: async () =>
+            idx < sseChunks.length
+              ? { done: false, value: sseChunks[idx++] }
+              : { done: true, value: undefined },
+        }),
+      },
+    };
+
+    const mockSettings = {
+      activeProvider: 'ollama' as const,
+      activeModel: 'qwen2.5',
+      ready: true,
+      notReadyReason: null,
+      allowLanHttp: false,
+      ollama: { baseUrl: 'http://localhost:11434', model: 'qwen2.5' },
+      gemini: { model: 'gemini-2.5-flash', key: { provider: 'gemini' as const, configured: false, source: 'none' as const, hasEnvKey: false, hasSavedKey: false } },
+      anthropic: { model: 'claude-sonnet-4-20250514', key: { provider: 'anthropic' as const, configured: false, source: 'none' as const, hasEnvKey: false, hasSavedKey: false } },
+      openai: { model: 'gpt-4o-mini', key: { provider: 'openai' as const, configured: false, source: 'none' as const, hasEnvKey: false, hasSavedKey: false } },
+      openaiCompatible: { baseUrl: '', model: '', key: { provider: 'openai-compatible' as const, configured: false, source: 'none' as const, hasEnvKey: false, hasSavedKey: false } },
+      updatedAt: '2026-12-22T10:00:00.000Z',
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(mockSettings), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(mockSettings), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(mockSettings), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ baseUrl: 'http://localhost:11434', reachable: true, models: [{ name: 'qwen2.5' }], error: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, provider: 'ollama', model: 'qwen2.5', latencyMs: 12, message: 'OK' }), { status: 200 }))
+      .mockResolvedValueOnce(streamResponse)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'API key missing' }), { status: 503 }));
+
+    const client = createWb2Client({ baseUrl: 'http://127.0.0.1:8765', fetch: fetchMock });
+
+    expect(llmSettingsQueryOptions(client).queryKey).toEqual(wb2Keys.llmSettings());
+    expect(ollamaModelsQueryOptions(client, { baseUrl: 'http://localhost:11434' }).queryKey).toEqual(
+      wb2Keys.ollamaModels('http://localhost:11434'),
+    );
+
+    await client.getLlmSettings();
+    await updateLlmSettingsMutationOptions(client).mutationFn({ activeProvider: 'ollama' });
+    await clearLlmApiKeyMutationOptions(client).mutationFn('gemini');
+    const models = await client.listOllamaModels({ baseUrl: 'http://localhost:11434' });
+    expect(models.models[0]?.name).toBe('qwen2.5');
+    const testRes = await testLlmConnectionMutationOptions(client).mutationFn({ provider: 'ollama' });
+    expect(testRes.ok).toBe(true);
+
+    const received: string[] = [];
+    await client.streamAsk(
+      { prompt: 'How is my bench?' },
+      {
+        onEvent: (ev) => {
+          if (ev.type === 'delta') received.push(ev.text);
+        },
+      },
+    );
+    expect(received.join('')).toBe('Hello!');
+
+    await expect(client.getLlmSettings()).rejects.toThrow('API key missing');
   });
 });

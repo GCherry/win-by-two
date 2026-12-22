@@ -1,6 +1,9 @@
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { createDb } from './db/client.js';
+import { loadDotEnvIntoProcessEnv } from './shared/env.js';
+
+loadDotEnvIntoProcessEnv();
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT ?? 8765);

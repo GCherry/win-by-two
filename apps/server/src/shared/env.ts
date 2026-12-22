@@ -54,6 +54,20 @@ export function loadMergedEnv(options?: LoadMergedEnvOptions): Record<string, st
   return merged;
 }
 
+export function loadDotEnvIntoProcessEnv(repoRoot = DEFAULT_REPO_ROOT): void {
+  const envPath = path.join(repoRoot, '.env');
+  if (!fs.existsSync(envPath)) {
+    return;
+  }
+  try {
+    process.loadEnvFile(envPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw err;
+    }
+  }
+}
+
 export function resolveServerPort(env: Record<string, string | undefined>): string {
   return env.PORT?.trim() || DEFAULT_SERVER_PORT;
 }

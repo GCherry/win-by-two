@@ -1,11 +1,15 @@
+import { useQuery } from '@tanstack/react-query';
+import { llmSettingsQueryOptions } from '@wb2/core/hooks';
 import { ArrowUpRight, X } from 'lucide-react';
 import { useEffect } from 'react';
-import { useShellPreferences } from '../../../app/providers.js';
+import { useShellPreferences, wb2Client } from '../../../app/providers.js';
 import { ConversationHistoryPanel } from './ConversationHistoryPanel.js';
 import { NoLlmPanel } from './NoLlmPanel.js';
 
 export function AskWb2Drawer() {
-  const { isAskDrawerOpen, closeAskDrawer, setActiveNav } = useShellPreferences();
+  const { isAskDrawerOpen, closeAskDrawer, setActiveNav, startAskStream } = useShellPreferences();
+  const llmQuery = useQuery(llmSettingsQueryOptions(wb2Client));
+  const isLlmReady = Boolean(llmQuery.data?.ready && llmQuery.data.activeProvider !== 'none');
 
   useEffect(() => {
     if (!isAskDrawerOpen) {
@@ -46,7 +50,9 @@ export function AskWb2Drawer() {
           <div>
             <h2 className="display-type text-2xl text-ink">Ask WB2</h2>
             <p className="text-xs text-muted">
-              No-LLM benchmark prompts &amp; local SQLite Conversation history
+              {isLlmReady
+                ? `Streaming via ${llmQuery.data?.activeProvider}${llmQuery.data?.activeModel ? ` (${llmQuery.data.activeModel})` : ''} with local SQLite provenance`
+                : 'No-LLM benchmark prompts & local SQLite Conversation history'}
             </p>
           </div>
 
@@ -71,7 +77,7 @@ export function AskWb2Drawer() {
         </header>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          <NoLlmPanel compact />
+          <NoLlmPanel compact onAskPrompt={(prompt) => void startAskStream(prompt)} />
           <ConversationHistoryPanel compact />
         </div>
       </aside>

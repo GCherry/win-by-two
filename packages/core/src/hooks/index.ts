@@ -2,11 +2,14 @@ import { queryOptions } from '@tanstack/react-query';
 import type { PersonalRecordsParams, UnifiedFeedParams, Wb2Client } from '../api/index.js';
 import type {
   AppendConversationMessageInput,
+  ByoLlmProviderId,
   CreateConversationInput,
   DataSourceId,
+  LlmProviderId,
   SyncTriggerMode,
   TimeRange,
   UpdateAppSettingsInput,
+  UpdateLlmSettingsInput,
   UpsertDedupOverrideInput,
 } from '../types/index.js';
 
@@ -44,6 +47,10 @@ export const wb2Keys = {
     ] as const,
   biometricsAll: () => [...wb2Keys.all, 'biometrics'] as const,
   biometrics: (range: TimeRange) => [...wb2Keys.biometricsAll(), range] as const,
+  llmSettings: () => [...wb2Keys.all, 'llm-settings'] as const,
+  ollamaModelsAll: () => [...wb2Keys.all, 'ollama-models'] as const,
+  ollamaModels: (baseUrl?: string) =>
+    [...wb2Keys.ollamaModelsAll(), baseUrl?.trim() || 'default'] as const,
 };
 
 export function healthQueryOptions(client: Wb2Client) {
@@ -224,5 +231,46 @@ export function deleteConversationMutationOptions(client: Wb2Client) {
 export function clearConversationsMutationOptions(client: Wb2Client) {
   return {
     mutationFn: () => client.clearConversations(),
+  };
+}
+
+export function llmSettingsQueryOptions(client: Wb2Client) {
+  return queryOptions({
+    queryKey: wb2Keys.llmSettings(),
+    queryFn: ({ signal }) => client.getLlmSettings({ signal }),
+    staleTime: 30_000,
+    retry: 0,
+  });
+}
+
+export function updateLlmSettingsMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (input: UpdateLlmSettingsInput) => client.updateLlmSettings(input),
+  };
+}
+
+export function clearLlmApiKeyMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (provider: ByoLlmProviderId) => client.clearLlmApiKey(provider),
+  };
+}
+
+export function ollamaModelsQueryOptions(
+  client: Wb2Client,
+  options?: { baseUrl?: string; enabled?: boolean },
+) {
+  const baseUrl = options?.baseUrl?.trim() || undefined;
+  return queryOptions({
+    queryKey: wb2Keys.ollamaModels(baseUrl),
+    queryFn: ({ signal }) => client.listOllamaModels({ baseUrl, signal }),
+    enabled: options?.enabled ?? false,
+    staleTime: 15_000,
+    retry: 0,
+  });
+}
+
+export function testLlmConnectionMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (input?: { provider?: LlmProviderId }) => client.testLlmConnection(input),
   };
 }

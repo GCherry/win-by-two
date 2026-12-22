@@ -176,3 +176,20 @@ export const appSettings = sqliteTable('app_settings', {
   targetDailyCaloriesKcal: integer('target_daily_calories_kcal'),
   updatedAt: text('updated_at').notNull(),
 });
+
+export const llmSettings = sqliteTable('llm_settings', {
+  id: integer('id').primaryKey(),
+  activeProvider: text('active_provider').notNull().default('none'),
+  ollamaBaseUrl: text('ollama_base_url').notNull().default('http://localhost:11434'),
+  ollamaModel: text('ollama_model').notNull().default(''),
+  geminiModel: text('gemini_model').notNull().default('gemini-2.5-flash'),
+  anthropicModel: text('anthropic_model').notNull().default('claude-sonnet-4-20250514'),
+  openaiModel: text('openai_model').notNull().default('gpt-4o-mini'),
+  openaiCompatibleBaseUrl: text('openai_compatible_base_url').notNull().default(''),
+  openaiCompatibleModel: text('openai_compatible_model').notNull().default(''),
+  geminiApiKey: text('gemini_api_key'),
+  anthropicApiKey: text('anthropic_api_key'),
+  openaiApiKey: text('openai_api_key'),
+  openaiCompatibleApiKey: text('openai_compatible_api_key'),
+  updatedAt: text('updated_at').notNull(),
+});

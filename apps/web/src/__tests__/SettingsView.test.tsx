@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getDefaultAppSettings } from '@wb2/core/domain';
-import type { AppSettings, UpdateAppSettingsInput } from '@wb2/core/types';
+import type { AppSettings, LlmSettingsResponse, UpdateAppSettingsInput } from '@wb2/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../app/AppShell.js';
 import { AppProviders, createTestQueryClient } from '../app/providers.js';
@@ -414,5 +414,214 @@ describe('SettingsView', () => {
       'href',
       '/auth/fitbod/start?returnTo=/',
     );
+  });
+
+  it('discovers Ollama models, saves write-only BYO keys with privacy notice, clears key, and tests connection', async () => {
+    let llmState: LlmSettingsResponse = {
+      activeProvider: 'none',
+      activeModel: null,
+      ready: false,
+      notReadyReason: 'No in-app LLM provider selected.',
+      allowLanHttp: false,
+      ollama: { baseUrl: 'http://localhost:11434', model: '' },
+      gemini: {
+        model: 'gemini-2.5-flash',
+        key: {
+          provider: 'gemini',
+          configured: false,
+          source: 'none',
+          hasEnvKey: false,
+          hasSavedKey: false,
+        },
+      },
+      anthropic: {
+        model: 'claude-sonnet-4-20250514',
+        key: {
+          provider: 'anthropic',
+          configured: false,
+          source: 'none',
+          hasEnvKey: false,
+          hasSavedKey: false,
+        },
+      },
+      openai: {
+        model: 'gpt-4o-mini',
+        key: {
+          provider: 'openai',
+          configured: false,
+          source: 'none',
+          hasEnvKey: false,
+          hasSavedKey: false,
+        },
+      },
+      openaiCompatible: {
+        baseUrl: '',
+        model: '',
+        key: {
+          provider: 'openai-compatible',
+          configured: false,
+          source: 'none',
+          hasEnvKey: false,
+          hasSavedKey: false,
+        },
+      },
+      updatedAt: '2026-12-22T10:00:00.000Z',
+    };
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      if (input === '/api/health') {
+        return new Response(
+          JSON.stringify({
+            status: 'ok',
+            service: 'wb2-server',
+            version: '0.1.0',
+            timestamp: '2026-12-22T10:00:00.000Z',
+            sources: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (input === '/api/settings') {
+        return new Response(JSON.stringify(getDefaultAppSettings('2026-12-22T10:00:00.000Z')), {
+          status: 200,
+        });
+      }
+      if (input === '/api/llm/settings' && method === 'GET') {
+        return new Response(JSON.stringify(llmState), { status: 200 });
+      }
+      if (input.startsWith('/api/llm/ollama/models')) {
+        return new Response(
+          JSON.stringify({
+            baseUrl: 'http://localhost:11434',
+            reachable: true,
+            models: [{ name: 'qwen2.5:7b', parameterSize: '7B' }],
+            error: null,
+          }),
+          { status: 200 },
+        );
+      }
+      if (input === '/api/llm/settings' && method === 'PUT') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          activeProvider?: 'none' | 'ollama' | 'gemini';
+          ollama?: { baseUrl?: string; model?: string };
+          gemini?: { model?: string; apiKey?: string | null };
+        };
+        if (body.activeProvider === 'ollama') {
+          llmState = {
+            ...llmState,
+            activeProvider: 'ollama',
+            activeModel: body.ollama?.model ?? null,
+            ready: Boolean(body.ollama?.model),
+            ollama: {
+              baseUrl: body.ollama?.baseUrl ?? llmState.ollama.baseUrl,
+              model: body.ollama?.model ?? llmState.ollama.model,
+            },
+            updatedAt: '2026-12-22T10:01:00.000Z',
+          };
+        } else if (body.activeProvider === 'gemini') {
+          const savedKey = Boolean(body.gemini?.apiKey) || llmState.gemini.key.hasSavedKey;
+          llmState = {
+            ...llmState,
+            activeProvider: 'gemini',
+            activeModel: body.gemini?.model ?? llmState.gemini.model,
+            ready: savedKey,
+            gemini: {
+              model: body.gemini?.model ?? llmState.gemini.model,
+              key: {
+                provider: 'gemini',
+                configured: savedKey,
+                source: savedKey ? 'saved' : 'none',
+                hasEnvKey: false,
+                hasSavedKey: savedKey,
+              },
+            },
+            updatedAt: '2026-12-22T10:02:00.000Z',
+          };
+        }
+        return new Response(JSON.stringify(llmState), { status: 200 });
+      }
+      if (input === '/api/llm/settings/api-key/gemini' && method === 'DELETE') {
+        llmState = {
+          ...llmState,
+          ready: false,
+          gemini: {
+            ...llmState.gemini,
+            key: {
+              provider: 'gemini',
+              configured: false,
+              source: 'none',
+              hasEnvKey: false,
+              hasSavedKey: false,
+            },
+          },
+          updatedAt: '2026-12-22T10:03:00.000Z',
+        };
+        return new Response(JSON.stringify(llmState), { status: 200 });
+      }
+      if (input === '/api/llm/test' && method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            provider: 'gemini',
+            model: 'gemini-2.5-flash',
+            latencyMs: 42,
+            message: 'Connected to Gemini (model: gemini-2.5-flash).',
+            toolsHint: 'supported',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const queryClient = createTestQueryClient();
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(await screen.findByTestId('llm-provider-panel')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => url === '/api/llm/settings'),
+      ).toBe(true);
+    });
+
+    // Switch to Ollama and confirm model discovery
+    fireEvent.click(screen.getByRole('button', { name: 'Ollama (Local)' }));
+    const ollamaSelect = await screen.findByRole('combobox', { name: 'Ollama model' });
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: /qwen2\.5:7b/i })).toBeInTheDocument();
+    });
+    fireEvent.change(ollamaSelect, { target: { value: 'qwen2.5:7b' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI Settings' }));
+    await waitFor(() => {
+      expect(screen.getByText('Active: ollama (qwen2.5:7b)')).toBeInTheDocument();
+    });
+
+    // Switch to Gemini: verify privacy notice, write-only API key clearing, test connection, and clear saved key
+    fireEvent.click(screen.getByRole('button', { name: 'Gemini (BYO Key)' }));
+    expect(screen.getByText(/never OAuth tokens or unrequested tables/i)).toBeInTheDocument();
+    const keyInput = screen.getByLabelText('API key') as HTMLInputElement;
+    fireEvent.change(keyInput, { target: { value: 'AIzaSyTestSecretKey12345' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI Settings' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Saved locally in SQLite/i)).toBeInTheDocument();
+    });
+    expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Connected to Gemini/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Saved Key' }));
+    await waitFor(() => {
+      expect(screen.getByText('No API key configured')).toBeInTheDocument();
+    });
   });
 });

@@ -19,6 +19,7 @@ import {
   queryActivityBalance,
   queryBodyTrends,
   queryCacheStatus,
+  queryExerciseProgress,
   queryMuscleBalance,
   queryRecentTraining,
   queryRecovery,
@@ -531,5 +532,125 @@ describe('cache-first typed read-only query layer', () => {
     expect(status.freshness.partialSource).toBe(true);
     const settingsRows = handle.db.select().from(appSettings).all();
     expect(settingsRows).toHaveLength(0);
+  });
+
+  it('tracks per-exercise weight, volume, Epley 1RM, matching PRs, and availableExercises', () => {
+    const handle = openMemDb();
+    const nowIso = NOW.toISOString();
+    handle.db
+      .insert(workouts)
+      .values([
+        {
+          id: 'ep-w1',
+          externalId: 'ep-w1',
+          startedAt: '2026-12-01T14:00:00.000Z',
+          endedAt: '2026-12-01T15:00:00.000Z',
+          durationSec: 3600,
+          totalVolumeKg: 2000,
+          muscleGroupsJson: JSON.stringify(['Chest']),
+          isDuplicate: false,
+          rawJson: '{}',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: 'ep-w2',
+          externalId: 'ep-w2',
+          startedAt: '2026-12-15T14:00:00.000Z',
+          endedAt: '2026-12-15T15:00:00.000Z',
+          durationSec: 3600,
+          totalVolumeKg: 2500,
+          muscleGroupsJson: JSON.stringify(['Chest']),
+          isDuplicate: false,
+          rawJson: '{}',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: 'ep-w-dup',
+          externalId: 'ep-w-dup',
+          startedAt: '2026-12-15T14:05:00.000Z',
+          endedAt: '2026-12-15T15:00:00.000Z',
+          durationSec: 3300,
+          totalVolumeKg: 9999,
+          muscleGroupsJson: JSON.stringify(['Chest']),
+          isDuplicate: true,
+          rawJson: '{}',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ])
+      .run();
+
+    handle.db
+      .insert(workoutSets)
+      .values([
+        { id: 'es-1', workoutId: 'ep-w1', exerciseName: 'Barbell Bench Press', setOrder: 1, reps: 5, weightKg: 80, rawJson: '{}' },
+        { id: 'es-2', workoutId: 'ep-w2', exerciseName: 'Barbell Bench Press', setOrder: 1, reps: 5, weightKg: 90, rawJson: '{}' },
+        { id: 'es-3', workoutId: 'ep-w-dup', exerciseName: 'Barbell Bench Press', setOrder: 1, reps: 5, weightKg: 200, rawJson: '{}' },
+        { id: 'es-4', workoutId: 'ep-w2', exerciseName: 'Incline Dumbbell Press', setOrder: 2, reps: 10, weightKg: 30, rawJson: '{}' },
+      ])
+      .run();
+
+    handle.db
+      .insert(personalRecords)
+      .values({
+        id: 'ep-pr1',
+        exerciseName: 'Barbell Bench Press',
+        metricType: 'max_weight',
+        value: 90,
+        unit: 'kg',
+        achievedAt: '2026-12-15T14:30:00.000Z',
+        workoutId: 'ep-w2',
+        rawJson: '{}',
+        updatedAt: nowIso,
+      })
+      .run();
+
+    const exact = queryExerciseProgress(handle.db, {
+      exercise: 'barbell bench press',
+      range: '90D',
+      units: 'metric',
+      now: NOW,
+    });
+    expect(exact.query).toBe('exercise-progress');
+    expect(exact.data.matchedExercises).toEqual(['Barbell Bench Press']);
+    expect(exact.data.sessionsCount).toBe(2);
+    expect(exact.data.bestWeightKg).toBe(90);
+    expect(exact.data.weightDeltaKg).toBe(10);
+    expect(exact.data.bestEstimated1RmKg).toBe(105);
+    expect(exact.data.personalRecords).toHaveLength(1);
+    expect(exact.data.availableExercises).toEqual(['Barbell Bench Press', 'Incline Dumbbell Press']);
+
+    const substr = queryExerciseProgress(handle.db, {
+      exercise: 'press',
+      range: '90D',
+      units: 'metric',
+      now: NOW,
+    });
+    expect(substr.data.matchedExercises).toEqual(['Barbell Bench Press', 'Incline Dumbbell Press']);
+
+    const withDup = queryExerciseProgress(handle.db, {
+      exercise: 'barbell bench press',
+      range: '90D',
+      includeDuplicates: true,
+      now: NOW,
+    });
+    expect(withDup.data.sessionsCount).toBe(3);
+    expect(withDup.data.bestWeightKg).toBe(200);
+
+    // Pre-slice metrics must remain honest when limit < matched session count
+    const limited = queryExerciseProgress(handle.db, {
+      exercise: 'barbell bench press',
+      range: '90D',
+      units: 'metric',
+      limit: 1,
+      now: NOW,
+    });
+    expect(limited.data.sessions).toHaveLength(1);
+    expect(limited.data.sessions[0]?.workoutId).toBe('ep-w2');
+    expect(limited.data.sessionsCount).toBe(2);
+    expect(limited.data.weightDeltaKg).toBe(10);
+    expect(limited.data.totalVolumeKg).toBe(850);
   });
 });

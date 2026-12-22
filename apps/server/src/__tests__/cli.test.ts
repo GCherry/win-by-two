@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ParallelSyncResponse, QueryEnvelope, RecentTrainingQueryData } from '@wb2/core/types';
+import type {
+  ExerciseProgressQueryData,
+  ParallelSyncResponse,
+  QueryEnvelope,
+  RecentTrainingQueryData,
+} from '@wb2/core/types';
 import { runCli } from '../cli.js';
 import { createDb, type Wb2DbHandle } from '../db/client.js';
-import { syncState, workouts } from '../db/schema.js';
+import { syncState, workouts, workoutSets } from '../db/schema.js';
 
 const NOW = new Date('2026-12-21T12:00:00.000Z');
 
@@ -200,5 +205,54 @@ describe('wb2 CLI', () => {
 
     expect(res.exitCode).toBe(0);
     expect(res.stderr).toBe('');
+  });
+
+  it('runs wb2 query exercise-progress with --exercise flag in json and markdown', async () => {
+    const dbHandle = openMemDb();
+    const nowIso = NOW.toISOString();
+    dbHandle.db
+      .insert(workouts)
+      .values({
+        id: 'ep-cli-1',
+        externalId: 'ep-cli-1',
+        startedAt: '2026-12-18T14:00:00.000Z',
+        endedAt: '2026-12-18T14:45:00.000Z',
+        durationSec: 2700,
+        totalVolumeKg: 1000,
+        muscleGroupsJson: JSON.stringify(['Legs']),
+        rawJson: '{}',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run();
+    dbHandle.db
+      .insert(workoutSets)
+      .values({
+        id: 'ep-cli-s1',
+        workoutId: 'ep-cli-1',
+        exerciseName: 'Barbell Squat',
+        setOrder: 1,
+        reps: 5,
+        weightKg: 100,
+        rawJson: '{}',
+      })
+      .run();
+
+    const jsonRes = await runCli(
+      ['query', 'exercise-progress', '--exercise', 'squat', '--units', 'metric'],
+      { dbHandle, now: () => NOW },
+    );
+    expect(jsonRes.exitCode).toBe(0);
+    const envelope = JSON.parse(jsonRes.stdout) as QueryEnvelope<ExerciseProgressQueryData>;
+    expect(envelope.query).toBe('exercise-progress');
+    expect(envelope.data.bestWeightKg).toBe(100);
+
+    const mdRes = await runCli(
+      ['query', 'exercise-progress', '--exercise', 'squat', '--markdown'],
+      { dbHandle, now: () => NOW },
+    );
+    expect(mdRes.exitCode).toBe(0);
+    expect(mdRes.stdout).toContain('### Exercise Progress: squat');
+    expect(mdRes.stdout).toContain('Barbell Squat');
   });
 });

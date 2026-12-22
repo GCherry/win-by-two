@@ -287,4 +287,111 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
       expect(screen.getByText(/No saved Conversations yet/i)).toBeInTheDocument();
     });
   });
+
+  it('streams live Ask WB2 answers, renders partial-source notice, snapshot fallback, and collapsible Data used provenance', async () => {
+    const { store, fetchMock: baseFetch } = createConversationFixtures();
+    const encoder = new TextEncoder();
+
+    const streamSseBody = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          const savedMsg = {
+            id: 'm-stream-assistant',
+            conversationId: 'conv-1',
+            role: 'assistant' as const,
+            content: 'Bench is trending up (+10 lb). Google Health needs reconnect.',
+            metadata: {
+              queries: ['exercise-progress' as const, 'recovery' as const],
+              windowRange: '7D' as const,
+              partialSource: true,
+              provider: 'ollama',
+              model: 'llama3:8b',
+              mode: 'snapshot-fallback' as const,
+              fallbackReason: 'Model does not support tool calling.',
+              sources: {
+                fitbod: { state: 'connected' as const, lastSyncedAt: '2026-12-20T12:20:00.000Z', freshnessLabel: '10m ago' },
+                'google-health': { state: 'needs-reconnect' as const, lastSyncedAt: null, freshnessLabel: 'Never synced' },
+              },
+            },
+            createdAt: '2026-12-20T12:30:00.000Z',
+          };
+          store.get('conv-1')!.messages.push(savedMsg);
+
+          const frames = [
+            `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-1', userMessageId: 'u-1', provider: 'ollama', model: 'llama3:8b', partialSource: true, warnings: ['Google Health needs reconnect'] })}\n\n`,
+            `data: ${JSON.stringify({ type: 'tool_start', callId: 'c1', tool: 'exercise-progress', args: { exercise: 'bench' } })}\n\n`,
+            `data: ${JSON.stringify({ type: 'tool_result', callId: 'c1', tool: 'exercise-progress', ok: true, summary: 'exercise-progress · 7D' })}\n\n`,
+            `data: ${JSON.stringify({ type: 'fallback', mode: 'snapshot-fallback', reason: 'Model does not support tool calling.' })}\n\n`,
+            `data: ${JSON.stringify({ type: 'delta', text: 'Bench is trending up (+10 lb). ' })}\n\n`,
+            `data: ${JSON.stringify({ type: 'done', conversationId: 'conv-1', message: savedMsg })}\n\n`,
+          ];
+          for (const frame of frames) {
+            controller.enqueue(encoder.encode(frame));
+          }
+          controller.close();
+        },
+      });
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/llm/settings') {
+        return new Response(
+          JSON.stringify({
+            activeProvider: 'ollama',
+            activeModel: 'llama3:8b',
+            ready: true,
+            notReadyReason: null,
+            allowLanHttp: false,
+            ollama: { baseUrl: 'http://localhost:11434', model: 'llama3:8b' },
+            gemini: { model: 'gemini-2.5-flash', key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
+            anthropic: { model: 'claude-sonnet-4-20250514', key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
+            openai: { model: 'gpt-4o-mini', key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
+            openaiCompatible: { baseUrl: '', model: '', key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
+            updatedAt: '2026-12-20T12:00:00.000Z',
+          }),
+          { status: 200 },
+        );
+      }
+      if (input === '/api/ask/stream' && init?.method === 'POST') {
+        return new Response(streamSseBody(), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const queryClient = createTestQueryClient();
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AskWb2View />
+      </AppProviders>,
+    );
+
+    expect(await screen.findByTestId('partial-source-notice')).toBeInTheDocument();
+    expect(screen.getByText(/ollama · llama3:8b/i)).toBeInTheDocument();
+
+    // Direct-ask benchmark chip streams response
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: `Ask prompt: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(/Bench is trending up \(\+10 lb\)\. Google Health needs reconnect\./i)
+          .length,
+      ).toBeGreaterThanOrEqual(1);
+    });
+
+    // Collapsible Data used provenance is collapsed by default and reveals details on click
+    const disclosures = screen.getAllByTestId('provenance-disclosure');
+    const latestDisclosure = disclosures.at(-1) as HTMLDetailsElement;
+    expect(latestDisclosure.open).toBe(false);
+    fireEvent.click(latestDisclosure.querySelector('summary')!);
+    expect(latestDisclosure).toHaveTextContent('exercise-progress, recovery');
+    expect(latestDisclosure).toHaveTextContent('ollama / llama3:8b');
+    expect(latestDisclosure).toHaveTextContent('Snapshot fallback');
+  });
 });

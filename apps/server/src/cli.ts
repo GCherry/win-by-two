@@ -15,6 +15,7 @@ import { createDb, type Wb2DbHandle } from './db/client.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
 import { loadFitbodOAuthConfig, type FitbodOAuthConfig } from './fitbod/config.js';
 import { loadGoogleOAuthConfig, type GoogleOAuthConfig } from './google/config.js';
+import { loadDotEnvIntoProcessEnv } from './shared/env.js';
 import type { ServerFetch } from './shared/oauth-common.js';
 import {
   formatQueryResultMarkdown,
@@ -77,6 +78,7 @@ function formatQueryHelp(): string {
     '  --units <imperial|metric>',
     '  --period <weekly|monthly> (for rollup)',
     '  --window-key <4w|52w>    (for muscle-balance)',
+    '  --exercise <name>        (for exercise-progress)',
     '  --baseline-days <N>      (for recovery, default 90)',
     '  --limit <N>              Max items/buckets',
     '  --include-duplicates     Include deduplicated records',
@@ -112,6 +114,7 @@ const VALUE_FLAGS = new Set([
   'units',
   'period',
   'window-key',
+  'exercise',
   'baseline-days',
   'limit',
   'format',
@@ -314,6 +317,7 @@ async function handleQueryCommand(
       units: rawUnits,
       period: rawPeriod,
       windowKey: getSingleFlag(parsed, 'window-key'),
+      exercise: getSingleFlag(parsed, 'exercise'),
       baselineDays: parsePositiveIntFlag(getSingleFlag(parsed, 'baseline-days'), 'baseline-days'),
       limit: parsePositiveIntFlag(getSingleFlag(parsed, 'limit'), 'limit'),
       includeDuplicates: parsed.booleans.has('include-duplicates'),
@@ -447,6 +451,7 @@ const isEntrypoint =
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isEntrypoint) {
+  loadDotEnvIntoProcessEnv();
   const result = await runCli(process.argv.slice(2));
   if (result.stdout) {
     process.stdout.write(`${result.stdout}\n`);

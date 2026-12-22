@@ -69,6 +69,28 @@ import {
 } from './google/oauth.js';
 import { syncGoogleHealth } from './google/sync.js';
 import {
+  assertSafeLlmBaseUrl,
+  AskStreamValidationError,
+  clearSavedLlmApiKey,
+  createLlmProvider,
+  discoverOllamaModels,
+  getPublicLlmSettings,
+  isLanLlmUrlsAllowed,
+  isValidByoProviderId,
+  LlmSettingsValidationError,
+  prepareAskWb2Turn,
+  resolveActiveLlmRuntimeConfig,
+  runPreparedAskWb2Turn,
+  UnsafeLlmUrlError,
+  updateLlmSettings,
+  validateAskWb2StreamRequest,
+  validateUpdateLlmSettingsInput,
+  type LlmProvider,
+  type LlmProviderDeps,
+  type ResolvedLlmRuntimeConfig,
+} from './llm/index.js';
+import type { LlmProviderId } from '@wb2/core/types';
+import {
   isJsonContentType,
   mapSyncErrorCodeToHttpStatus,
   readOptionalJsonObject,
@@ -80,9 +102,11 @@ import { runParallelSync } from './sync/orchestrator.js';
 export interface CreateAppOptions {
   dbPath?: string;
   dbHandle?: Wb2DbHandle;
+  env?: NodeJS.ProcessEnv;
   googleOAuthConfig?: Partial<GoogleOAuthConfig> | null;
   fitbodOAuthConfig?: Partial<FitbodOAuthConfig> | null;
   fitbodMcpClientFactory?: () => Promise<FitbodMcpClient>;
+  llmProviderFactory?: (config: ResolvedLlmRuntimeConfig, deps: LlmProviderDeps) => LlmProvider;
   fetchFn?: typeof fetch;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -880,6 +904,183 @@ export function createApp(options?: CreateAppOptions) {
       return c.json({ error: `Conversation not found: ${id}` }, 404);
     }
     return c.json({ deleted: true, id });
+  });
+
+  const llmConfigOpts = { env: options?.env, now: getNow };
+  const validLlmProviders: readonly LlmProviderId[] = [
+    'none',
+    'ollama',
+    'gemini',
+    'anthropic',
+    'openai',
+    'openai-compatible',
+  ];
+
+  app.get('/api/llm/settings', (c) => {
+    return c.json(getPublicLlmSettings(dbHandle.db, llmConfigOpts));
+  });
+
+  app.put('/api/llm/settings', async (c) => {
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    if (!bodyResult.data) {
+      return c.json({ error: 'LLM settings payload must be a JSON object' }, 400);
+    }
+    try {
+      const allowLanHttp = isLanLlmUrlsAllowed(llmConfigOpts);
+      const validated = validateUpdateLlmSettingsInput(bodyResult.data, { allowLanHttp });
+      const updated = updateLlmSettings(dbHandle.db, validated, llmConfigOpts);
+      return c.json(updated);
+    } catch (err) {
+      if (err instanceof LlmSettingsValidationError) {
+        return c.json({ error: err.message }, 400);
+      }
+      throw err;
+    }
+  });
+
+  app.delete('/api/llm/settings/api-key/:provider', (c) => {
+    const provider = c.req.param('provider');
+    if (!isValidByoProviderId(provider)) {
+      return c.json(
+        { error: 'provider must be one of: gemini, anthropic, openai, openai-compatible' },
+        400,
+      );
+    }
+    return c.json(clearSavedLlmApiKey(dbHandle.db, provider, llmConfigOpts));
+  });
+
+  app.get('/api/llm/ollama/models', async (c) => {
+    const allowLanHttp = isLanLlmUrlsAllowed(llmConfigOpts);
+    const current = getPublicLlmSettings(dbHandle.db, llmConfigOpts);
+    const rawBaseUrl = c.req.query('baseUrl')?.trim() || current.ollama.baseUrl;
+    try {
+      assertSafeLlmBaseUrl(rawBaseUrl, { label: 'Ollama', allowLanHttp });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof UnsafeLlmUrlError ? err.message : 'Invalid Ollama base URL' },
+        400,
+      );
+    }
+    const result = await discoverOllamaModels(rawBaseUrl, {
+      allowLanHttp,
+      fetchFn: options?.fetchFn,
+      signal: c.req.raw.signal,
+    });
+    return c.json(result);
+  });
+
+  app.post('/api/llm/test', async (c) => {
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    let providerOverride: LlmProviderId | undefined;
+    if (bodyResult.data?.provider !== undefined) {
+      if (!validLlmProviders.includes(bodyResult.data.provider as LlmProviderId)) {
+        return c.json(
+          { error: `provider must be one of: ${validLlmProviders.join(', ')}` },
+          400,
+        );
+      }
+      providerOverride = bodyResult.data.provider as LlmProviderId;
+    }
+
+    const resolved = resolveActiveLlmRuntimeConfig(dbHandle.db, {
+      ...llmConfigOpts,
+      providerOverride,
+    });
+    if (!resolved.ok) {
+      return c.json({ error: resolved.error }, resolved.status);
+    }
+    const factory = options?.llmProviderFactory ?? createLlmProvider;
+    const provider = factory(resolved.config, {
+      fetchFn: options?.fetchFn,
+      now: getNow,
+    });
+    const testResult = await provider.testConnection(c.req.raw.signal);
+    return c.json(testResult);
+  });
+
+  app.post('/api/ask/stream', async (c) => {
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    if (!bodyResult.data) {
+      return c.json({ error: 'Ask payload must be a JSON object' }, 400);
+    }
+
+    let prepared;
+    try {
+      const validated = validateAskWb2StreamRequest(bodyResult.data);
+      prepared = prepareAskWb2Turn(dbHandle.db, validated, {
+        ...llmConfigOpts,
+        fetchFn: options?.fetchFn,
+        llmProviderFactory: options?.llmProviderFactory,
+      });
+    } catch (err) {
+      if (err instanceof AskStreamValidationError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+
+    const encoder = new TextEncoder();
+    const abortController = new AbortController();
+    const onReqAbort = () => abortController.abort(c.req.raw.signal.reason);
+    if (c.req.raw.signal.aborted) {
+      onReqAbort();
+    } else {
+      c.req.raw.signal.addEventListener('abort', onReqAbort, { once: true });
+    }
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const emit = (event: { type: string } & Record<string, unknown>) => {
+          if (abortController.signal.aborted) {
+            return;
+          }
+          const frame = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+          try {
+            controller.enqueue(encoder.encode(frame));
+          } catch {
+            // Client disconnected while streaming.
+          }
+        };
+
+        try {
+          await runPreparedAskWb2Turn(
+            dbHandle.db,
+            prepared,
+            (ev) => emit(ev as unknown as { type: string } & Record<string, unknown>),
+            { signal: abortController.signal, now: getNow },
+          );
+        } finally {
+          c.req.raw.signal.removeEventListener('abort', onReqAbort);
+          try {
+            controller.close();
+          } catch {
+            // Stream already closed by client cancellation.
+          }
+        }
+      },
+      cancel() {
+        abortController.abort(new DOMException('Client closed SSE stream', 'AbortError'));
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      },
+    });
   });
 
   return app;
