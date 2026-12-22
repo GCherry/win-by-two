@@ -28,9 +28,21 @@ export function resolveDbPath(explicitPath?: string): string {
   return explicitPath ?? process.env.WB2_DB_PATH ?? DEFAULT_DB_PATH;
 }
 
+function resolveRealPathOrFallback(targetPath: string): string {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
 function enforcePosixFileMode(filePath: string, mode: number): void {
-  if (fs.existsSync(filePath)) {
+  try {
     fs.chmodSync(filePath, mode);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw err;
+    }
   }
 }
 
@@ -43,13 +55,11 @@ export function createDb(explicitPath?: string): Wb2DbHandle {
     const dbDir = path.dirname(dbPath);
     fs.mkdirSync(dbDir, { recursive: true, ...(isPosix ? { mode: 0o700 } : {}) });
     if (isPosix) {
-      if (path.resolve(dbDir) !== path.resolve(os.tmpdir())) {
+      if (resolveRealPathOrFallback(dbDir) !== resolveRealPathOrFallback(os.tmpdir())) {
         fs.chmodSync(dbDir, 0o700);
       }
-      if (!fs.existsSync(dbPath)) {
-        const fd = fs.openSync(dbPath, 'a', 0o600);
-        fs.closeSync(fd);
-      }
+      const fd = fs.openSync(dbPath, fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW, 0o600);
+      fs.closeSync(fd);
       fs.chmodSync(dbPath, 0o600);
     }
   }

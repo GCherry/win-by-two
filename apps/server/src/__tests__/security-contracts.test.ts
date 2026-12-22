@@ -140,13 +140,16 @@ describe('HTTP mutating-route security contracts (CSRF 403 & strict JSON 415)', 
     });
     expect(spoofedRes.status).toBe(415);
 
-    const missingCtBodyRes = await app.request('/api/settings', {
+    const missingCtBytes = new TextEncoder().encode(JSON.stringify({ unitSystem: 'metric' }));
+    const missingCtReq = new Request(`http://127.0.0.1:8765/api/settings`, {
       method: 'PUT',
       headers: {
         Origin: ALLOWED_ORIGIN,
       },
-      body: JSON.stringify({ unitSystem: 'metric' }),
+      body: missingCtBytes,
     });
+    expect(missingCtReq.headers.get('content-type')).toBeNull();
+    const missingCtBodyRes = await app.request(missingCtReq);
     expect(missingCtBodyRes.status).toBe(415);
 
     // Ensure none of the rejected requests mutated persisted settings
@@ -198,5 +201,14 @@ describe('HTTP mutating-route security contracts (CSRF 403 & strict JSON 415)', 
       headers: { Origin: ALLOWED_ORIGIN },
     });
     expect(clearConversations.status).toBe(200);
+
+    const emptyBytesReq = new Request('http://127.0.0.1:8765/api/conversations', {
+      method: 'DELETE',
+      headers: { Origin: ALLOWED_ORIGIN },
+      body: new Uint8Array(0),
+    });
+    expect(emptyBytesReq.headers.get('content-type')).toBeNull();
+    const emptyBytesRes = await app.request(emptyBytesReq);
+    expect(emptyBytesRes.status).toBe(200);
   });
 });

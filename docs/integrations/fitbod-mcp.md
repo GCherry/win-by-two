@@ -40,7 +40,7 @@ Fitbod advertises public-client-only OAuth 2.1 with **Client ID Metadata Documen
 - **Default CIMD `client_id`:** `https://gcherry.github.io/win-by-two/oauth-client.json`, served statically by GitHub Pages from the `gh-pages` branch. Keep `gh-pages` active so OAuth continues to work.
 - **Public client parameters:** `token_endpoint_auth_methods_supported: ["none"]`, PKCE `S256`, single read-only scope `workouts:read`. Fitbod also advertises RFC 9207 `iss` support (WB2's callback handler in [app.ts](../../apps/server/src/app.ts) does not currently validate `iss`).
 - **RFC 8707 `resource`:** Strictly enforced (`resource=https://fitbod-mcp.fitbod.me/mcp`). Omitting it returns `400 {"error":"invalid_target"}`.
-- **Callback & redirect:** Local loopback callback at `http://127.0.0.1:8765/auth/fitbod/callback` (`FITBOD_REDIRECT_URI`). Post-callback redirects are constrained to `WB2_WEB_URL` (`http://127.0.0.1:5173` default).
+- **Callback & redirect:** Local loopback callback at `http://127.0.0.1:8765/auth/fitbod/callback` (`FITBOD_REDIRECT_URI`, follows `PORT`). Post-callback redirects are constrained to `WB2_WEB_URL` (`http://127.0.0.1:5173` default).
 - **Token lifecycle:**
   - Access token default TTL: `300s` (`FITBOD_DEFAULT_ACCESS_TTL_SEC` in [config.ts](../../apps/server/src/fitbod/config.ts)).
   - Refresh token default TTL: `7 days` (`FITBOD_DEFAULT_REFRESH_TTL_SEC` in [config.ts](../../apps/server/src/fitbod/config.ts)), rotated on refresh.

@@ -10,6 +10,7 @@ import { loadFitbodOAuthConfig } from '../fitbod/config.js';
 import { disconnectFitbod } from '../fitbod/oauth.js';
 import { syncFitbod } from '../fitbod/sync.js';
 import { loadGoogleOAuthConfig } from '../google/config.js';
+import { mapSyncErrorCodeToHttpStatus } from '../shared/http-errors.js';
 
 const handles: Wb2DbHandle[] = [];
 const tempDirs: string[] = [];
@@ -187,9 +188,14 @@ describe('OAuth, sync, config, and POSIX DB parity contracts', () => {
     const gate = new Promise<void>((resolve) => {
       releaseDeferred = resolve;
     });
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
 
     const factory = vi.fn(async () => {
       factoryCalls += 1;
+      markStarted();
       return makeMockFitbodClient(async () => {
         await gate;
         return { data: [], meta: {} };
@@ -205,7 +211,7 @@ describe('OAuth, sync, config, and POSIX DB parity contracts', () => {
       now: () => new Date('2026-12-21T12:00:00.000Z'),
     });
 
-    await new Promise((r) => setTimeout(r, 15));
+    await started;
     releaseDeferred();
 
     const [r1, r2] = await Promise.all([p1, p2]);
@@ -279,9 +285,22 @@ describe('OAuth, sync, config, and POSIX DB parity contracts', () => {
       expect(fs.statSync(secureDir).mode & 0o777).toBe(0o700);
       expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
       for (const sidecar of [`${dbPath}-wal`, `${dbPath}-shm`]) {
-        if (fs.existsSync(sidecar)) {
-          expect(fs.statSync(sidecar).mode & 0o777).toBe(0o600);
-        }
+        expect(fs.existsSync(sidecar)).toBe(true);
+        expect(fs.statSync(sidecar).mode & 0o777).toBe(0o600);
+      }
+
+      // Placing a DB directly inside os.tmpdir() must tighten the DB file without chmodding tmpdir
+      const fakeTmp = makeTempDir('wb2-fake-tmp-');
+      fs.chmodSync(fakeTmp, 0o755);
+      const tmpSpy = vi.spyOn(os, 'tmpdir').mockReturnValue(fakeTmp);
+      try {
+        const directDbPath = path.join(fakeTmp, 'direct.sqlite');
+        const directHandle = createDb(directDbPath);
+        handles.push(directHandle);
+        expect(fs.statSync(fakeTmp).mode & 0o777).toBe(0o755);
+        expect(fs.statSync(directDbPath).mode & 0o777).toBe(0o600);
+      } finally {
+        tmpSpy.mockRestore();
       }
     },
   );
@@ -347,8 +366,7 @@ describe('OAuth, sync, config, and POSIX DB parity contracts', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('maps SyncErrorCode values consistently through mapSyncErrorCodeToHttpStatus', async () => {
-    const { mapSyncErrorCodeToHttpStatus } = await import('../shared/http-errors.js');
+  it('maps SyncErrorCode values consistently through mapSyncErrorCodeToHttpStatus', () => {
     expect(mapSyncErrorCodeToHttpStatus('auth_revoked')).toBe(401);
     expect(mapSyncErrorCodeToHttpStatus('token_expired')).toBe(401);
     expect(mapSyncErrorCodeToHttpStatus('rate_limited')).toBe(429);
