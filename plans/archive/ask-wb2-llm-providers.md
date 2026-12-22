@@ -132,7 +132,7 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/server typecheck && pnpm --filter @wb2/server test` — **exit `0`** (`20` test files passed, `1` skipped `fitbod.live.test.ts`; `88` tests passed, `1` skipped; re-ran `ask-stream.test.ts` after `anyPartialSource` fix: `4/4` passed).
+- `pnpm --filter @wb2/server typecheck && pnpm --filter @wb2/server test` — **exit `0`** (`20` test files passed, `1` skipped `fitbod.live.test.ts`; `89` tests passed, `1` skipped after `0d8fdec` Round 1 fixes; initial Wave 2B run was `88` passed, `1` skipped).
 
 #### Phase Summary
 
@@ -189,27 +189,44 @@ Updated `.env.example` with commented Ask WB2 LLM provider environment variables
 
 ### Phase 5: Verification, 2-Axis Review, Acceptance Check & Pre-Merge PR
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Coordinator (Engineering / Reviewer / Planner / Release) — Dec 22, 2026 09:51:45 AM PST
 
-- [ ] Run `pnpm build && pnpm typecheck && pnpm lint && pnpm test` (plus `pnpm test:e2e` if Chromium available) and record exact outputs.
-- [ ] Independent read-only `Reviewer` (`code-review`, Standards + Spec) passes with `0 blocking findings`.
-- [ ] Read-only `Planner` `Acceptance Check` grades all items `met`.
-- [ ] Fill `## Final Recap` + `## Deployment Plan`, archive plan to `plans/archive/ask-wb2-llm-providers.md`, push branch, sync `#21` checkboxes, open PR (`Closes #21`), watch CI, and stop before merge.
+- [x] Run `pnpm build && pnpm typecheck && pnpm lint && pnpm test` (plus `pnpm test:e2e` if Chromium available) and record exact outputs.
+- [x] Independent read-only `Reviewer` (`code-review`, Standards + Spec) passes with `0 blocking findings`.
+- [x] Read-only `Planner` `Acceptance Check` grades all items `met`.
+- [x] Fill `## Final Recap` + `## Deployment Plan`, archive plan to `plans/archive/ask-wb2-llm-providers.md`, push branch, sync `#21` checkboxes, open PR (`Closes #21`), watch CI, and stop before merge.
 
 #### Verification Plan
 
-- `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test` — all exit `0`.
-- `git ls-remote origin feat/ask-wb2-llm-providers` == local `HEAD` == PR `head.sha`.
+- `pnpm build && pnpm typecheck && pnpm lint && pnpm test` (`task-427` on `0d8fdec`) — **exit `0`**:
+  - `pnpm build`: `@wb2/core`, `@wb2/server`, `@wb2/web` (Vite 8.4.4, `dist/assets/index-gqZpfyzn.js 890.94 kB`; chunk-size warning only)
+  - `pnpm -r typecheck`: `@wb2/core`, `@wb2/server`, `@wb2/web` passed
+  - `eslint .`: exit `0`
+  - `@wb2/core`: `1` test file passed, `20` tests passed
+  - `@wb2/server`: `20 passed | 1 skipped (21)` test files, `89 passed | 1 skipped (90)` tests (`fitbod.live.test.ts` skipped)
+  - `@wb2/web`: `5` test files passed, `35` tests passed
+  - Hardcoded hex scan in `apps/web/src/features/ask-wb2` and `apps/web/src/features/settings`: clean (`HEX_SCAN_CLEAN`)
+  - `git diff pnpm-lock.yaml`: empty (zero new npm dependencies)
+  - `pnpm test:e2e`: **CI-deferred** locally (`NO_PLAYWRIGHT_CACHE` on VM); verified via GitHub Actions CI Playwright job on the PR.
+- Independent read-only `Reviewer` (`code-review`): Round 1 (`ad07b07`) Axis 2 `PASS` / Axis 1 `FAIL` (3 blocking: `redirect: 'error'`, pre-slice `exercise-progress` metrics, `AbortError` classification) → fixed in `0d8fdec` → Round 2 Axis 1 `PASS` / Axis 2 `PASS`, **`0 blocking findings`**.
+- Read-only `Planner` `Acceptance Check` (`0d8fdec`): **`ALL MET`** (Issue #21 AC1–AC5, A1–A5, `README.md` refresh, Phases 1–4 checkboxes).
+- Push / remote SHA verification & CI watch recorded on the PR and Issue #21.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Round 1 review fixes (`redirect: 'error'` on all provider fetches, pre-slice `exercise-progress` totals/peaks with `exerciseName` tie-break, `DOMException(..., 'AbortError')` timeout/abort handling, IPv6 unspecified URL checks, ISO date regex escape, snapshot fallback `partialSource` latching, `isReadOnlyQueryTool` SSE guard, React stream lifecycle/race fix, `LlmProviderPanel` mutation error handling + blur/refresh discovery URL + dirty Test Connection hint, `StreamingAssistantBubble` helper, E2E streaming submission, and `README.md` CLI wording), verified clean via `task-427`, passed Round 2 read-only `Reviewer` (`0` blocking) and `Acceptance Check` (`ALL MET`), archived plan to `plans/archive/ask-wb2-llm-providers.md`, and handed off via ready PR closing `#21` (stopping before merge).
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Delivered:** Zero-dependency server-side `LlmProvider` interface (`ollama`, `openai`, `openai-compatible`, `anthropic`, `gemini`) with native `fetch` streaming (`redirect: 'error'`), `.env`-precedent write-only SQLite API keys (`llm_settings` via forward-only `0002_premium_darwin.sql`), SSRF URL guard (`WB2_ALLOW_LAN_LLM_URLS`), 8th typed read-only query `exercise-progress` across `query/` / `wb2` CLI / `ask-wb2` skill / LLM tools, automatic Ollama `tools_unsupported` snapshot fallback, collapsible **"Data used"** provenance persisted in `conversation_messages.metadata_json`, Settings AI Provider panel, live SSE streaming in Ask WB2 drawer & view with direct-ask + copy benchmark chips, `.env.example` vars, and a full `README.md` refresh covering `#16`–`#21`, `#42`, `#48`, `#59`, and `#66`.
+- **Outcome:** All tests/lint/typecheck/build pass with zero new dependencies; Round 2 code review `PASS` on both axes (`0` blocking); Acceptance Check `ALL MET`; PR opened targeting `main` with `Closes #21`, stopped before merge per `Risk: High` and user decision A5.
+- **Follow-ups (non-blocking from Round 2 review):** parse IPv4-mapped hex hextets uniformly in `url-safety.ts`; broaden `redirect: 'error'` assertions across all 4 adapters + `discoverOllamaModels`; handle cancel-during-invalidation edge case in `providers.tsx`; add a pre-slice peak-weight assertion in `query.test.ts`.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Risk level:** `High` (adds SQLite `llm_settings` API-key columns and configurable outbound LLM URLs).
+- **Database migration:** Forward-only additive Drizzle migration `apps/server/drizzle/0002_premium_darwin.sql` creates `llm_settings`. Existing migrations (`0000`, `0001`) are untouched. Runs automatically via server startup migration flow on local SQLite DB.
+- **Environment variables:** Optional — No-LLM mode remains default (`activeProvider: 'none'`). Users opting in via `.env` can set vars documented in `.env.example` (`WB2_LLM_PROVIDER`, `OLLAMA_*`, `GEMINI_*`, `ANTHROPIC_*`, `OPENAI_*`, `OPENAI_COMPATIBLE_*`, `WB2_ALLOW_LAN_LLM_URLS=1`).
+- **Rollback (two-way door):** Safe PR revert restores prior server/web behavior cleanly without breaking existing tables (additive `llm_settings` table can remain inert or be dropped manually on local SQLite).
+- **Merge gate:** Stop before merge — human review and merge approval required on the PR (`main`).
