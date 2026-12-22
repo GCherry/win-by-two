@@ -12,8 +12,8 @@ import { classifyFitbodError } from '../fitbod/errors.js';
 import { syncFitbod } from '../fitbod/sync.js';
 import type { GoogleOAuthConfig } from '../google/config.js';
 import { classifyGoogleError } from '../google/errors.js';
-import type { ServerFetch } from '../google/oauth.js';
 import { syncGoogleHealth } from '../google/sync.js';
+import type { ServerFetch } from '../shared/oauth-common.js';
 
 export interface ParallelSyncOptions {
   sources?: readonly DataSourceId[];

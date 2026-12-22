@@ -1,4 +1,3 @@
-import { eq } from 'drizzle-orm';
 import { isRefreshTokenExpired } from '@wb2/core/domain';
 import type { SyncSourceStatus } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
@@ -9,15 +8,16 @@ import {
   withTokenRefreshLock,
   type OAuthTokenRecord,
 } from '../db/oauth.js';
-import { syncState } from '../db/schema.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
 import {
   generatePkcePair,
   PendingOAuthStateStore,
+  revokeOAuthTokenBestEffort,
   sanitizeReturnPath,
   type PendingAuthEntry,
   type ServerFetch,
-} from '../google/oauth.js';
+} from '../shared/oauth-common.js';
+import { recordSyncState } from '../shared/sync-state.js';
 import {
   assertSafeOAuthEndpoint,
   FITBOD_DEFAULT_ACCESS_TTL_SEC,
@@ -62,58 +62,6 @@ interface FitbodTokenResponse {
 }
 
 const ACCESS_TOKEN_REFRESH_BUFFER_MS = 30 * 1000;
-
-export function recordFitbodSyncState(
-  db: Wb2Database,
-  patch: {
-    status: string;
-    syncCursor?: string | null;
-    lastSyncedAt?: string | null;
-    lastAttemptAt?: string | null;
-    lastErrorCode?: string | null;
-    lastErrorMessage?: string | null;
-    updatedAt: string;
-  },
-): void {
-  const existing = db
-    .select()
-    .from(syncState)
-    .where(eq(syncState.source, 'fitbod'))
-    .get();
-
-  db.insert(syncState)
-    .values({
-      source: 'fitbod',
-      status: patch.status,
-      syncCursor: patch.syncCursor !== undefined ? patch.syncCursor : (existing?.syncCursor ?? null),
-      lastSyncedAt:
-        patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : (existing?.lastSyncedAt ?? null),
-      lastAttemptAt:
-        patch.lastAttemptAt !== undefined ? patch.lastAttemptAt : (existing?.lastAttemptAt ?? null),
-      lastErrorCode:
-        patch.lastErrorCode !== undefined ? patch.lastErrorCode : (existing?.lastErrorCode ?? null),
-      lastErrorMessage:
-        patch.lastErrorMessage !== undefined
-          ? patch.lastErrorMessage
-          : (existing?.lastErrorMessage ?? null),
-      updatedAt: patch.updatedAt,
-    })
-    .onConflictDoUpdate({
-      target: syncState.source,
-      set: {
-        status: patch.status,
-        ...(patch.syncCursor !== undefined ? { syncCursor: patch.syncCursor } : {}),
-        ...(patch.lastSyncedAt !== undefined ? { lastSyncedAt: patch.lastSyncedAt } : {}),
-        ...(patch.lastAttemptAt !== undefined ? { lastAttemptAt: patch.lastAttemptAt } : {}),
-        ...(patch.lastErrorCode !== undefined ? { lastErrorCode: patch.lastErrorCode } : {}),
-        ...(patch.lastErrorMessage !== undefined
-          ? { lastErrorMessage: patch.lastErrorMessage }
-          : {}),
-        updatedAt: patch.updatedAt,
-      },
-    })
-    .run();
-}
 
 async function fetchJsonOptional<T>(
   fetchFn: ServerFetch,
@@ -334,7 +282,7 @@ export async function exchangeFitbodAuthCode(
     refreshTokenExpiresAt,
   });
 
-  recordFitbodSyncState(db, {
+  recordSyncState(db, 'fitbod', {
     status: 'syncing',
     lastAttemptAt: nowIso,
     lastErrorCode: null,
@@ -361,7 +309,7 @@ export async function refreshFitbodAccessToken(
     }
 
     if (isRefreshTokenExpired(current.refreshTokenExpiresAt, nowMs)) {
-      recordFitbodSyncState(db, {
+      recordSyncState(db, 'fitbod', {
         status: 'needs-reconnect',
         lastAttemptAt: nowIso,
         lastErrorCode: 'token_expired',
@@ -390,7 +338,7 @@ export async function refreshFitbodAccessToken(
     }
 
     if (!current.refreshToken) {
-      recordFitbodSyncState(db, {
+      recordSyncState(db, 'fitbod', {
         status: 'needs-reconnect',
         lastAttemptAt: nowIso,
         lastErrorCode: 'token_expired',
@@ -427,7 +375,7 @@ export async function refreshFitbodAccessToken(
       const errorText = await response.text().catch(() => '');
       const classified = classifyFitbodHttpError(response.status, errorText);
       if (classified.requiresReconnect) {
-        recordFitbodSyncState(db, {
+        recordSyncState(db, 'fitbod', {
           status: 'needs-reconnect',
           lastAttemptAt: nowIso,
           lastErrorCode: classified.code,
@@ -488,7 +436,7 @@ export async function getValidFitbodAccessToken(
 
   if (isRefreshTokenExpired(current.refreshTokenExpiresAt, nowMs)) {
     const nowIso = nowDate.toISOString();
-    recordFitbodSyncState(db, {
+    recordSyncState(db, 'fitbod', {
       status: 'needs-reconnect',
       lastAttemptAt: nowIso,
       lastErrorCode: 'token_expired',
@@ -522,25 +470,29 @@ export async function disconnectFitbod(
   const nowIso = nowDate.toISOString();
   const existing = getOAuthToken(db, 'fitbod');
 
-  if (existing && config.revocationUri) {
-    const fetchFn = deps?.fetchFn ?? fetch;
-    const tokenToRevoke = existing.refreshToken ?? existing.accessToken;
-    try {
-      await fetchFn(config.revocationUri, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          token: tokenToRevoke,
-          client_id: config.clientId,
-        }).toString(),
+  if (existing) {
+    let revocationEndpoint = config.revocationUri;
+    if (!revocationEndpoint) {
+      try {
+        const metadata = await discoverFitbodOAuthMetadata(config, deps);
+        revocationEndpoint = metadata.revocationEndpoint;
+      } catch {
+        // Best-effort discovery; local disconnect always succeeds.
+      }
+    }
+    if (revocationEndpoint) {
+      const fetchFn = deps?.fetchFn ?? fetch;
+      const tokenToRevoke = existing.refreshToken ?? existing.accessToken;
+      await revokeOAuthTokenBestEffort(fetchFn, {
+        revocationEndpoint,
+        token: tokenToRevoke,
+        clientId: config.clientId,
       });
-    } catch {
-      // Best-effort revocation; local disconnect always succeeds.
     }
   }
 
   deleteOAuthToken(db, 'fitbod');
-  recordFitbodSyncState(db, {
+  recordSyncState(db, 'fitbod', {
     status: 'disconnected',
     syncCursor: null,
     lastErrorCode: null,

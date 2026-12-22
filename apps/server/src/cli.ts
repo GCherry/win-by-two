@@ -15,7 +15,7 @@ import { createDb, type Wb2DbHandle } from './db/client.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
 import { loadFitbodOAuthConfig, type FitbodOAuthConfig } from './fitbod/config.js';
 import { loadGoogleOAuthConfig, type GoogleOAuthConfig } from './google/config.js';
-import type { ServerFetch } from './google/oauth.js';
+import type { ServerFetch } from './shared/oauth-common.js';
 import {
   formatQueryResultMarkdown,
   QUERY_CATALOG,

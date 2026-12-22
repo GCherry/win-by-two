@@ -13,8 +13,7 @@ import {
   workouts,
   workoutSets,
 } from '../db/schema.js';
-import { recordFitbodSyncState } from '../fitbod/oauth.js';
-import { recordGoogleSyncState } from '../google/oauth.js';
+import { recordSyncState } from '../shared/sync-state.js';
 
 const NOW = new Date('2026-12-19T12:00:00.000Z');
 const NOW_ISO = NOW.toISOString();
@@ -36,12 +35,12 @@ afterEach(() => {
 function seedFullFixtures(dbHandle: Wb2DbHandle) {
   const { db } = dbHandle;
 
-  recordFitbodSyncState(db, {
+  recordSyncState(db, 'fitbod', {
     status: 'connected',
     lastSyncedAt: '2026-12-19T11:45:00.000Z',
     updatedAt: NOW_ISO,
   });
-  recordGoogleSyncState(db, {
+  recordSyncState(db, 'google-health', {
     status: 'connected',
     lastSyncedAt: '2026-12-19T11:50:00.000Z',
     updatedAt: NOW_ISO,

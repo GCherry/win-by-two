@@ -1,7 +1,8 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Wb2Database } from '../db/client.js';
-import type { ServerFetch } from '../google/oauth.js';
+import type { ServerFetch } from '../shared/oauth-common.js';
+import { defaultSleep } from '../shared/sleep.js';
 import { FITBOD_PROTOCOL_VERSION, type FitbodOAuthConfig } from './config.js';
 import {
   classifyFitbodError,
@@ -25,8 +26,6 @@ export interface FitbodMcpClientDeps {
   sleep?: (ms: number) => Promise<void>;
   maxRetries?: number;
 }
-
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export async function mapWithConcurrency<T, R>(
   items: readonly T[],

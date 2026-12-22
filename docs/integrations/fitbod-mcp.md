@@ -4,11 +4,12 @@ WB2 integrates with Fitbod's official beta MCP server (`https://fitbod-mcp.fitbo
 
 ## Implementation Files
 
-- [config.ts](../../apps/server/src/fitbod/config.ts) — defaults, env overrides, and HTTPS endpoint pinning (`assertSafeOAuthEndpoint`)
-- [oauth.ts](../../apps/server/src/fitbod/oauth.ts) — RFC 9728 / RFC 8414 discovery, PKCE `S256` flow, serialized token refresh (calling `withTokenRefreshLock` from [db/oauth.ts](../../apps/server/src/db/oauth.ts))
+- [shared/](../../apps/server/src/shared/) — shared server plumbing (`env.ts`, `oauth-common.ts`, `sync-state.ts`, `http-errors.ts`, `sleep.ts`) reused by Fitbod and Google integrations
+- [config.ts](../../apps/server/src/fitbod/config.ts) — defaults, `.env`/`PORT` overrides, and HTTPS endpoint pinning (`assertSafeOAuthEndpoint`)
+- [oauth.ts](../../apps/server/src/fitbod/oauth.ts) — RFC 9728 / RFC 8414 discovery, PKCE `S256` flow, serialized token refresh (calling `withTokenRefreshLock` from [db/oauth.ts](../../apps/server/src/db/oauth.ts)), and best-effort revocation
 - [client.ts](../../apps/server/src/fitbod/client.ts) — Streamable HTTP MCP client (`@modelcontextprotocol/sdk`), concurrency helper, retry/backoff logic
 - [parsers.ts](../../apps/server/src/fitbod/parsers.ts) — structured/JSON MCP payload extraction and SI unit normalization (`kg`, `m`)
-- [sync.ts](../../apps/server/src/fitbod/sync.ts) — backfill/incremental/full sync orchestration, cached detail skip, SQLite checkpointing
+- [sync.ts](../../apps/server/src/fitbod/sync.ts) — backfill/incremental/full sync orchestration with in-process `WeakMap` single-flight deduplication (`createDbSingleFlight`), cached detail skip, SQLite checkpointing
 - [errors.ts](../../apps/server/src/fitbod/errors.ts) — error classification (`401`/`403`/`invalid_grant`, `429`, `5xx`, network) and `Retry-After` parsing
 - [orchestrator.ts](../../apps/server/src/sync/orchestrator.ts) — independent parallel sync across Fitbod and Google Health (`> 60m` stale check)
 - [engine.ts](../../apps/server/src/dedup/engine.ts) — lossless cross-source and in-source cardio deduplication
@@ -44,7 +45,7 @@ Fitbod advertises public-client-only OAuth 2.1 with **Client ID Metadata Documen
   - Access token default TTL: `300s` (`FITBOD_DEFAULT_ACCESS_TTL_SEC` in [config.ts](../../apps/server/src/fitbod/config.ts)).
   - Refresh token default TTL: `7 days` (`FITBOD_DEFAULT_REFRESH_TTL_SEC` in [config.ts](../../apps/server/src/fitbod/config.ts)), rotated on refresh.
   - Concurrent refreshes are serialized via `withTokenRefreshLock('fitbod', ...)` (defined in [db/oauth.ts](../../apps/server/src/db/oauth.ts), called in [oauth.ts](../../apps/server/src/fitbod/oauth.ts)) and persisted atomically to SQLite so rotating refresh tokens cannot race.
-  - Disconnect preserves the local SQLite workout cache (modifying only `oauth_tokens` and `sync_state`). Remote revocation (`https://gate-keeper.fitbod.me/oauth/revoke`) is currently called only when `FITBOD_REVOCATION_URI` is explicitly configured; `disconnectFitbod` does not run discovery or use the discovered `revocationEndpoint` by default.
+  - Disconnect preserves the local SQLite workout cache (modifying only `oauth_tokens` and `sync_state`). `disconnectFitbod` calls `FITBOD_REVOCATION_URI` when explicitly configured, or otherwise runs RFC 9728 / RFC 8414 discovery to call the discovered `revocationEndpoint` best-effort via `revokeOAuthTokenBestEffort`. Discovery or revocation failures never block local disconnect.
 
 ## Live MCP Tools Used by WB2
 
