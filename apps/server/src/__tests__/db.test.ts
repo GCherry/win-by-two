@@ -52,6 +52,7 @@ describe('SQLite DB initialization & migrations', () => {
         'conversations',
         'daily_health_metrics',
         'dedup_overrides',
+        'llm_settings',
         'muscle_balance_snapshots',
         'oauth_tokens',
         'personal_records',

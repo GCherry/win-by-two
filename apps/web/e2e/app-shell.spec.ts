@@ -500,4 +500,118 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     await expect(page.getByText(/readiness score/i)).toHaveCount(0);
     await expect(page.getByText(/sleep score/i)).toHaveCount(0);
   });
+
+  test('renders Settings AI Provider panel and streams Ask WB2 reply with collapsible Data used provenance', async ({
+    page,
+  }) => {
+    const savedMsg = {
+      id: 'e2e-a1',
+      conversationId: 'e2e-c1',
+      role: 'assistant',
+      content: 'Your bench press peaked at 220.5 lb this week.',
+      metadata: {
+        queries: ['exercise-progress'],
+        windowRange: '7D',
+        partialSource: false,
+        provider: 'ollama',
+        model: 'qwen2.5:7b',
+        mode: 'tool-calling',
+        sources: {
+          fitbod: { state: 'connected', lastSyncedAt: '2026-12-22T11:50:00.000Z', freshnessLabel: '10m ago' },
+        },
+      },
+      createdAt: '2026-12-22T12:00:00.000Z',
+    };
+
+    const convStore = {
+      id: 'e2e-c1',
+      title: 'Bench Check',
+      createdAt: '2026-12-22T11:59:00.000Z',
+      updatedAt: '2026-12-22T12:00:00.000Z',
+      messages: [savedMsg],
+    };
+
+    await page.route('**/api/llm/settings', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          activeProvider: 'ollama',
+          activeModel: 'qwen2.5:7b',
+          ready: true,
+          notReadyReason: null,
+          allowLanHttp: false,
+          ollama: { baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' },
+          gemini: { model: 'gemini-2.5-flash', key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
+          anthropic: { model: 'claude-sonnet-4-20250514', key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
+          openai: { model: 'gpt-4o-mini', key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
+          openaiCompatible: { baseUrl: '', model: '', key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
+          updatedAt: '2026-12-22T12:00:00.000Z',
+        }),
+      });
+    });
+
+    await page.route('**/api/llm/ollama/models*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          baseUrl: 'http://localhost:11434',
+          reachable: true,
+          models: [{ name: 'qwen2.5:7b', parameterSize: '7B' }],
+          error: null,
+        }),
+      });
+    });
+
+    await page.route('**/api/conversations', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          conversations: [
+            {
+              id: convStore.id,
+              title: convStore.title,
+              createdAt: convStore.createdAt,
+              updatedAt: convStore.updatedAt,
+              messageCount: convStore.messages.length,
+              lastMessagePreview: savedMsg.content,
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.route('**/api/conversations/e2e-c1', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(convStore),
+      });
+    });
+
+    await page.route('**/api/ask/stream', async (route) => {
+      const sse = [
+        `data: ${JSON.stringify({ type: 'start', conversationId: 'e2e-c1', userMessageId: 'e2e-u1', provider: 'ollama', model: 'qwen2.5:7b', partialSource: false, warnings: [] })}\n\n`,
+        `data: ${JSON.stringify({ type: 'delta', text: 'Your bench press peaked at 220.5 lb this week.' })}\n\n`,
+        `data: ${JSON.stringify({ type: 'done', conversationId: 'e2e-c1', message: savedMsg })}\n\n`,
+      ].join('');
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream; charset=utf-8',
+        body: sse,
+      });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByTestId('llm-provider-panel')).toBeVisible();
+    await expect(page.getByText('Active: ollama (qwen2.5:7b)')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Ask WB2' }).click();
+    await expect(page.getByTestId('provenance-disclosure').first()).toBeVisible();
+    await page.getByTestId('provenance-disclosure').first().locator('summary').click();
+    await expect(page.getByTestId('provenance-disclosure').first()).toContainText('exercise-progress');
+  });
 });

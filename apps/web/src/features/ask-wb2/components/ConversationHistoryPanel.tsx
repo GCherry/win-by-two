@@ -12,12 +12,23 @@ import {
   conversationsQueryOptions,
   createConversationMutationOptions,
   deleteConversationMutationOptions,
+  healthQueryOptions,
+  llmSettingsQueryOptions,
   wb2Keys,
 } from '@wb2/core/hooks';
-import type { ConversationMessageProvenance } from '@wb2/core/types';
-import { Check, Copy, MessageSquarePlus, Send, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Database,
+  MessageSquarePlus,
+  Send,
+  Square,
+  Trash2,
+} from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useShellPreferences, wb2Client } from '../../../app/providers.js';
+import { ProvenanceDisclosure } from './ProvenanceDisclosure.js';
 
 async function copyMarkdownText(markdown: string): Promise<boolean> {
   try {
@@ -31,31 +42,18 @@ async function copyMarkdownText(markdown: string): Promise<boolean> {
   return false;
 }
 
-function summarizeMetadata(metadata: ConversationMessageProvenance): string {
-  const parts: string[] = [];
-  if (metadata.queries && metadata.queries.length > 0) {
-    parts.push(`Queries: ${metadata.queries.join(', ')}`);
-  }
-  if (metadata.windowRange) {
-    parts.push(`Range: ${metadata.windowRange}`);
-  }
-  if (metadata.partialSource) {
-    parts.push('Partial source');
-  }
-  if (metadata.provider) {
-    parts.push(
-      metadata.model ? `${metadata.provider} (${metadata.model})` : metadata.provider,
-    );
-  }
-  return parts.join(' · ');
-}
-
 export interface ConversationHistoryPanelProps {
   compact?: boolean;
 }
 
 export function ConversationHistoryPanel({ compact = false }: ConversationHistoryPanelProps) {
-  const { activeConversationId, setActiveConversationId } = useShellPreferences();
+  const {
+    activeConversationId,
+    setActiveConversationId,
+    askStreamState,
+    startAskStream,
+    stopAskStream,
+  } = useShellPreferences();
   const queryClient = useQueryClient();
 
   const [draftText, setDraftText] = useState('');
@@ -63,6 +61,21 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const listQuery = useQuery(conversationsQueryOptions(wb2Client));
+  const healthQuery = useQuery(healthQueryOptions(wb2Client));
+  const llmQuery = useQuery(llmSettingsQueryOptions(wb2Client));
+  const llmSettings = llmQuery.data;
+  const isLlmReady = Boolean(llmSettings?.ready && llmSettings.activeProvider !== 'none');
+
+  const sources = healthQuery.data?.sources ?? [];
+  const partialSourceWarning =
+    sources.length === 2 &&
+    sources.some((s) => s.state === 'connected') &&
+    sources.some((s) => s.state !== 'connected');
+  const missingSourceLabels = sources
+    .filter((s) => s.state !== 'connected')
+    .map((s) => s.label)
+    .join(', ');
+
   const conversations = listQuery.data?.conversations ?? [];
 
   const resolvedActiveId =
@@ -112,7 +125,9 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
     },
   });
 
+  const isStreaming = Boolean(askStreamState?.active);
   const isMutating =
+    isStreaming ||
     createMutation.isPending ||
     appendMutation.isPending ||
     deleteMutation.isPending ||
@@ -122,10 +137,16 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
     createMutation.mutate({ title: 'New Conversation' });
   };
 
-  const handleSubmitNote = async (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = draftText.trim();
     if (!trimmed || isMutating) {
+      return;
+    }
+
+    setDraftText('');
+    if (isLlmReady) {
+      await startAskStream(trimmed, resolvedActiveId);
       return;
     }
 
@@ -139,7 +160,6 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
         message: { role: 'user', content: trimmed },
       });
     }
-    setDraftText('');
   };
 
   const handleCopyMarkdown = async () => {
@@ -212,6 +232,20 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
         </div>
       </div>
 
+      {isLlmReady && partialSourceWarning && (
+        <div
+          role="note"
+          data-testid="partial-source-notice"
+          className="rounded-xl border border-line bg-accent-2-soft px-3 py-2 text-xs text-ink flex items-start gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-accent-2 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            Partial-source mode: <strong>{missingSourceLabels}</strong> is not currently connected.
+            Ask WB2 will answer from your available cached data and note what is missing.
+          </span>
+        </div>
+      )}
+
       <div
         className={`grid gap-4 ${compact ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'}`}
       >
@@ -223,13 +257,17 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
 
           {!listQuery.isLoading && conversations.length === 0 && (
             <div className="rounded-xl border border-dashed border-line-strong bg-bg p-4 text-xs text-muted">
-              No saved Conversations yet. Click <strong>New Conversation</strong> or save a prompt
-              below to start a local SQLite thread.
+              No saved Conversations yet. Click <strong>New Conversation</strong> or{' '}
+              {isLlmReady ? 'ask a question below' : 'save a prompt below'} to start a local SQLite
+              thread.
             </div>
           )}
 
           {conversations.length > 0 && (
-            <ul className="space-y-2 max-h-64 overflow-y-auto pr-1" aria-label="Saved Conversations">
+            <ul
+              className="space-y-2 max-h-64 overflow-y-auto pr-1"
+              aria-label="Saved Conversations"
+            >
               {conversations.map((conv) => {
                 const isSelected = conv.id === resolvedActiveId;
                 return (
@@ -310,53 +348,119 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
                 </button>
               </div>
 
-              <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
-                {activeDetail.messages.length === 0 ? (
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                {activeDetail.messages.length === 0 && !askStreamState ? (
                   <p className="text-xs text-muted py-4 text-center">
                     No messages in this Conversation yet.
                   </p>
                 ) : (
-                  activeDetail.messages.map((msg) => {
-                    const summary = msg.metadata ? summarizeMetadata(msg.metadata) : '';
-                    return (
-                      <article
-                        key={msg.id}
-                        className={`rounded-xl p-2.5 text-xs space-y-1.5 ${
-                          msg.role === 'user'
-                            ? 'bg-surface-2 text-ink'
-                            : 'border border-line bg-surface text-ink'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold uppercase tracking-wider text-[10px] text-accent">
-                            {msg.role === 'user' ? 'You' : 'Ask WB2'}
+                  activeDetail.messages.map((msg) => (
+                    <article
+                      key={msg.id}
+                      className={`rounded-xl p-2.5 text-xs space-y-2 ${
+                        msg.role === 'user'
+                          ? 'bg-surface-2 text-ink'
+                          : 'border border-line bg-surface text-ink'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold uppercase tracking-wider text-[10px] text-accent">
+                          {msg.role === 'user' ? 'You' : 'Ask WB2'}
+                        </span>
+                        <span className="text-[10px] text-muted num">
+                          {formatSyncFreshness(msg.createdAt)}
+                        </span>
+                      </div>
+                      <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                      <ProvenanceDisclosure metadata={msg.metadata} />
+                    </article>
+                  ))
+                )}
+
+                {askStreamState && (
+                  <article
+                    data-testid="streaming-assistant-message"
+                    aria-live="polite"
+                    className="rounded-xl p-2.5 text-xs space-y-2 border border-accent bg-surface text-ink"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold uppercase tracking-wider text-[10px] text-accent">
+                        Ask WB2 {askStreamState.active ? '· Streaming…' : ''}
+                      </span>
+                      {askStreamState.fallbackReason && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-accent-2-soft text-accent-2">
+                          Snapshot fallback
+                        </span>
+                      )}
+                    </div>
+                    {askStreamState.toolSteps.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {askStreamState.toolSteps.map((step) => (
+                          <span
+                            key={step.callId}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-surface-2 text-muted"
+                          >
+                            <Database className="w-3 h-3 text-accent" aria-hidden="true" />
+                            <span>{step.summary ?? step.tool}</span>
                           </span>
-                          <span className="text-[10px] text-muted num">
-                            {formatSyncFreshness(msg.createdAt)}
-                          </span>
-                        </div>
-                        <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
-                        {summary && (
-                          <div className="text-[10px] text-muted border-t border-line pt-1">
-                            Data used: {summary}
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })
+                        ))}
+                      </div>
+                    )}
+                    {askStreamState.assistantText ? (
+                      <p className="whitespace-pre-wrap leading-relaxed">
+                        {askStreamState.assistantText}
+                      </p>
+                    ) : askStreamState.active ? (
+                      <p className="text-muted italic">Querying local cache…</p>
+                    ) : null}
+                    {askStreamState.errorMessage && (
+                      <p role="alert" className="text-danger font-semibold">
+                        {askStreamState.errorMessage}
+                      </p>
+                    )}
+                  </article>
                 )}
               </div>
             </>
           ) : (
-            <div className="text-xs text-muted py-6 text-center">
-              Select a Conversation or compose a note below to begin.
+            <div className="space-y-3 py-4">
+              {askStreamState ? (
+                <article
+                  data-testid="streaming-assistant-message"
+                  aria-live="polite"
+                  className="rounded-xl p-2.5 text-xs space-y-2 border border-accent bg-surface text-ink"
+                >
+                  <div className="font-bold uppercase tracking-wider text-[10px] text-accent">
+                    Ask WB2 {askStreamState.active ? '· Streaming…' : ''}
+                  </div>
+                  <p className="whitespace-pre-wrap leading-relaxed">
+                    {askStreamState.assistantText || 'Querying local cache…'}
+                  </p>
+                  {askStreamState.errorMessage && (
+                    <p role="alert" className="text-danger font-semibold">
+                      {askStreamState.errorMessage}
+                    </p>
+                  )}
+                </article>
+              ) : (
+                <p className="text-xs text-muted text-center">
+                  {isLlmReady
+                    ? 'Ask a fitness question below to start a streamed Conversation.'
+                    : 'Select a Conversation or compose a note below to begin.'}
+                </p>
+              )}
             </div>
           )}
 
-          {/* Local note / prompt composer */}
-          <form onSubmit={(e) => void handleSubmitNote(e)} className="pt-2 border-t border-line space-y-2">
-            <label htmlFor={`ask-wb2-note-${compact ? 'drawer' : 'view'}`} className="visually-hidden">
-              Save prompt or note to Conversation
+          {/* Composer */}
+          <form onSubmit={(e) => void handleSubmit(e)} className="pt-2 border-t border-line space-y-2">
+            <label
+              htmlFor={`ask-wb2-note-${compact ? 'drawer' : 'view'}`}
+              className="visually-hidden"
+            >
+              {isLlmReady
+                ? 'Ask WB2 a fitness question'
+                : 'Save prompt or note to Conversation'}
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -364,17 +468,32 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
                 type="text"
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
-                placeholder="Save a question or training note to SQLite…"
+                placeholder={
+                  isLlmReady
+                    ? `Ask ${llmSettings?.activeProvider} about your workouts, recovery, or PRs…`
+                    : 'Save a question or training note to SQLite…'
+                }
                 className="flex-1 min-w-0 min-h-9 px-3 py-1.5 rounded-xl border border-line-strong bg-surface text-xs text-ink placeholder:text-muted"
               />
-              <button
-                type="submit"
-                disabled={isMutating || draftText.trim().length === 0}
-                className="min-h-9 px-3 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-90 transition disabled:opacity-50"
-              >
-                <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Save</span>
-              </button>
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={stopAskStream}
+                  className="min-h-9 px-3 py-1.5 rounded-xl bg-danger text-invert-ink text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-90 transition"
+                >
+                  <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={isMutating || draftText.trim().length === 0}
+                  className="min-h-9 px-3 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-90 transition disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isLlmReady ? 'Ask' : 'Save'}</span>
+                </button>
+              )}
             </div>
           </form>
         </div>

@@ -2,6 +2,7 @@ import type {
   ActivityBalanceQueryData,
   BodyTrendsQueryData,
   CacheStatusQueryData,
+  ExerciseProgressQueryData,
   MuscleBalanceQueryData,
   QueryEnvelope,
   RecentTrainingQueryData,
@@ -85,6 +86,35 @@ export function formatQueryResultMarkdown(envelope: QueryEnvelope<unknown>): str
           lines.push(
             `| ${m.muscleGroup} | ${m.setsCount} | ${m.volumeKg} | ${m.percentage}% | ${m.neglected ? 'yes' : 'no'} |`,
           );
+        }
+      }
+      break;
+    }
+
+    case 'exercise-progress': {
+      const data = envelope.data as ExerciseProgressQueryData;
+      lines.push(
+        `### Exercise Progress: ${data.exerciseQuery || '(unspecified)'} (${data.window.range})`,
+        `- **Matched:** ${data.matchedExercises.join(', ') || 'none'}`,
+        `- **Sessions:** ${data.sessionsCount}`,
+        `- **Best Weight:** ${data.bestWeightLabel ?? 'n/a'}`,
+        `- **Best Est. 1RM (Epley):** ${data.bestEstimated1RmLabel ?? 'n/a'}`,
+        `- **Total Volume:** ${data.totalVolumeLabel}`,
+      );
+      if (data.sessions.length > 0) {
+        lines.push('', '| Date | Exercise | Sets | Reps | Max Weight | Est. 1RM | Volume |', '|---|---|---:|---:|---:|---:|---:|');
+        for (const s of data.sessions) {
+          lines.push(
+            `| ${s.date} | ${s.exerciseName} | ${s.setsCount} | ${s.totalReps} | ${s.maxWeightLabel ?? 'n/a'} | ${s.estimated1RmLabel ?? 'n/a'} | ${s.totalVolumeLabel} |`,
+          );
+        }
+      } else if (data.availableExercises.length > 0) {
+        lines.push(`- **Available exercises (sample):** ${data.availableExercises.slice(0, 12).join(', ')}`);
+      }
+      if (data.personalRecords.length > 0) {
+        lines.push('', '#### Personal Records');
+        for (const pr of data.personalRecords) {
+          lines.push(`- **${pr.exerciseName}** (${pr.metricType}): ${pr.formattedValue} on ${pr.achievedAt.slice(0, 10)}`);
         }
       }
       break;

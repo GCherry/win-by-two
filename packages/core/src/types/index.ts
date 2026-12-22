@@ -149,6 +149,8 @@ export interface ConversationSourceProvenance {
   freshnessLabel?: string;
 }
 
+export type ConversationAnswerMode = 'tool-calling' | 'snapshot-fallback';
+
 export interface ConversationMessageProvenance {
   queries?: QueryName[];
   windowRange?: TimeRange;
@@ -158,6 +160,8 @@ export interface ConversationMessageProvenance {
   partialSource?: boolean;
   provider?: string | null;
   model?: string | null;
+  mode?: ConversationAnswerMode | null;
+  fallbackReason?: string | null;
 }
 
 export interface ConversationMessage {
@@ -600,6 +604,7 @@ export interface DashboardResponse {
 export type QueryName =
   | 'recent-training'
   | 'muscle-balance'
+  | 'exercise-progress'
   | 'recovery'
   | 'activity-balance'
   | 'body-trends'
@@ -841,3 +846,183 @@ export interface CacheStatusQueryData {
   targets: UserTargets;
   tableCounts: CacheTableCounts;
 }
+
+export interface ExerciseProgressSessionPoint {
+  workoutId: string;
+  date: string;
+  startedAt: string;
+  exerciseName: string;
+  setsCount: number;
+  totalReps: number;
+  maxWeightKg: number | null;
+  maxWeightLabel: string | null;
+  totalVolumeKg: number;
+  totalVolumeLabel: string;
+  estimated1RmKg: number | null;
+  estimated1RmLabel: string | null;
+}
+
+export interface ExerciseProgressQueryData {
+  exerciseQuery: string;
+  matchedExercises: string[];
+  availableExercises: string[];
+  window: QueryWindow;
+  sessionsCount: number;
+  bestWeightKg: number | null;
+  bestWeightLabel: string | null;
+  bestEstimated1RmKg: number | null;
+  bestEstimated1RmLabel: string | null;
+  weightDeltaKg: number | null;
+  totalVolumeKg: number;
+  totalVolumeLabel: string;
+  sessions: ExerciseProgressSessionPoint[];
+  personalRecords: QueryPersonalRecordItem[];
+}
+
+export type LlmProviderId =
+  | 'none'
+  | 'ollama'
+  | 'gemini'
+  | 'anthropic'
+  | 'openai'
+  | 'openai-compatible';
+
+export type ByoLlmProviderId = 'gemini' | 'anthropic' | 'openai' | 'openai-compatible';
+
+export type LlmApiKeySource = 'env' | 'saved' | 'none';
+
+export interface LlmProviderKeyStatus {
+  provider: ByoLlmProviderId;
+  configured: boolean;
+  source: LlmApiKeySource;
+  hasEnvKey: boolean;
+  hasSavedKey: boolean;
+}
+
+export interface LlmSettingsResponse {
+  activeProvider: LlmProviderId;
+  activeModel: string | null;
+  ready: boolean;
+  notReadyReason: string | null;
+  allowLanHttp: boolean;
+  ollama: {
+    baseUrl: string;
+    model: string;
+  };
+  gemini: {
+    model: string;
+    key: LlmProviderKeyStatus;
+  };
+  anthropic: {
+    model: string;
+    key: LlmProviderKeyStatus;
+  };
+  openai: {
+    model: string;
+    key: LlmProviderKeyStatus;
+  };
+  openaiCompatible: {
+    baseUrl: string;
+    model: string;
+    key: LlmProviderKeyStatus;
+  };
+  updatedAt: string;
+}
+
+export interface UpdateLlmSettingsInput {
+  activeProvider?: LlmProviderId;
+  ollama?: {
+    baseUrl?: string;
+    model?: string;
+  };
+  gemini?: {
+    model?: string;
+    apiKey?: string | null;
+  };
+  anthropic?: {
+    model?: string;
+    apiKey?: string | null;
+  };
+  openai?: {
+    model?: string;
+    apiKey?: string | null;
+  };
+  openaiCompatible?: {
+    baseUrl?: string;
+    model?: string;
+    apiKey?: string | null;
+  };
+}
+
+export interface OllamaModelInfo {
+  name: string;
+  sizeBytes?: number;
+  modifiedAt?: string;
+  parameterSize?: string;
+  family?: string;
+}
+
+export interface OllamaModelsResponse {
+  baseUrl: string;
+  reachable: boolean;
+  models: OllamaModelInfo[];
+  error: string | null;
+}
+
+export interface LlmConnectionTestResponse {
+  ok: boolean;
+  provider: LlmProviderId;
+  model: string | null;
+  latencyMs: number;
+  message: string;
+  toolsHint?: 'supported' | 'fallback-ready' | 'unknown';
+}
+
+export interface AskWb2StreamRequest {
+  conversationId?: string | null;
+  prompt: string;
+  range?: TimeRange;
+}
+
+export type AskWb2StreamEvent =
+  | {
+      type: 'start';
+      conversationId: string;
+      userMessageId: string;
+      provider: LlmProviderId;
+      model: string;
+      partialSource: boolean;
+      warnings: string[];
+    }
+  | {
+      type: 'tool_start';
+      callId: string;
+      tool: QueryName;
+      args: Record<string, unknown>;
+    }
+  | {
+      type: 'tool_result';
+      callId: string;
+      tool: QueryName;
+      ok: boolean;
+      summary: string;
+    }
+  | {
+      type: 'fallback';
+      mode: 'snapshot-fallback';
+      reason: string;
+    }
+  | {
+      type: 'delta';
+      text: string;
+    }
+  | {
+      type: 'done';
+      conversationId: string;
+      message: ConversationMessage;
+    }
+  | {
+      type: 'error';
+      code: string;
+      message: string;
+    };

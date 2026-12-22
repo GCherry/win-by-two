@@ -19,6 +19,10 @@ const EXPECTED_MUTATING_ROUTES = [
   'DELETE /api/conversations',
   'POST /api/conversations/:id/messages',
   'DELETE /api/conversations/:id',
+  'PUT /api/llm/settings',
+  'DELETE /api/llm/settings/api-key/:provider',
+  'POST /api/llm/test',
+  'POST /api/ask/stream',
 ];
 
 const handles: Wb2DbHandle[] = [];

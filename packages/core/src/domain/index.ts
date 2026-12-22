@@ -399,6 +399,16 @@ export function compactConversationProvenance(
   if (metadata.model !== undefined && metadata.model !== null && metadata.model !== '') {
     compact.model = metadata.model;
   }
+  if (metadata.mode === 'tool-calling' || metadata.mode === 'snapshot-fallback') {
+    compact.mode = metadata.mode;
+  }
+  if (
+    metadata.fallbackReason !== undefined &&
+    metadata.fallbackReason !== null &&
+    metadata.fallbackReason.trim() !== ''
+  ) {
+    compact.fallbackReason = metadata.fallbackReason.trim().slice(0, 240);
+  }
 
   return Object.keys(compact).length > 0 ? compact : null;
 }
@@ -454,9 +464,19 @@ function formatProvenanceLine(metadata: ConversationMessageProvenance): string |
       parts.push(`sources: ${srcParts.join(', ')}`);
     }
   }
+  if (metadata.partialSource) {
+    parts.push('partial source');
+  }
   if (metadata.provider || metadata.model) {
     parts.push(
       `provider: ${[metadata.provider, metadata.model].filter(Boolean).join(' / ')}`,
+    );
+  }
+  if (metadata.mode === 'snapshot-fallback') {
+    parts.push(
+      metadata.fallbackReason
+        ? `mode: snapshot-fallback (${metadata.fallbackReason})`
+        : 'mode: snapshot-fallback',
     );
   }
   if (parts.length === 0) {
@@ -487,4 +507,71 @@ export function formatConversationAsMarkdown(conversation: ConversationDetail): 
   }
 
   return lines.join('\n');
+}
+
+export const LLM_PROVIDERS = [
+  { id: 'none', label: 'No LLM (Default)' },
+  { id: 'ollama', label: 'Ollama (Local)' },
+  { id: 'gemini', label: 'Gemini (BYO Key)' },
+  { id: 'anthropic', label: 'Anthropic (BYO Key)' },
+  { id: 'openai', label: 'OpenAI (BYO Key)' },
+  { id: 'openai-compatible', label: 'OpenAI-Compatible (BYO)' },
+] as const;
+
+export const BYO_LLM_PROVIDERS = [
+  'gemini',
+  'anthropic',
+  'openai',
+  'openai-compatible',
+] as const;
+
+export const DEFAULT_OLLAMA_BASE_URL = 'http://localhost:11434';
+
+export const DEFAULT_LLM_MODELS = {
+  gemini: 'gemini-2.5-flash',
+  anthropic: 'claude-sonnet-4-20250514',
+  openai: 'gpt-4o-mini',
+  'openai-compatible': '',
+} as const;
+
+export interface ParsedSseEvent {
+  event: string;
+  data: string;
+}
+
+/**
+ * Pure ES2022 incremental SSE parser handling arbitrary chunk boundaries and CRLF newlines.
+ */
+export function parseSseChunk(
+  chunk: string,
+  carryBuffer = '',
+): { events: ParsedSseEvent[]; buffer: string } {
+  const combined = (carryBuffer + chunk).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const frames = combined.split('\n\n');
+  const buffer = frames.pop() ?? '';
+  const events: ParsedSseEvent[] = [];
+
+  for (const frame of frames) {
+    if (!frame.trim()) {
+      continue;
+    }
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const rawLine of frame.split('\n')) {
+      if (rawLine.startsWith(':')) {
+        continue;
+      }
+      if (rawLine.startsWith('event:')) {
+        eventName = rawLine.slice(6).trim() || 'message';
+      } else if (rawLine.startsWith('data:')) {
+        const value = rawLine.slice(5);
+        dataLines.push(value.startsWith(' ') ? value.slice(1) : value);
+      }
+    }
+    if (dataLines.length > 0) {
+      events.push({ event: eventName, data: dataLines.join('\n') });
+    }
+  }
+
+  return { events, buffer };
 }

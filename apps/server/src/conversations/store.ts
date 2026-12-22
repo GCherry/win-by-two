@@ -32,6 +32,7 @@ const VALID_ROLES: readonly ConversationRole[] = ['user', 'assistant'];
 const VALID_QUERY_NAMES: readonly QueryName[] = [
   'recent-training',
   'muscle-balance',
+  'exercise-progress',
   'recovery',
   'activity-balance',
   'body-trends',
@@ -147,6 +148,26 @@ export function validateProvenanceMetadata(
     throw new ConversationValidationError('metadata.model must be a string or null');
   }
   if (typeof obj.model === 'string') candidate.model = obj.model.slice(0, 120);
+
+  if (obj.mode !== undefined && obj.mode !== null) {
+    if (obj.mode !== 'tool-calling' && obj.mode !== 'snapshot-fallback') {
+      throw new ConversationValidationError(
+        'metadata.mode must be "tool-calling", "snapshot-fallback", or null',
+      );
+    }
+    candidate.mode = obj.mode;
+  }
+
+  if (
+    obj.fallbackReason !== undefined &&
+    obj.fallbackReason !== null &&
+    typeof obj.fallbackReason !== 'string'
+  ) {
+    throw new ConversationValidationError('metadata.fallbackReason must be a string or null');
+  }
+  if (typeof obj.fallbackReason === 'string') {
+    candidate.fallbackReason = obj.fallbackReason.slice(0, 240);
+  }
 
   if (obj.sources !== undefined) {
     if (!obj.sources || typeof obj.sources !== 'object' || Array.isArray(obj.sources)) {

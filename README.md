@@ -1,15 +1,32 @@
 # Win By Two (WB2)
 
-Local fitness tracker and query UI combining **Fitbod MCP** and the **Google Health API**.
+Local-first fitness tracker and query UI combining **Fitbod MCP** and the **Google Health API**, backed by an embedded SQLite cache (`./data/wb2.sqlite`, WAL mode).
 
 ## Overview
 
-- **Fitbod MCP (`fitbod`):** Natural-language Q&A over workout history, exercise progress, personal records, muscle balance, and training reviews.
-- **Google Health API:** Local access to Fitbit and Google Health metrics (successor to the retired legacy Fitbit Web API and deprecated Google Fit REST API).
+- **Fitbod MCP (`fitbod`):** Workouts, sets/reps/weight, personal records (PRs), muscle balance snapshots, and Strength Score over Streamable HTTP.
+- **Google Health API (`google-health`):** Fitbit and Google Health biometrics (steps, active zone minutes, calories, sleep stages, HRV, resting heart rate, weight, body fat) and non-Fitbod Activities (successor to the retired legacy Fitbit Web API and deprecated Google Fit REST API).
+- **Local-only storage & security:** Rotating OAuth tokens, synced records (with lossless `raw_json` snapshots), settings, targets, deduplication overrides, Conversations, and optional write-only BYO LLM API keys stay in your local SQLite database. Mutating localhost routes enforce same-origin CSRF checks (`Sec-Fetch-Site` / allowlisted loopback `Origin`) and strict `Content-Type: application/json` (`415` on non-JSON bodies).
+
+## Features
+
+- **Main Cockpit Dashboard:**
+  - Persistent Left Icon Rail and top bar with `7D` | `30D` | `90D` | `YTD` | `All` windows, **US Imperial / Metric** toggle, and 2 palettes (`Mint · Gold · Black`, `Gold · Black · White`) × **Dark / Light** mode.
+  - Overview rings, Daily Targets (raw sleep, HRV, RHR, body composition, and calories compared against your personal 30-day baselines — no fabricated readiness or sleep scores), Dual-Wave Volume × HRV chart, Recent PRs, Muscle Load `< 60%` under-hit callouts, Attendance Calendar, and a docked **Ask WB2** Right-Rail widget.
+- **Workouts & Biometrics Feed:**
+  - Unified timeline combining Fitbod Workouts and Google Health Activities with lazy set-by-set drill-down and PR badges, filterable **PR History** tab, and **Daily Biometrics** table.
+- **Lossless Deduplication Engine:**
+  - Automatically flags overlapping Fitbod ↔ Google Health sessions (`±15m` start / `±20%` duration) and duplicate in-source cardio (`±5m`) without deleting source rows. Users can inspect duplicate groups, switch the preferred primary record, or persist **Keep both** overrides (`dedup_overrides`).
+- **Ask WB2 (No-LLM, Local CLI, Ollama & BYO API Keys):**
+  - **No-LLM mode (default):** Displays per-source freshness, a **Refresh / Sync** button, 6 one-click copy benchmark question chips, and full local SQLite **Conversation** history (auto-titles, 10-message rolling context window, Markdown copy, single delete, confirmed clear-all).
+  - **Local IDE / Antigravity Chat:** Use `pnpm wb2 query ...` and [`.agents/skills/ask-wb2/SKILL.md`](.agents/skills/ask-wb2/SKILL.md) to answer questions directly from SQLite with zero extra API keys.
+  - **In-app LLM providers (optional):** Connect local **Ollama** (with `/api/tags` model auto-discovery and automatic structured snapshot fallback when a model lacks tool calling) or a **BYO API Key** provider (**Gemini**, **Anthropic**, **OpenAI**, or **OpenAI-compatible**). Responses stream live via SSE (`POST /api/ask/stream`) over 8 typed read-only SQLite query tools, render a collapsible **"Data used"** provenance block on each assistant reply (queried tools, date window, per-source freshness, provider/model, and fallback mode), and handle partial-source states gracefully when one integration is disconnected or expired.
+- **Resilient Sync:**
+  - Parallel per-source sync with stale-only auto-sync on app open (`> 60m`), resumable checkpointed Fitbod backfill with cache skipping and `Retry-After` pacing, Google Health `dailyRollUp` / `reconcile` sync, proactive `≤ 24h` expiry badges, and non-blocking reconnect banners for 7-day OAuth expiry.
 
 ## Local Setup
 
-> **Never commit** `client_secret.json`, `.env`, OAuth token caches, or downloaded health data exports. Each local checkout supplies its own Google Cloud OAuth credentials.
+> **Never commit** `client_secret.json`, `.env`, OAuth token caches, SQLite databases, or downloaded health data exports. Each local checkout supplies its own credentials.
 
 ### Prerequisites & Quick Start
 
@@ -31,6 +48,7 @@ Fitbod MCP connects to `https://fitbod-mcp.fitbod.me/mcp` over Streamable HTTP u
 2. Open **Settings -> Data Sources & Connections** and select **Connect Fitbod MCP**.
 3. Sign in with your Fitbod account and approve the `workouts:read` scope.
 4. Fitbod redirects to `http://127.0.0.1:8765/auth/fitbod/callback` and saves rotating OAuth tokens in the local SQLite database. Access tokens expire after 5 minutes and refresh automatically; reconnect if you leave the app unused for 7 days.
+5. Use **Full Backfill** in Settings to run a resumable full-history backfill if you want workouts older than the default 365-day initial sync.
 
 Optional `.env` overrides (see `.env.example`):
 
@@ -63,6 +81,45 @@ Optional `.env` overrides (see `.env.example`):
 - `GOOGLE_REDIRECT_URI` (default: `http://127.0.0.1:8765/auth/google/callback`, follows `PORT`)
 - `WB2_WEB_URL` (default: `http://127.0.0.1:5173`)
 
+### Ask WB2 In-App LLM Setup (Optional)
+
+In **Settings -> Ask WB2 AI Provider**, you can stay on **No LLM (Default)** or enable a streaming provider using zero-dependency server-side `fetch` adapters:
+
+- **Ollama (Local):**
+  1. Start Ollama locally (default `http://localhost:11434`) and pull a model (for example `ollama pull qwen2.5:7b` or `ollama pull llama3.2`).
+  2. Select **Ollama (Local)** in Settings, click **Refresh Models** to auto-discover installed tags, pick a model, and click **Save AI Settings**.
+  3. If your selected model does not support tool calling, WB2 automatically falls back to a structured read-only snapshot for the active range and labels the message's **"Data used"** block with `Snapshot fallback`.
+- **BYO API Key (`Gemini`, `Anthropic`, `OpenAI`, `OpenAI-Compatible`):**
+  - Provide keys via `.env` (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`) **or** enter them in Settings (write-only, persisted in local SQLite).
+  - `.env` always takes precedence when set. Raw API keys are never returned to the browser, stored in `localStorage`, or placed in `VITE_*` variables; Gemini sends keys via the `x-goog-api-key` header only.
+  - Only scoped read-only query tool results (never OAuth tokens or unrequested tables) are sent to the configured provider.
+- **Base URL policy:** Configurable Ollama and OpenAI-compatible URLs allow `https://` and loopback `http://` (`localhost`, `127.0.0.1`, `[::1]`) by default. To allow private LAN `http://` hosts (`10.x`, `172.16–31.x`, `192.168.x`, `fc00::/7`, `*.local`), set `WB2_ALLOW_LAN_LLM_URLS=1` in `.env`. Embedded credentials, link-local metadata hosts (`169.254.0.0/16`), and public plain `http://` URLs are always rejected.
+
+## Local `wb2` CLI
+
+Query your local SQLite cache from a terminal or IDE agent without making network calls or paying extra API costs:
+
+```bash
+pnpm wb2 query --list
+pnpm wb2 query recent-training --range 7D --markdown
+pnpm wb2 query muscle-balance --range 30D --window-key 4w
+pnpm wb2 query exercise-progress --exercise "Barbell Bench Press" --range 90D
+pnpm wb2 query recovery --range 7D --baseline-days 90
+pnpm wb2 query activity-balance --range 30D
+pnpm wb2 query body-trends --range 90D --units metric
+pnpm wb2 query rollup --period weekly --range 90D
+pnpm wb2 query status
+```
+
+All query commands support `--format json|markdown` (`--markdown`), `--range 7D|30D|90D|YTD|All`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, `--units imperial|metric`, `--limit N`, and `--db <path>`.
+
+Trigger an explicit sync when you want to refresh cached data:
+
+```bash
+pnpm wb2 sync --format markdown
+pnpm wb2 sync --source fitbod --only-stale
+```
+
 ## CI/CD & Quality Gates
 
 GitHub Actions workflows live in `.github/workflows/` and run on Node.js `22` with `pnpm` (`--frozen-lockfile`):
@@ -83,9 +140,9 @@ GitHub Actions workflows live in `.github/workflows/` and run on Node.js `22` wi
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm lint
-pnpm typecheck
 pnpm build
+pnpm typecheck
+pnpm lint
 pnpm test
 pnpm audit --prod --audit-level=high
 pnpm test:e2e
@@ -105,8 +162,10 @@ Once the first green workflow run registers check names on `main`, enable branch
 
 ## Documentation
 
+- [CODING_STANDARDS.md](CODING_STANDARDS.md) — Judgement-only invariants for `apps/server/`, cross-layer seams, OAuth/SSRF/CSRF hygiene, SQLite discipline, and testing
 - [DESIGN.md](DESIGN.md) — Locked `mint-gold-black` and `gold-black-white` palettes (Dark & Light modes) and layout tokens
 - [docs/integrations/fitbod-mcp.md](docs/integrations/fitbod-mcp.md) — Fitbod MCP transport, OAuth 2.1 CIMD flow, live tools, sync resilience, and beta constraints
 - [docs/integrations/google-health-api.md](docs/integrations/google-health-api.md) — Google Health API `v4` scopes, scope separation, endpoints, filters, quotas, and personal-use OAuth caveats
 - [docs/architecture/react-expo-portable.md](docs/architecture/react-expo-portable.md) — `pnpm` monorepo boundaries, `@wb2/core` exports, API/hooks pattern, and Expo portability notes
+- [.agents/skills/ask-wb2/SKILL.md](.agents/skills/ask-wb2/SKILL.md) — Local cache-first fitness Q&A routing skill over the `wb2` CLI
 - [.agents/skills/wb2-react/SKILL.md](.agents/skills/wb2-react/SKILL.md) — Repo-specific frontend conventions for `packages/core/` and `apps/web/`

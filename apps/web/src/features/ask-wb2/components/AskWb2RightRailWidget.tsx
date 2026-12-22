@@ -7,11 +7,12 @@ import {
 import {
   conversationsQueryOptions,
   healthQueryOptions,
+  llmSettingsQueryOptions,
   triggerParallelSyncMutationOptions,
   wb2Keys,
 } from '@wb2/core/hooks';
 import type { BenchmarkQuestionChip, SyncSourceStatus } from '@wb2/core/types';
-import { Check, Copy, Maximize2, MessageSquare, RefreshCw } from 'lucide-react';
+import { Check, Copy, Maximize2, MessageSquare, RefreshCw, Send } from 'lucide-react';
 import { useState } from 'react';
 import { useShellPreferences, wb2Client } from '../../../app/providers.js';
 
@@ -43,10 +44,13 @@ async function copyPrompt(prompt: string): Promise<void> {
 }
 
 export function AskWb2RightRailWidget() {
-  const { openAskDrawer, setActiveNav } = useShellPreferences();
+  const { openAskDrawer, setActiveNav, submitQuickAsk } = useShellPreferences();
   const queryClient = useQueryClient();
   const healthQuery = useQuery(healthQueryOptions(wb2Client));
   const conversationsQuery = useQuery(conversationsQueryOptions(wb2Client));
+  const llmQuery = useQuery(llmSettingsQueryOptions(wb2Client));
+  const llmSettings = llmQuery.data;
+  const isLlmReady = Boolean(llmSettings?.ready && llmSettings.activeProvider !== 'none');
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -78,14 +82,20 @@ export function AskWb2RightRailWidget() {
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-black text-ink">Ask WB2</h2>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-accent-soft text-accent">
-              No-LLM
+            <span
+              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                isLlmReady ? 'bg-ok-soft text-ok' : 'bg-accent-soft text-accent'
+              }`}
+            >
+              {isLlmReady ? llmSettings?.activeProvider : 'No-LLM'}
             </span>
           </div>
           <p className="text-[11px] text-muted mt-0.5">
-            Copy benchmark prompts or open local Conversation history.
+            {isLlmReady
+              ? 'Ask a benchmark question or open your Conversation drawer.'
+              : 'Copy benchmark prompts or open local Conversation history.'}
           </p>
         </div>
 
@@ -138,7 +148,7 @@ export function AskWb2RightRailWidget() {
         </button>
       </div>
 
-      {/* 6 one-click copy benchmark question chips */}
+      {/* 6 benchmark question chips */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold uppercase tracking-wider text-muted">
@@ -152,7 +162,34 @@ export function AskWb2RightRailWidget() {
         <div className="flex flex-wrap gap-1.5">
           {ASK_WB2_BENCHMARK_QUESTIONS.map((chip) => {
             const isCopied = copiedId === chip.id;
-            return (
+            return isLlmReady ? (
+              <div
+                key={chip.id}
+                className="inline-flex items-center rounded-lg border border-line bg-bg overflow-hidden"
+              >
+                <button
+                  type="button"
+                  onClick={() => submitQuickAsk(chip.prompt)}
+                  aria-label={`Ask benchmark question: ${chip.label}`}
+                  className="min-h-7 px-2 py-1 text-[11px] font-semibold text-ink inline-flex items-center gap-1 hover:bg-surface-2 hover:text-accent transition text-left"
+                >
+                  <Send className="w-3 h-3 text-accent shrink-0" aria-hidden="true" />
+                  <span>{chip.label}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy(chip)}
+                  aria-label={`Copy benchmark question: ${chip.label}`}
+                  className="min-h-7 px-1.5 py-1 border-l border-line text-muted hover:text-ink hover:bg-surface-2 transition"
+                >
+                  {isCopied ? (
+                    <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3 h-3" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            ) : (
               <button
                 key={chip.id}
                 type="button"

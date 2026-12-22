@@ -2,7 +2,10 @@ import type {
   ActivityDetailResponse,
   AppendConversationMessageInput,
   AppSettings,
+  AskWb2StreamEvent,
+  AskWb2StreamRequest,
   BiometricsResponse,
+  ByoLlmProviderId,
   ClearConversationsResponse,
   ConversationContextWindow,
   ConversationDetail,
@@ -15,6 +18,10 @@ import type {
   DeleteDedupOverrideResponse,
   FeedSourceFilter,
   HealthResponse,
+  LlmConnectionTestResponse,
+  LlmProviderId,
+  LlmSettingsResponse,
+  OllamaModelsResponse,
   ParallelSyncResponse,
   PersonalRecordsResponse,
   SyncRunResult,
@@ -23,19 +30,28 @@ import type {
   TimeRange,
   UnifiedFeedResponse,
   UpdateAppSettingsInput,
+  UpdateLlmSettingsInput,
   UpsertDedupOverrideInput,
   UpsertDedupOverrideResponse,
   WorkoutDetailResponse,
 } from '../types/index.js';
+import { parseSseChunk } from '../domain/index.js';
 
 export interface Wb2AbortSignal {
   readonly aborted: boolean;
+}
+
+export interface Wb2StreamReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel?(): Promise<unknown>;
 }
 
 export interface Wb2FetchResponse {
   readonly ok: boolean;
   readonly status: number;
   json(): Promise<unknown>;
+  text?(): Promise<string>;
+  readonly body?: { getReader(): Wb2StreamReader } | null;
 }
 
 export interface Wb2FetchInit {
@@ -163,6 +179,30 @@ export interface Wb2Client {
     options?: { signal?: Wb2AbortSignal },
   ): Promise<DeleteConversationResponse>;
   clearConversations(options?: { signal?: Wb2AbortSignal }): Promise<ClearConversationsResponse>;
+  getLlmSettings(options?: { signal?: Wb2AbortSignal }): Promise<LlmSettingsResponse>;
+  updateLlmSettings(
+    input: UpdateLlmSettingsInput,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<LlmSettingsResponse>;
+  clearLlmApiKey(
+    provider: ByoLlmProviderId,
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<LlmSettingsResponse>;
+  listOllamaModels(options?: {
+    baseUrl?: string;
+    signal?: Wb2AbortSignal;
+  }): Promise<OllamaModelsResponse>;
+  testLlmConnection(
+    input?: { provider?: LlmProviderId },
+    options?: { signal?: Wb2AbortSignal },
+  ): Promise<LlmConnectionTestResponse>;
+  streamAsk(
+    input: AskWb2StreamRequest,
+    handlers: {
+      onEvent: (event: AskWb2StreamEvent) => void;
+      signal?: Wb2AbortSignal;
+    },
+  ): Promise<void>;
 }
 
 function authRouteSegment(source: DataSourceId): string {
@@ -226,6 +266,90 @@ function buildBiometricsPath(params?: BiometricsQueryParams): string {
   return '/api/biometrics';
 }
 
+interface StructuralTextDecoder {
+  decode(input?: Uint8Array, options?: { stream?: boolean }): string;
+}
+
+function createUtf8Decoder(): {
+  decode: (chunk: Uint8Array, stream: boolean) => string;
+} {
+  const ctor = (
+    globalThis as unknown as {
+      TextDecoder?: new (label?: string) => StructuralTextDecoder;
+    }
+  ).TextDecoder;
+  if (typeof ctor === 'function') {
+    const decoder = new ctor('utf-8');
+    return {
+      decode: (chunk, stream) => decoder.decode(chunk, { stream }),
+    };
+  }
+  // Minimal ES2022 fallback when TextDecoder is unavailable (never imports Node or DOM types)
+  let pending: number[] = [];
+  return {
+    decode: (chunk, stream) => {
+      const bytes = pending.length > 0 ? [...pending, ...chunk] : Array.from(chunk);
+      pending = [];
+      let out = '';
+      let i = 0;
+      while (i < bytes.length) {
+        const b0 = bytes[i]!;
+        if (b0 < 0x80) {
+          out += String.fromCharCode(b0);
+          i += 1;
+        } else if ((b0 & 0xe0) === 0xc0) {
+          if (i + 1 >= bytes.length && stream) {
+            pending = bytes.slice(i);
+            break;
+          }
+          const b1 = bytes[i + 1] ?? 0;
+          out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
+          i += 2;
+        } else if ((b0 & 0xf0) === 0xe0) {
+          if (i + 2 >= bytes.length && stream) {
+            pending = bytes.slice(i);
+            break;
+          }
+          const b1 = bytes[i + 1] ?? 0;
+          const b2 = bytes[i + 2] ?? 0;
+          out += String.fromCharCode(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f));
+          i += 3;
+        } else if ((b0 & 0xf8) === 0xf0) {
+          if (i + 3 >= bytes.length && stream) {
+            pending = bytes.slice(i);
+            break;
+          }
+          const b1 = bytes[i + 1] ?? 0;
+          const b2 = bytes[i + 2] ?? 0;
+          const b3 = bytes[i + 3] ?? 0;
+          const cp =
+            ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+          const adjusted = cp - 0x10000;
+          out += String.fromCharCode(0xd800 + (adjusted >> 10), 0xdc00 + (adjusted & 0x3ff));
+          i += 4;
+        } else {
+          out += '\ufffd';
+          i += 1;
+        }
+      }
+      return out;
+    },
+  };
+}
+
+async function extractApiErrorMessage(response: Wb2FetchResponse): Promise<string | undefined> {
+  try {
+    const parsed = (await response.json()) as { error?: unknown } | null;
+    if (parsed && typeof parsed === 'object' && typeof parsed.error === 'string') {
+      const trimmed = parsed.error.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    }
+  } catch {
+    // Response may be plain text or empty; fall back to default status message.
+  }
+  return undefined;
+}
+
 export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
 
@@ -264,7 +388,11 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
     });
 
     if (!response.ok) {
-      throw new Wb2ApiError(response.status, path);
+      const detail = await extractApiErrorMessage(response);
+      const message = detail
+        ? `WB2 API request failed (${response.status}) for ${path}: ${detail}`
+        : undefined;
+      throw new Wb2ApiError(response.status, path, message);
     }
 
     return (await response.json()) as T;
@@ -398,6 +526,105 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
         method: 'DELETE',
         signal: options?.signal,
       });
+    },
+    getLlmSettings(options) {
+      return requestJson<LlmSettingsResponse>('/api/llm/settings', options);
+    },
+    updateLlmSettings(input, options) {
+      return requestJson<LlmSettingsResponse>('/api/llm/settings', {
+        method: 'PUT',
+        body: input,
+        signal: options?.signal,
+      });
+    },
+    clearLlmApiKey(provider, options) {
+      return requestJson<LlmSettingsResponse>(
+        `/api/llm/settings/api-key/${encodeURIComponent(provider)}`,
+        {
+          method: 'DELETE',
+          signal: options?.signal,
+        },
+      );
+    },
+    listOllamaModels(options) {
+      const baseUrlParam = options?.baseUrl?.trim();
+      const query = baseUrlParam ? `?baseUrl=${encodeURIComponent(baseUrlParam)}` : '';
+      return requestJson<OllamaModelsResponse>(`/api/llm/ollama/models${query}`, {
+        signal: options?.signal,
+      });
+    },
+    testLlmConnection(input, options) {
+      return requestJson<LlmConnectionTestResponse>('/api/llm/test', {
+        method: 'POST',
+        body: input,
+        signal: options?.signal,
+      });
+    },
+    async streamAsk(input, handlers) {
+      const fetchFn = getFetch();
+      const response = await fetchFn(`${baseUrl}/api/ask/stream`, {
+        method: 'POST',
+        headers: {
+          Accept: 'text/event-stream',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(input),
+        signal: handlers.signal,
+      });
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(response);
+        throw new Wb2ApiError(response.status, '/api/ask/stream', message);
+      }
+
+      const emitFrame = (data: string) => {
+        try {
+          const parsed = JSON.parse(data) as AskWb2StreamEvent;
+          if (parsed && typeof parsed === 'object' && typeof parsed.type === 'string') {
+            handlers.onEvent(parsed);
+          }
+        } catch {
+          // Ignore malformed SSE JSON frames so valid subsequent events still render.
+        }
+      };
+
+      const reader = response.body?.getReader?.();
+      if (!reader) {
+        const raw = response.text ? await response.text() : '';
+        const parsed = parseSseChunk(`${raw}\n\n`, '');
+        for (const ev of parsed.events) {
+          emitFrame(ev.data);
+        }
+        return;
+      }
+
+      const decoder = createUtf8Decoder();
+      let buffer = '';
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          if (value && value.byteLength > 0) {
+            const text = decoder.decode(value, true);
+            const parsed = parseSseChunk(text, buffer);
+            buffer = parsed.buffer;
+            for (const ev of parsed.events) {
+              emitFrame(ev.data);
+            }
+          }
+        }
+        const tail = decoder.decode(new Uint8Array(0), false);
+        const flushed = parseSseChunk(`${tail}\n\n`, buffer);
+        for (const ev of flushed.events) {
+          emitFrame(ev.data);
+        }
+      } finally {
+        if (handlers.signal?.aborted) {
+          await reader.cancel?.().catch(() => undefined);
+        }
+      }
     },
   };
 }

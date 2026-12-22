@@ -14,6 +14,7 @@ import {
 } from '@wb2/core/hooks';
 import type {
   AppSettings,
+  AskWb2StreamEvent,
   NavDestination,
   ThemeMode,
   ThemePalette,
@@ -21,9 +22,25 @@ import type {
   UnitSystem,
   UpdateAppSettingsInput,
 } from '@wb2/core/types';
-import { createContext, use, useEffect, useState, type ReactNode } from 'react';
+import { createContext, use, useEffect, useRef, useState, type ReactNode } from 'react';
 
 export type WorkoutsTab = 'feed' | 'prs' | 'biometrics';
+
+export interface AskToolStep {
+  callId: string;
+  tool: string;
+  status: 'running' | 'ok' | 'error';
+  summary?: string;
+}
+
+export interface AskStreamState {
+  active: boolean;
+  userPrompt: string;
+  assistantText: string;
+  toolSteps: AskToolStep[];
+  fallbackReason: string | null;
+  errorMessage: string | null;
+}
 
 export interface ShellContextValue {
   activeNav: NavDestination;
@@ -32,8 +49,12 @@ export interface ShellContextValue {
   setWorkoutsTab: (tab: WorkoutsTab) => void;
   isAskDrawerOpen: boolean;
   activeConversationId: string | null;
+  askStreamState: AskStreamState | null;
   openAskDrawer: (conversationId?: string | null) => void;
   closeAskDrawer: () => void;
+  startAskStream: (prompt: string, conversationId?: string | null) => Promise<void>;
+  stopAskStream: () => void;
+  submitQuickAsk: (prompt: string) => void;
   setActiveConversationId: (id: string | null) => void;
   palette: ThemePalette;
   setPalette: (palette: ThemePalette) => void;
@@ -113,6 +134,22 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
   const [workoutsTab, setWorkoutsTab] = useState<WorkoutsTab>('feed');
   const [isAskDrawerOpen, setIsAskDrawerOpen] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [askStreamState, setAskStreamState] = useState<AskStreamState | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+
+  const settingsQuery = useQuery(settingsQueryOptions(wb2Client));
+  const settings = normalizeSettings(settingsQuery.data);
+
+  const palette = settings.themePalette;
+  const mode = settings.themeMode;
+  const units = settings.unitSystem;
+  const timeRange = settings.timeRange;
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+    };
+  }, []);
 
   const setActiveNav = (dest: NavDestination) => {
     setActiveNavState(dest);
@@ -132,8 +169,139 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
     setIsAskDrawerOpen(false);
   };
 
-  const settingsQuery = useQuery(settingsQueryOptions(wb2Client));
-  const settings = normalizeSettings(settingsQuery.data);
+  const stopAskStream = () => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    setAskStreamState((prev) => (prev ? { ...prev, active: false } : null));
+  };
+
+  const startAskStream = async (prompt: string, conversationId?: string | null) => {
+    const trimmed = prompt.trim();
+    if (!trimmed || streamAbortRef.current) {
+      return;
+    }
+
+    const targetConversationId =
+      conversationId !== undefined ? conversationId : activeConversationId;
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+    setAskStreamState({
+      active: true,
+      userPrompt: trimmed,
+      assistantText: '',
+      toolSteps: [],
+      fallbackReason: null,
+      errorMessage: null,
+    });
+
+    let streamedConvId: string | null = targetConversationId;
+
+    const handleEvent = (ev: AskWb2StreamEvent) => {
+      if (ev.type === 'start') {
+        streamedConvId = ev.conversationId;
+        setActiveConversationId(ev.conversationId);
+        return;
+      }
+      if (ev.type === 'tool_start') {
+        setAskStreamState((prev) =>
+          prev
+            ? {
+                ...prev,
+                toolSteps: [
+                  ...prev.toolSteps,
+                  { callId: ev.callId, tool: ev.tool, status: 'running' },
+                ],
+              }
+            : null,
+        );
+        return;
+      }
+      if (ev.type === 'tool_result') {
+        setAskStreamState((prev) =>
+          prev
+            ? {
+                ...prev,
+                toolSteps: prev.toolSteps.map((step) =>
+                  step.callId === ev.callId
+                    ? { ...step, status: ev.ok ? 'ok' : 'error', summary: ev.summary }
+                    : step,
+                ),
+              }
+            : null,
+        );
+        return;
+      }
+      if (ev.type === 'fallback') {
+        setAskStreamState((prev) => (prev ? { ...prev, fallbackReason: ev.reason } : null));
+        return;
+      }
+      if (ev.type === 'delta') {
+        setAskStreamState((prev) =>
+          prev ? { ...prev, assistantText: prev.assistantText + ev.text } : null,
+        );
+        return;
+      }
+      if (ev.type === 'done') {
+        streamedConvId = ev.conversationId;
+        setActiveConversationId(ev.conversationId);
+        setAskStreamState(null);
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: wb2Keys.conversations() }),
+          queryClient.invalidateQueries({
+            queryKey: wb2Keys.conversation(ev.conversationId),
+          }),
+        ]);
+        return;
+      }
+      if (ev.type === 'error') {
+        setAskStreamState((prev) =>
+          prev ? { ...prev, active: false, errorMessage: ev.message } : null,
+        );
+      }
+    };
+
+    try {
+      await wb2Client.streamAsk(
+        {
+          conversationId: targetConversationId,
+          prompt: trimmed,
+          range: timeRange,
+        },
+        { onEvent: handleEvent, signal: controller.signal },
+      );
+      if (streamedConvId) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: wb2Keys.conversations() }),
+          queryClient.invalidateQueries({
+            queryKey: wb2Keys.conversation(streamedConvId),
+          }),
+        ]);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setAskStreamState((prev) =>
+          prev
+            ? {
+                ...prev,
+                active: false,
+                errorMessage:
+                  err instanceof Error ? err.message : 'Failed to stream response from Ask WB2.',
+              }
+            : null,
+        );
+      }
+    } finally {
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+      }
+      setAskStreamState((prev) => (prev?.active ? { ...prev, active: false } : prev));
+    }
+  };
+
+  const submitQuickAsk = (prompt: string) => {
+    setIsAskDrawerOpen(true);
+    void startAskStream(prompt, activeConversationId);
+  };
 
   const mutation = useMutation({
     ...updateSettingsMutationOptions(wb2Client),
@@ -158,11 +326,6 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
       }
     },
   });
-
-  const palette = settings.themePalette;
-  const mode = settings.themeMode;
-  const units = settings.unitSystem;
-  const timeRange = settings.timeRange;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -192,8 +355,12 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
         setWorkoutsTab,
         isAskDrawerOpen,
         activeConversationId,
+        askStreamState,
         openAskDrawer,
         closeAskDrawer,
+        startAskStream,
+        stopAskStream,
+        submitQuickAsk,
         setActiveConversationId,
         palette,
         setPalette: (next) => applyPatch({ themePalette: next }),
