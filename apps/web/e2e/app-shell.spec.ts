@@ -523,12 +523,27 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
       createdAt: '2026-12-22T12:00:00.000Z',
     };
 
-    const convStore = {
+    const userMsg = {
+      id: 'e2e-u1',
+      conversationId: 'e2e-c1',
+      role: 'user',
+      content: 'How is my bench press progressing?',
+      metadata: null,
+      createdAt: '2026-12-22T11:59:30.000Z',
+    };
+
+    const convStore: {
+      id: string;
+      title: string;
+      createdAt: string;
+      updatedAt: string;
+      messages: Array<Record<string, unknown>>;
+    } = {
       id: 'e2e-c1',
       title: 'Bench Check',
       createdAt: '2026-12-22T11:59:00.000Z',
       updatedAt: '2026-12-22T12:00:00.000Z',
-      messages: [savedMsg],
+      messages: [],
     };
 
     await page.route('**/api/llm/settings', async (route) => {
@@ -569,16 +584,18 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          conversations: [
-            {
-              id: convStore.id,
-              title: convStore.title,
-              createdAt: convStore.createdAt,
-              updatedAt: convStore.updatedAt,
-              messageCount: convStore.messages.length,
-              lastMessagePreview: savedMsg.content,
-            },
-          ],
+          conversations: convStore.messages.length
+            ? [
+                {
+                  id: convStore.id,
+                  title: convStore.title,
+                  createdAt: convStore.createdAt,
+                  updatedAt: convStore.updatedAt,
+                  messageCount: convStore.messages.length,
+                  lastMessagePreview: savedMsg.content,
+                },
+              ]
+            : [],
         }),
       });
     });
@@ -591,7 +608,10 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
       });
     });
 
+    let streamCalled = false;
     await page.route('**/api/ask/stream', async (route) => {
+      streamCalled = true;
+      convStore.messages = [userMsg, savedMsg];
       const sse = [
         `data: ${JSON.stringify({ type: 'start', conversationId: 'e2e-c1', userMessageId: 'e2e-u1', provider: 'ollama', model: 'qwen2.5:7b', partialSource: false, warnings: [] })}\n\n`,
         `data: ${JSON.stringify({ type: 'delta', text: 'Your bench press peaked at 220.5 lb this week.' })}\n\n`,
@@ -610,6 +630,11 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     await expect(page.getByText('Active: ollama (qwen2.5:7b)')).toBeVisible();
 
     await page.getByRole('button', { name: 'Ask WB2' }).click();
+    const input = page.getByLabel('Ask WB2 a fitness question');
+    await input.fill('How is my bench press progressing?');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    await expect.poll(() => streamCalled).toBe(true);
+    await expect(page.getByText('Your bench press peaked at 220.5 lb this week.')).toBeVisible();
     await expect(page.getByTestId('provenance-disclosure').first()).toBeVisible();
     await page.getByTestId('provenance-disclosure').first().locator('summary').click();
     await expect(page.getByTestId('provenance-disclosure').first()).toContainText('exercise-progress');

@@ -151,6 +151,7 @@ export function createGeminiProvider(
               'x-goog-api-key': apiKey,
             },
             body: JSON.stringify(body),
+            redirect: 'error',
             signal,
           },
         );
@@ -210,7 +211,7 @@ export function createGeminiProvider(
 
         yield { type: 'done', finishReason };
       } catch (err) {
-        throw wrapFetchError('gemini', err, secrets);
+        throw wrapFetchError('gemini', err, secrets, signal);
       } finally {
         cleanup();
       }
@@ -230,6 +231,7 @@ export function createGeminiProvider(
             Accept: 'application/json',
             'x-goog-api-key': apiKey,
           },
+          redirect: 'error',
           signal,
         });
         const latencyMs = Math.max(0, getNow().getTime() - startedMs);
@@ -254,7 +256,7 @@ export function createGeminiProvider(
         };
       } catch (err) {
         const latencyMs = Math.max(0, getNow().getTime() - startedMs);
-        const wrapped = wrapFetchError('gemini', err, secrets);
+        const wrapped = wrapFetchError('gemini', err, secrets, signal);
         return {
           ok: false,
           provider: 'gemini',

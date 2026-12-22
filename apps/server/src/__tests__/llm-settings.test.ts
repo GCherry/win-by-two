@@ -56,6 +56,12 @@ describe('assertSafeLlmBaseUrl SSRF policy', () => {
         allowLanHttp: true,
       }),
     ).toThrow(UnsafeLlmUrlError);
+    expect(() => assertSafeLlmBaseUrl('https://[::]/', { label: 'Ollama' })).toThrow(
+      UnsafeLlmUrlError,
+    );
+    expect(() => assertSafeLlmBaseUrl('https://[::ffff:0.0.0.0]/', { label: 'Ollama' })).toThrow(
+      UnsafeLlmUrlError,
+    );
   });
 
   it('gates private LAN http URLs behind allowLanHttp (WB2_ALLOW_LAN_LLM_URLS)', () => {

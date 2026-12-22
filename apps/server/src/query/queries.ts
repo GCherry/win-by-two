@@ -1309,9 +1309,13 @@ export function queryExerciseProgress(
     }
   }
 
-  const allSessions: ExerciseProgressSessionPoint[] = [...sessionMap.values()]
-    .sort((a, b) => compareUtf16(a.startedAt, b.startedAt) || compareUtf16(a.workoutId, b.workoutId))
-    .slice(-limit)
+  const fullSessions: ExerciseProgressSessionPoint[] = [...sessionMap.values()]
+    .sort(
+      (a, b) =>
+        compareUtf16(a.startedAt, b.startedAt) ||
+        compareUtf16(a.workoutId, b.workoutId) ||
+        compareUtf16(a.exerciseName, b.exerciseName),
+    )
     .map((s) => {
       const totalVolumeKg = roundTo(s.totalVolumeKg, 2);
       const maxWeightKg = s.maxWeightKg !== null ? roundTo(s.maxWeightKg, 2) : null;
@@ -1333,7 +1337,7 @@ export function queryExerciseProgress(
       };
     });
 
-  const maxWeights = allSessions
+  const maxWeights = fullSessions
     .map((s) => s.maxWeightKg)
     .filter((v): v is number => v !== null && Number.isFinite(v));
   const bestWeightKg = maxWeights.length > 0 ? roundTo(Math.max(...maxWeights), 2) : null;
@@ -1342,15 +1346,16 @@ export function queryExerciseProgress(
       ? roundTo(maxWeights[maxWeights.length - 1]! - maxWeights[0]!, 2)
       : null;
 
-  const estValues = allSessions
+  const estValues = fullSessions
     .map((s) => s.estimated1RmKg)
     .filter((v): v is number => v !== null && Number.isFinite(v));
   const bestEstimated1RmKg = estValues.length > 0 ? roundTo(Math.max(...estValues), 2) : null;
 
   const totalVolumeKg = roundTo(
-    allSessions.reduce((sum, s) => sum + s.totalVolumeKg, 0),
+    fullSessions.reduce((sum, s) => sum + s.totalVolumeKg, 0),
     2,
   );
+  const slicedSessions = fullSessions.slice(-limit);
 
   const prRows =
     matchedSet.size > 0
@@ -1391,7 +1396,7 @@ export function queryExerciseProgress(
       matchedExercises,
       availableExercises: availableExercises.slice(0, 100),
       window,
-      sessionsCount: allSessions.length,
+      sessionsCount: fullSessions.length,
       bestWeightKg,
       bestWeightLabel: bestWeightKg !== null ? formatWeight(bestWeightKg, unitSystem) : null,
       bestEstimated1RmKg,
@@ -1400,7 +1405,7 @@ export function queryExerciseProgress(
       weightDeltaKg,
       totalVolumeKg,
       totalVolumeLabel: formatVolume(totalVolumeKg, unitSystem),
-      sessions: allSessions,
+      sessions: slicedSessions,
       personalRecords: prItems,
     },
   };

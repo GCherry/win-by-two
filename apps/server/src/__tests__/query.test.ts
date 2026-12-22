@@ -638,5 +638,19 @@ describe('cache-first typed read-only query layer', () => {
     });
     expect(withDup.data.sessionsCount).toBe(3);
     expect(withDup.data.bestWeightKg).toBe(200);
+
+    // Pre-slice metrics must remain honest when limit < matched session count
+    const limited = queryExerciseProgress(handle.db, {
+      exercise: 'barbell bench press',
+      range: '90D',
+      units: 'metric',
+      limit: 1,
+      now: NOW,
+    });
+    expect(limited.data.sessions).toHaveLength(1);
+    expect(limited.data.sessions[0]?.workoutId).toBe('ep-w2');
+    expect(limited.data.sessionsCount).toBe(2);
+    expect(limited.data.weightDeltaKg).toBe(10);
+    expect(limited.data.totalVolumeKg).toBe(850);
   });
 });

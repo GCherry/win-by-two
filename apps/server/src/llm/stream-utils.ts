@@ -11,11 +11,11 @@ export function createTimedAbortSignal(
 ): { signal: AbortSignal; cleanup: () => void } {
   const controller = new AbortController();
   const timer = setTimeout(() => {
-    controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+    controller.abort(new DOMException(`Request timed out after ${timeoutMs}ms`, 'AbortError'));
   }, timeoutMs);
 
   const onUpstreamAbort = () => {
-    controller.abort(upstream?.reason ?? new Error('Request aborted'));
+    controller.abort(upstream?.reason ?? new DOMException('Request aborted', 'AbortError'));
   };
 
   if (upstream) {
@@ -115,12 +115,17 @@ export function wrapFetchError(
   provider: LlmProviderId,
   err: unknown,
   secrets: readonly (string | undefined | null)[] = [],
+  signal?: AbortSignal,
 ): LlmProviderError {
   if (err instanceof LlmProviderError) {
     return err;
   }
   const msg = redactSecrets(err instanceof Error ? err.message : String(err), secrets);
-  if (err instanceof Error && err.name === 'AbortError') {
+  const isAbort =
+    Boolean(signal?.aborted) ||
+    (err instanceof Error && err.name === 'AbortError') ||
+    (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError');
+  if (isAbort) {
     return new LlmProviderError({
       code: 'aborted',
       provider,

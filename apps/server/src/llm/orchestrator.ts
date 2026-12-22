@@ -27,7 +27,7 @@ import { resolveActiveLlmRuntimeConfig, type LlmConfigOptions } from './config.j
 import { buildAskWb2SystemPrompt } from './prompt.js';
 import { createLlmProvider } from './providers/index.js';
 import { buildStructuredSnapshot } from './snapshot.js';
-import { ASK_WB2_LLM_TOOLS, executeReadOnlyQueryTool } from './tools.js';
+import { ASK_WB2_LLM_TOOLS, executeReadOnlyQueryTool, isReadOnlyQueryTool } from './tools.js';
 import {
   LlmProviderError,
   redactSecrets,
@@ -300,13 +300,14 @@ export async function runPreparedAskWb2Turn(
 
       for (const call of callsToRun) {
         totalToolCalls += 1;
-        const toolQueryName = call.name as QueryName;
-        await emit({
-          type: 'tool_start',
-          callId: call.id,
-          tool: toolQueryName,
-          args: call.args,
-        });
+        if (isReadOnlyQueryTool(call.name)) {
+          await emit({
+            type: 'tool_start',
+            callId: call.id,
+            tool: call.name,
+            args: call.args,
+          });
+        }
 
         const result = executeReadOnlyQueryTool(db, call.name, call.args, {
           range: activeRange,
@@ -333,13 +334,15 @@ export async function runPreparedAskWb2Turn(
           windowTo = result.to;
         }
 
-        await emit({
-          type: 'tool_result',
-          callId: call.id,
-          tool: result.query ?? toolQueryName,
-          ok: result.ok,
-          summary: result.summary,
-        });
+        if (result.query) {
+          await emit({
+            type: 'tool_result',
+            callId: call.id,
+            tool: result.query,
+            ok: result.ok,
+            summary: result.summary,
+          });
+        }
 
         messages.push({
           role: 'tool',
@@ -369,6 +372,9 @@ export async function runPreparedAskWb2Turn(
       queriedSet.add(q);
     }
     latestFreshness = snapshot.freshness;
+    if (snapshot.freshness.partialSource) {
+      anyPartialSource = true;
+    }
     windowRange = snapshot.windowRange;
     windowFrom = snapshot.from;
     windowTo = snapshot.to;

@@ -195,6 +195,7 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
     });
 
     let streamedConvId: string | null = targetConversationId;
+    let doneReceived = false;
 
     const handleEvent = (ev: AskWb2StreamEvent) => {
       if (ev.type === 'start') {
@@ -242,15 +243,10 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (ev.type === 'done') {
+        doneReceived = true;
         streamedConvId = ev.conversationId;
         setActiveConversationId(ev.conversationId);
-        setAskStreamState(null);
-        void Promise.all([
-          queryClient.invalidateQueries({ queryKey: wb2Keys.conversations() }),
-          queryClient.invalidateQueries({
-            queryKey: wb2Keys.conversation(ev.conversationId),
-          }),
-        ]);
+        setAskStreamState((prev) => (prev ? { ...prev, active: false } : prev));
         return;
       }
       if (ev.type === 'error') {
@@ -277,6 +273,9 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
           }),
         ]);
       }
+      if (doneReceived && streamAbortRef.current === controller) {
+        setAskStreamState(null);
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
         setAskStreamState((prev) =>
@@ -293,8 +292,8 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
     } finally {
       if (streamAbortRef.current === controller) {
         streamAbortRef.current = null;
+        setAskStreamState((prev) => (prev?.active ? { ...prev, active: false } : prev));
       }
-      setAskStreamState((prev) => (prev?.active ? { ...prev, active: false } : prev));
     }
   };
 

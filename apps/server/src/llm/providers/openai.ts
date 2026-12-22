@@ -107,6 +107,7 @@ export function createOpenAiProvider(
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify(body),
+          redirect: 'error',
           signal,
         });
 
@@ -184,7 +185,7 @@ export function createOpenAiProvider(
 
         yield { type: 'done', finishReason };
       } catch (err) {
-        throw wrapFetchError(providerId, err, secrets);
+        throw wrapFetchError(providerId, err, secrets, signal);
       } finally {
         cleanup();
       }
@@ -203,6 +204,7 @@ export function createOpenAiProvider(
             Accept: 'application/json',
             Authorization: `Bearer ${apiKey}`,
           },
+          redirect: 'error',
           signal,
         });
         const latencyMs = Math.max(0, getNow().getTime() - startedMs);
@@ -227,7 +229,7 @@ export function createOpenAiProvider(
         };
       } catch (err) {
         const latencyMs = Math.max(0, getNow().getTime() - startedMs);
-        const wrapped = wrapFetchError(providerId, err, secrets);
+        const wrapped = wrapFetchError(providerId, err, secrets, signal);
         return {
           ok: false,
           provider: providerId,

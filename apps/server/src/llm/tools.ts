@@ -141,7 +141,7 @@ export interface ExecutedToolResult {
 function asOptionalDateBound(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
-  if (!/^\d{4}-\d{2}-\d{2}(?:T[\d:.+-Z]+)?$/.test(trimmed)) {
+  if (!/^\d{4}-\d{2}-\d{2}(?:T[\d:.+\-Z]+)?$/.test(trimmed)) {
     return undefined;
   }
   return trimmed;
@@ -165,13 +165,17 @@ function compactEnvelopePayload(envelope: QueryEnvelope<unknown>): string {
   return `${markdown.slice(0, MAX_SERIALIZED_TOOL_RESULT_CHARS)}\n...(truncated)`;
 }
 
+export function isReadOnlyQueryTool(name: string): name is QueryName {
+  return QUERY_NAMES.includes(name as QueryName);
+}
+
 export function executeReadOnlyQueryTool(
   db: Wb2Database,
   toolName: string,
   rawArgs: Record<string, unknown>,
   defaults: { range: TimeRange; units: UnitSystem; now: Date },
 ): ExecutedToolResult {
-  if (!QUERY_NAMES.includes(toolName as QueryName)) {
+  if (!isReadOnlyQueryTool(toolName)) {
     return {
       ok: false,
       query: null,

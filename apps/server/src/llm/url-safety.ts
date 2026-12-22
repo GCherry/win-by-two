@@ -74,14 +74,17 @@ function isMetadataOrLinkLocal(rawHostname: string): boolean {
       return true;
     }
   }
-  // IPv4-mapped IPv6 forms (e.g., ::ffff:169.254.169.254 or ::ffff:a9fe:a9fe)
+  if (bare === '::') {
+    return true;
+  }
+  // IPv4-mapped IPv6 forms (e.g., ::ffff:169.254.169.254, ::ffff:a9fe:a9fe, or ::ffff:0:0)
   if (bare.startsWith('::ffff:')) {
     const mapped = bare.slice(7);
     const mappedV4 = parseIpv4Octets(mapped);
     if (mappedV4 && ((mappedV4[0] === 169 && mappedV4[1] === 254) || mappedV4[0] === 0)) {
       return true;
     }
-    if (mapped.startsWith('a9fe:')) {
+    if (mapped.startsWith('a9fe:') || mapped.startsWith('0:')) {
       return true;
     }
   }

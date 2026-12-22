@@ -1068,7 +1068,7 @@ export function createApp(options?: CreateAppOptions) {
         }
       },
       cancel() {
-        abortController.abort(new Error('Client closed SSE stream'));
+        abortController.abort(new DOMException('Client closed SSE stream', 'AbortError'));
       },
     });
 

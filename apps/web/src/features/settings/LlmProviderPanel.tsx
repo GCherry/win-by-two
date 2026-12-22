@@ -212,13 +212,16 @@ function LlmProviderForm({
   onClearNotices: () => void;
 }) {
   const [draft, setDraft] = useState<LlmFormDraft>(() => buildDraft(settings));
+  const [discoveryBaseUrl, setDiscoveryBaseUrl] = useState<string>(
+    settings.ollama.baseUrl || DEFAULT_OLLAMA_BASE_URL,
+  );
   const [ollamaDiscoveryEnabled, setOllamaDiscoveryEnabled] = useState(
     settings.activeProvider === 'ollama',
   );
 
   const ollamaQuery = useQuery(
     ollamaModelsQueryOptions(wb2Client, {
-      baseUrl: draft.ollamaBaseUrl,
+      baseUrl: discoveryBaseUrl,
       enabled: draft.activeProvider === 'ollama' && ollamaDiscoveryEnabled,
     }),
   );
@@ -232,6 +235,17 @@ function LlmProviderForm({
     ? draft.activeProvider
     : null;
   const activeKeyStatus = activeByo ? getKeyStatus(settings, activeByo) : null;
+
+  const isDirty =
+    draft.activeProvider !== settings.activeProvider ||
+    draft.ollamaBaseUrl.trim() !== settings.ollama.baseUrl ||
+    draft.ollamaModel.trim() !== settings.ollama.model ||
+    draft.geminiModel.trim() !== settings.gemini.model ||
+    draft.anthropicModel.trim() !== settings.anthropic.model ||
+    draft.openaiModel.trim() !== settings.openai.model ||
+    draft.compatBaseUrl.trim() !== settings.openaiCompatible.baseUrl ||
+    draft.compatModel.trim() !== settings.openaiCompatible.model ||
+    draft.apiKeyDraft.trim().length > 0;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -269,8 +283,12 @@ function LlmProviderForm({
       };
     }
 
-    await onSave(patch);
-    setDraft((prev) => ({ ...prev, apiKeyDraft: '' }));
+    try {
+      await onSave(patch);
+      setDraft((prev) => ({ ...prev, apiKeyDraft: '' }));
+    } catch {
+      // Error notice is populated by the mutation's onError handler.
+    }
   }
 
   return (
@@ -300,6 +318,7 @@ function LlmProviderForm({
                     apiKeyDraft: '',
                   }));
                   if (p.id === 'ollama') {
+                    setDiscoveryBaseUrl(draft.ollamaBaseUrl.trim() || DEFAULT_OLLAMA_BASE_URL);
                     setOllamaDiscoveryEnabled(true);
                   }
                 }}
@@ -330,8 +349,12 @@ function LlmProviderForm({
             <button
               type="button"
               onClick={() => {
+                const nextUrl = draft.ollamaBaseUrl.trim() || DEFAULT_OLLAMA_BASE_URL;
+                setDiscoveryBaseUrl(nextUrl);
                 setOllamaDiscoveryEnabled(true);
-                void ollamaQuery.refetch();
+                if (nextUrl === discoveryBaseUrl && ollamaDiscoveryEnabled) {
+                  void ollamaQuery.refetch();
+                }
               }}
               disabled={ollamaQuery.isFetching}
               className="min-h-8 px-3 py-1 rounded-xl border border-line-strong bg-surface text-xs font-bold text-ink inline-flex items-center gap-1.5 hover:bg-surface-2 transition disabled:opacity-50"
@@ -355,6 +378,10 @@ function LlmProviderForm({
                 onChange={(e) => {
                   onClearNotices();
                   setDraft((prev) => ({ ...prev, ollamaBaseUrl: e.target.value }));
+                }}
+                onBlur={() => {
+                  const nextUrl = draft.ollamaBaseUrl.trim() || DEFAULT_OLLAMA_BASE_URL;
+                  setDiscoveryBaseUrl(nextUrl);
                 }}
                 placeholder={DEFAULT_OLLAMA_BASE_URL}
                 className="rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
@@ -572,18 +599,25 @@ function LlmProviderForm({
         </button>
 
         {draft.activeProvider !== 'none' && (
-          <button
-            type="button"
-            disabled={isTesting || isSaving}
-            onClick={() => void onTest(draft.activeProvider)}
-            className="min-h-10 px-4 py-2 rounded-xl border border-line-strong bg-surface text-ink text-sm font-bold inline-flex items-center gap-2 transition hover:bg-surface-2 disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`w-4 h-4 ${isTesting ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>{isTesting ? 'Testing…' : 'Test Connection'}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={isTesting || isSaving}
+              onClick={() => void onTest(draft.activeProvider)}
+              className="min-h-10 px-4 py-2 rounded-xl border border-line-strong bg-surface text-ink text-sm font-bold inline-flex items-center gap-2 transition hover:bg-surface-2 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${isTesting ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isTesting ? 'Testing…' : 'Test Connection'}</span>
+            </button>
+            {isDirty && (
+              <span className="text-[11px] text-muted">
+                Tests saved config — save changes first to test edits.
+              </span>
+            )}
+          </>
         )}
 
         {savedNotice && (
@@ -693,10 +727,18 @@ export function LlmProviderPanel() {
           await updateMutation.mutateAsync(patch);
         }}
         onClearKey={async (provider) => {
-          await clearKeyMutation.mutateAsync(provider);
+          try {
+            await clearKeyMutation.mutateAsync(provider);
+          } catch {
+            // Handled by clearKeyMutation.onError
+          }
         }}
         onTest={async (provider) => {
-          await testMutation.mutateAsync({ provider });
+          try {
+            await testMutation.mutateAsync({ provider });
+          } catch {
+            // Handled by testMutation.onError
+          }
         }}
       />
     </section>

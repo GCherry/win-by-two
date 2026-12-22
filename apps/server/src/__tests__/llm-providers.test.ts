@@ -186,4 +186,49 @@ describe('Zero-dependency native fetch LLM provider adapters', () => {
     ]);
     expect(redactSecrets(`leak ${secret} Bearer my-token`, [secret])).not.toContain(secret);
   });
+
+  it('passes redirect: "error" and classifies timeout + upstream abort as aborted', async () => {
+    const seenRedirects: Array<RequestRedirect | undefined> = [];
+    const fetchCheckRedirect = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      seenRedirects.push(init?.redirect);
+      return streamFromChunks(['{"message":{"content":"ok"},"done":true}\n'], 'application/x-ndjson');
+    });
+    const ollama = createLlmProvider(
+      { provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', allowLanHttp: false },
+      { fetchFn: fetchCheckRedirect },
+    );
+    await collectChunks(ollama.streamChat({ messages: [{ role: 'user', content: 'hi' }] }));
+    expect(seenRedirects).toEqual(['error']);
+
+    const fetchHang = vi.fn(
+      async (_url: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal?.reason ?? new Error('aborted'));
+          });
+        }),
+    );
+
+    const timedOutProvider = createLlmProvider(
+      { provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', allowLanHttp: false },
+      { fetchFn: fetchHang, timeoutMs: 20 },
+    );
+    await expect(
+      collectChunks(timedOutProvider.streamChat({ messages: [{ role: 'user', content: 'hi' }] })),
+    ).rejects.toMatchObject({ code: 'aborted' });
+
+    const upstream = new AbortController();
+    const abortedProvider = createLlmProvider(
+      { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'sk-test-abort-key', allowLanHttp: false },
+      { fetchFn: fetchHang },
+    );
+    const pending = collectChunks(
+      abortedProvider.streamChat({
+        messages: [{ role: 'user', content: 'hi' }],
+        signal: upstream.signal,
+      }),
+    );
+    upstream.abort(new Error('Client disconnected'));
+    await expect(pending).rejects.toMatchObject({ code: 'aborted' });
+  });
 });

@@ -111,7 +111,7 @@ pnpm wb2 query rollup --period weekly --range 90D
 pnpm wb2 query status
 ```
 
-All query commands support `--format json|markdown` (`--markdown`), `--range 7D|30D|90D|YTD|All`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, `--units imperial|metric`, `--limit N`, and `--db <path>`.
+All query commands support `--format json|markdown` (`--markdown`), `--units imperial|metric`, and `--db <path>`. Time-windowed and list queries also support `--range 7D|30D|90D|YTD|All`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, and `--limit N` where applicable.
 
 Trigger an explicit sync when you want to refresh cached data:
 

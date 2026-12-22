@@ -84,6 +84,7 @@ export async function discoverOllamaModels(
     const res = await fetchFn(`${safeBaseUrl}/api/tags`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      redirect: 'error',
       signal,
     });
     if (!res.ok) {
@@ -181,6 +182,7 @@ export function createOllamaProvider(
             Accept: 'application/x-ndjson, application/json',
           },
           body: JSON.stringify(body),
+          redirect: 'error',
           signal,
         });
 
@@ -237,7 +239,7 @@ export function createOllamaProvider(
           }
         }
       } catch (err) {
-        throw wrapFetchError('ollama', err);
+        throw wrapFetchError('ollama', err, [], signal);
       } finally {
         cleanup();
       }

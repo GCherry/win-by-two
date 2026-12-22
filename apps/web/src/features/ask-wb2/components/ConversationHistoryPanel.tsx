@@ -27,8 +27,52 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { useShellPreferences, wb2Client } from '../../../app/providers.js';
+import { useShellPreferences, wb2Client, type AskStreamState } from '../../../app/providers.js';
 import { ProvenanceDisclosure } from './ProvenanceDisclosure.js';
+
+function StreamingAssistantBubble({ state }: { state: AskStreamState }) {
+  return (
+    <article
+      data-testid="streaming-assistant-message"
+      aria-live="polite"
+      className="rounded-xl p-2.5 text-xs space-y-2 border border-accent bg-surface text-ink"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-bold uppercase tracking-wider text-[10px] text-accent">
+          Ask WB2 {state.active ? '· Streaming…' : ''}
+        </span>
+        {state.fallbackReason && (
+          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-accent-2-soft text-accent-2">
+            Snapshot fallback
+          </span>
+        )}
+      </div>
+      {state.toolSteps.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {state.toolSteps.map((step) => (
+            <span
+              key={step.callId}
+              className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-surface-2 text-muted"
+            >
+              <Database className="w-3 h-3 text-accent" aria-hidden="true" />
+              <span>{step.summary ?? step.tool}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      {state.assistantText ? (
+        <p className="whitespace-pre-wrap leading-relaxed">{state.assistantText}</p>
+      ) : state.active ? (
+        <p className="text-muted italic">Querying local cache…</p>
+      ) : null}
+      {state.errorMessage && (
+        <p role="alert" className="text-danger font-semibold">
+          {state.errorMessage}
+        </p>
+      )}
+    </article>
+  );
+}
 
 async function copyMarkdownText(markdown: string): Promise<boolean> {
   try {
@@ -377,71 +421,13 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
                   ))
                 )}
 
-                {askStreamState && (
-                  <article
-                    data-testid="streaming-assistant-message"
-                    aria-live="polite"
-                    className="rounded-xl p-2.5 text-xs space-y-2 border border-accent bg-surface text-ink"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold uppercase tracking-wider text-[10px] text-accent">
-                        Ask WB2 {askStreamState.active ? '· Streaming…' : ''}
-                      </span>
-                      {askStreamState.fallbackReason && (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-accent-2-soft text-accent-2">
-                          Snapshot fallback
-                        </span>
-                      )}
-                    </div>
-                    {askStreamState.toolSteps.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {askStreamState.toolSteps.map((step) => (
-                          <span
-                            key={step.callId}
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-surface-2 text-muted"
-                          >
-                            <Database className="w-3 h-3 text-accent" aria-hidden="true" />
-                            <span>{step.summary ?? step.tool}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {askStreamState.assistantText ? (
-                      <p className="whitespace-pre-wrap leading-relaxed">
-                        {askStreamState.assistantText}
-                      </p>
-                    ) : askStreamState.active ? (
-                      <p className="text-muted italic">Querying local cache…</p>
-                    ) : null}
-                    {askStreamState.errorMessage && (
-                      <p role="alert" className="text-danger font-semibold">
-                        {askStreamState.errorMessage}
-                      </p>
-                    )}
-                  </article>
-                )}
+                {askStreamState && <StreamingAssistantBubble state={askStreamState} />}
               </div>
             </>
           ) : (
             <div className="space-y-3 py-4">
               {askStreamState ? (
-                <article
-                  data-testid="streaming-assistant-message"
-                  aria-live="polite"
-                  className="rounded-xl p-2.5 text-xs space-y-2 border border-accent bg-surface text-ink"
-                >
-                  <div className="font-bold uppercase tracking-wider text-[10px] text-accent">
-                    Ask WB2 {askStreamState.active ? '· Streaming…' : ''}
-                  </div>
-                  <p className="whitespace-pre-wrap leading-relaxed">
-                    {askStreamState.assistantText || 'Querying local cache…'}
-                  </p>
-                  {askStreamState.errorMessage && (
-                    <p role="alert" className="text-danger font-semibold">
-                      {askStreamState.errorMessage}
-                    </p>
-                  )}
-                </article>
+                <StreamingAssistantBubble state={askStreamState} />
               ) : (
                 <p className="text-xs text-muted text-center">
                   {isLlmReady

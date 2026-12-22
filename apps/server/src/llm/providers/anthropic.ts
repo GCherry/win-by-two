@@ -140,6 +140,7 @@ export function createAnthropicProvider(
             'anthropic-version': ANTHROPIC_VERSION,
           },
           body: JSON.stringify(body),
+          redirect: 'error',
           signal,
         });
 
@@ -231,7 +232,7 @@ export function createAnthropicProvider(
 
         yield { type: 'done', finishReason };
       } catch (err) {
-        throw wrapFetchError('anthropic', err, secrets);
+        throw wrapFetchError('anthropic', err, secrets, signal);
       } finally {
         cleanup();
       }
@@ -251,6 +252,7 @@ export function createAnthropicProvider(
             'x-api-key': apiKey,
             'anthropic-version': ANTHROPIC_VERSION,
           },
+          redirect: 'error',
           signal,
         });
         const latencyMs = Math.max(0, getNow().getTime() - startedMs);
@@ -275,7 +277,7 @@ export function createAnthropicProvider(
         };
       } catch (err) {
         const latencyMs = Math.max(0, getNow().getTime() - startedMs);
-        const wrapped = wrapFetchError('anthropic', err, secrets);
+        const wrapped = wrapFetchError('anthropic', err, secrets, signal);
         return {
           ok: false,
           provider: 'anthropic',
