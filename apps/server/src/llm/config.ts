@@ -10,7 +10,6 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { llmSettings } from '../db/schema.js';
-import { loadMergedEnv } from '../shared/env.js';
 import { assertSafeLlmBaseUrl, UnsafeLlmUrlError } from './url-safety.js';
 import type { ResolvedLlmRuntimeConfig } from './types.js';
 
@@ -42,7 +41,6 @@ export class LlmSettingsValidationError extends Error {
 
 export interface LlmConfigOptions {
   env?: NodeJS.ProcessEnv;
-  repoRoot?: string;
   now?: () => Date;
 }
 
@@ -58,12 +56,12 @@ function trimToUndefined(value: string | undefined | null): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function readMergedLlmEnv(opts?: LlmConfigOptions): Record<string, string | undefined> {
-  return loadMergedEnv({ env: opts?.env, repoRoot: opts?.repoRoot });
+function readLlmEnv(opts?: LlmConfigOptions): NodeJS.ProcessEnv {
+  return opts?.env ?? process.env;
 }
 
 export function isLanLlmUrlsAllowed(opts?: LlmConfigOptions): boolean {
-  const env = readMergedLlmEnv(opts);
+  const env = readLlmEnv(opts);
   return isTruthyEnvFlag(env.WB2_ALLOW_LAN_LLM_URLS);
 }
 
@@ -287,7 +285,7 @@ export function getPublicLlmSettings(
   db: Wb2Database,
   opts?: LlmConfigOptions,
 ): LlmSettingsResponse {
-  const env = readMergedLlmEnv(opts);
+  const env = readLlmEnv(opts);
   const allowLanHttp = isTruthyEnvFlag(env.WB2_ALLOW_LAN_LLM_URLS);
   const row = readOrDefaultRow(db, env);
   const activeProvider = VALID_PROVIDERS.includes(row.activeProvider as LlmProviderId)
@@ -398,7 +396,7 @@ export function updateLlmSettings(
   input: UpdateLlmSettingsInput,
   opts?: LlmConfigOptions,
 ): LlmSettingsResponse {
-  const env = readMergedLlmEnv(opts);
+  const env = readLlmEnv(opts);
   const current = readOrDefaultRow(db, env);
   const nowIso = (opts?.now ? opts.now() : new Date()).toISOString();
 
@@ -491,7 +489,7 @@ export function resolveActiveLlmRuntimeConfig(
   db: Wb2Database,
   opts?: LlmConfigOptions & { providerOverride?: LlmProviderId },
 ): { ok: true; config: ResolvedLlmRuntimeConfig } | { ok: false; status: 400 | 503; error: string } {
-  const env = readMergedLlmEnv(opts);
+  const env = readLlmEnv(opts);
   const allowLanHttp = isTruthyEnvFlag(env.WB2_ALLOW_LAN_LLM_URLS);
   const row = readOrDefaultRow(db, env);
   const provider =

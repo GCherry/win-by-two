@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { createDb } from '../db/client.js';
 import { assertSafeLlmBaseUrl, resolveActiveLlmRuntimeConfig, UnsafeLlmUrlError } from '../llm/index.js';
+import { loadDotEnvIntoProcessEnv } from '../shared/env.js';
 
 const tempDirs: string[] = [];
 
@@ -232,5 +233,41 @@ describe('LLM Settings API, .env precedence & zero secret leakage', () => {
     expect(badDiscovery.status).toBe(400);
 
     dbHandle.close();
+  });
+
+  it('loadDotEnvIntoProcessEnv loads .env at startup, preserves existing process.env, and no-ops when missing', () => {
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb2-dotenv-empty-'));
+    const envDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb2-dotenv-'));
+    tempDirs.push(emptyDir, envDir);
+
+    const prevA = process.env.WB2_TEST_DOTENV_A;
+    const prevB = process.env.WB2_TEST_DOTENV_B;
+    try {
+      delete process.env.WB2_TEST_DOTENV_A;
+      process.env.WB2_TEST_DOTENV_B = 'from-shell-bbb';
+
+      // Missing .env is a clean no-op
+      expect(() => loadDotEnvIntoProcessEnv(emptyDir)).not.toThrow();
+
+      fs.writeFileSync(
+        path.join(envDir, '.env'),
+        'WB2_TEST_DOTENV_A=from-dotenv-aaa\nWB2_TEST_DOTENV_B=from-dotenv-override\n',
+      );
+      loadDotEnvIntoProcessEnv(envDir);
+
+      expect(process.env.WB2_TEST_DOTENV_A).toBe('from-dotenv-aaa');
+      expect(process.env.WB2_TEST_DOTENV_B).toBe('from-shell-bbb');
+    } finally {
+      if (prevA === undefined) {
+        delete process.env.WB2_TEST_DOTENV_A;
+      } else {
+        process.env.WB2_TEST_DOTENV_A = prevA;
+      }
+      if (prevB === undefined) {
+        delete process.env.WB2_TEST_DOTENV_B;
+      } else {
+        process.env.WB2_TEST_DOTENV_B = prevB;
+      }
+    }
   });
 });

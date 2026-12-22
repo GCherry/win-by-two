@@ -15,6 +15,7 @@ import { createDb, type Wb2DbHandle } from './db/client.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
 import { loadFitbodOAuthConfig, type FitbodOAuthConfig } from './fitbod/config.js';
 import { loadGoogleOAuthConfig, type GoogleOAuthConfig } from './google/config.js';
+import { loadDotEnvIntoProcessEnv } from './shared/env.js';
 import type { ServerFetch } from './shared/oauth-common.js';
 import {
   formatQueryResultMarkdown,
@@ -450,6 +451,7 @@ const isEntrypoint =
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isEntrypoint) {
+  loadDotEnvIntoProcessEnv();
   const result = await runCli(process.argv.slice(2));
   if (result.stdout) {
     process.stdout.write(`${result.stdout}\n`);
