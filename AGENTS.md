@@ -8,3 +8,4 @@ Shared skills live in `chill-hq/.agents/skills/` and are linked locally into `.a
 - **Triage labels:** `docs/agents/triage-labels.md`
 - **Domain docs:** `docs/agents/domain.md`
 - **Plans:** `plans/`
+- **Coding standards:** `CODING_STANDARDS.md` (load before writing or reviewing `apps/server/`, cross-layer seams, or optimistic UI/form state)
