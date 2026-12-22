@@ -11,7 +11,9 @@ import {
 } from '../db/schema.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
 import { recomputeDeduplication } from '../dedup/engine.js';
-import type { ServerFetch } from '../google/oauth.js';
+import type { ServerFetch } from '../shared/oauth-common.js';
+import { defaultSleep } from '../shared/sleep.js';
+import { createDbSingleFlight, recordSyncState } from '../shared/sync-state.js';
 import {
   createFitbodMcpClient,
   FITBOD_DETAIL_CONCURRENCY,
@@ -21,7 +23,6 @@ import {
 } from './client.js';
 import type { FitbodOAuthConfig } from './config.js';
 import { classifyFitbodError } from './errors.js';
-import { recordFitbodSyncState } from './oauth.js';
 import {
   parseFitbodMuscleBalance,
   parseFitbodPersonalRecords,
@@ -50,9 +51,17 @@ export interface FitbodSyncOptions {
   mcpClientFactory?: () => Promise<FitbodMcpClient>;
 }
 
-const defaultSyncSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const runSingleFlightFitbodSync = createDbSingleFlight<SyncRunResult>();
 
 export async function syncFitbod(
+  db: Wb2Database,
+  config: FitbodOAuthConfig,
+  options?: FitbodSyncOptions,
+): Promise<SyncRunResult> {
+  return runSingleFlightFitbodSync(db, () => runFitbodSync(db, config, options));
+}
+
+async function runFitbodSync(
   db: Wb2Database,
   config: FitbodOAuthConfig,
   options?: FitbodSyncOptions,
@@ -87,7 +96,7 @@ export async function syncFitbod(
     fromIso = new Date(anchorMs - INCREMENTAL_LOOKBACK_DAYS * DAY_MS).toISOString();
   }
 
-  recordFitbodSyncState(db, {
+  recordSyncState(db, 'fitbod', {
     status: 'syncing',
     lastAttemptAt: nowIso,
     lastErrorCode: null,
@@ -176,7 +185,7 @@ export async function syncFitbod(
 
     // 3. Fetch set-level workout details capped at concurrency 2, checkpointing each workout immediately to SQLite
     const concurrency = options?.detailConcurrency ?? FITBOD_DETAIL_CONCURRENCY;
-    const pacingSleep = options?.sleep ?? defaultSyncSleep;
+    const pacingSleep = options?.sleep ?? defaultSleep;
     const effectivePacingMs =
       options?.detailPacingMs !== undefined
         ? options.detailPacingMs
@@ -312,7 +321,7 @@ export async function syncFitbod(
 
     recomputeDeduplication(db);
 
-    recordFitbodSyncState(db, {
+    recordSyncState(db, 'fitbod', {
       status: 'connected',
       lastSyncedAt: nowIso,
       lastAttemptAt: nowIso,
@@ -344,7 +353,7 @@ export async function syncFitbod(
     };
   } catch (err) {
     const classified = classifyFitbodError(err);
-    recordFitbodSyncState(db, {
+    recordSyncState(db, 'fitbod', {
       status: classified.requiresReconnect ? 'needs-reconnect' : 'error',
       lastAttemptAt: nowIso,
       lastErrorCode: classified.code,

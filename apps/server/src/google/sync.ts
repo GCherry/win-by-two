@@ -10,6 +10,7 @@ import {
 } from '../db/schema.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
 import { recomputeDeduplication } from '../dedup/engine.js';
+import { createDbSingleFlight, recordSyncState } from '../shared/sync-state.js';
 import {
   GoogleHealthClient,
   isExpiredSyncTokenError,
@@ -19,7 +20,7 @@ import {
 } from './client.js';
 import type { GoogleOAuthConfig } from './config.js';
 import { classifyGoogleError, createMissingCredentialsError } from './errors.js';
-import { getValidGoogleAccessToken, recordGoogleSyncState } from './oauth.js';
+import { getValidGoogleAccessToken } from './oauth.js';
 import {
   parseBodyMeasurementDataPoint,
   parseDailyBiometricPoint,
@@ -103,25 +104,14 @@ function safeParseJsonObject(raw: string | null | undefined): Record<string, unk
   }
 }
 
-const activeSyncs = new WeakMap<Wb2Database, Promise<SyncRunResult>>();
+const runSingleFlightGoogleSync = createDbSingleFlight<SyncRunResult>();
 
 export async function syncGoogleHealth(
   db: Wb2Database,
   config: GoogleOAuthConfig | null,
   deps?: GoogleSyncDeps,
 ): Promise<SyncRunResult> {
-  const existingRun = activeSyncs.get(db);
-  if (existingRun) {
-    return existingRun;
-  }
-
-  const runPromise = runGoogleHealthSync(db, config, deps).finally(() => {
-    if (activeSyncs.get(db) === runPromise) {
-      activeSyncs.delete(db);
-    }
-  });
-  activeSyncs.set(db, runPromise);
-  return runPromise;
+  return runSingleFlightGoogleSync(db, () => runGoogleHealthSync(db, config, deps));
 }
 
 async function runGoogleHealthSync(
@@ -135,7 +125,7 @@ async function runGoogleHealthSync(
 
   if (!config) {
     const err = createMissingCredentialsError();
-    recordGoogleSyncState(db, {
+    recordSyncState(db, 'google-health', {
       status: 'disconnected',
       lastAttemptAt: nowIso,
       lastErrorCode: err.code,
@@ -160,7 +150,7 @@ async function runGoogleHealthSync(
   const startCivil = toCivilDate(startDateObj);
   const endCivil = toCivilDate(nowDate);
 
-  recordGoogleSyncState(db, {
+  recordSyncState(db, 'google-health', {
     status: 'syncing',
     lastAttemptAt: nowIso,
     updatedAt: nowIso,
@@ -405,7 +395,7 @@ async function runGoogleHealthSync(
 
     recomputeDeduplication(db);
 
-    recordGoogleSyncState(db, {
+    recordSyncState(db, 'google-health', {
       status: 'connected',
       syncCursor: JSON.stringify(nextCursors),
       lastSyncedAt: nowIso,
@@ -436,7 +426,7 @@ async function runGoogleHealthSync(
     };
   } catch (err) {
     const classified = classifyGoogleError(err);
-    recordGoogleSyncState(db, {
+    recordSyncState(db, 'google-health', {
       status: classified.requiresReconnect ? 'needs-reconnect' : 'error',
       lastAttemptAt: nowIso,
       lastErrorCode: classified.code,

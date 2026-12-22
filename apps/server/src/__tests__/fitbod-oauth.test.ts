@@ -10,7 +10,7 @@ import {
   discoverFitbodOAuthMetadata,
   getValidFitbodAccessToken,
 } from '../fitbod/oauth.js';
-import { PendingOAuthStateStore } from '../google/oauth.js';
+import { PendingOAuthStateStore } from '../shared/oauth-common.js';
 
 const handles: Wb2DbHandle[] = [];
 

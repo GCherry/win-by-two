@@ -1,3 +1,5 @@
+import { loadMergedEnv, resolveServerPort, resolveWebAppUrl } from '../shared/env.js';
+import { assertSafeOAuthEndpoint as assertSafeSharedOAuthEndpoint } from '../shared/oauth-common.js';
 import { FitbodSyncError } from './errors.js';
 
 export const DEFAULT_FITBOD_MCP_URL = 'https://fitbod-mcp.fitbod.me/mcp';
@@ -24,12 +26,9 @@ export interface FitbodOAuthConfig {
 }
 
 export interface LoadFitbodConfigOptions {
+  repoRoot?: string;
   env?: NodeJS.ProcessEnv;
   explicitConfig?: Partial<FitbodOAuthConfig> | null;
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1';
 }
 
 export function assertSafeOAuthEndpoint(
@@ -37,77 +36,50 @@ export function assertSafeOAuthEndpoint(
   label: string,
   allowInsecureLocalEndpoints = false,
 ): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new FitbodSyncError({
-      code: 'upstream_error',
-      userMessage: `Invalid Fitbod ${label} URL`,
-      message: `Invalid Fitbod ${label} URL: ${rawUrl}`,
-      retryable: false,
-      requiresReconnect: false,
-    });
-  }
-
-  if (parsed.username || parsed.password) {
-    throw new FitbodSyncError({
-      code: 'upstream_error',
-      userMessage: `Unsafe Fitbod ${label} URL`,
-      message: `Fitbod ${label} URL must not contain embedded credentials`,
-      retryable: false,
-      requiresReconnect: false,
-    });
-  }
-
-  if (parsed.protocol === 'https:') {
-    return parsed.toString();
-  }
-
-  if (allowInsecureLocalEndpoints && parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)) {
-    return parsed.toString();
-  }
-
-  throw new FitbodSyncError({
-    code: 'upstream_error',
-    userMessage: `Fitbod ${label} endpoint must use HTTPS`,
-    message: `Rejected non-HTTPS Fitbod ${label} endpoint: ${parsed.origin}`,
-    retryable: false,
-    requiresReconnect: false,
+  return assertSafeSharedOAuthEndpoint(rawUrl, label, {
+    allowInsecureLocalEndpoints,
+    providerName: 'Fitbod',
+    createError: ({ message, userMessage }) =>
+      new FitbodSyncError({
+        code: 'upstream_error',
+        userMessage,
+        message,
+        retryable: false,
+        requiresReconnect: false,
+      }),
   });
 }
 
 export function loadFitbodOAuthConfig(options?: LoadFitbodConfigOptions): FitbodOAuthConfig {
-  const env = options?.env ?? process.env;
+  const env = loadMergedEnv({ repoRoot: options?.repoRoot, env: options?.env });
   const explicit = options?.explicitConfig ?? undefined;
+  const port = resolveServerPort(env);
+  const defaultRedirectUri = `http://127.0.0.1:${port}/auth/fitbod/callback`;
 
   const allowInsecureLocalEndpoints = explicit?.allowInsecureLocalEndpoints ?? false;
   const mcpUrl = assertSafeOAuthEndpoint(
-    explicit?.mcpUrl ?? env.FITBOD_MCP_URL ?? DEFAULT_FITBOD_MCP_URL,
+    explicit?.mcpUrl?.trim() || env.FITBOD_MCP_URL?.trim() || DEFAULT_FITBOD_MCP_URL,
     'MCP',
     allowInsecureLocalEndpoints,
   );
   const resource = assertSafeOAuthEndpoint(
-    explicit?.resource ?? env.FITBOD_OAUTH_RESOURCE ?? mcpUrl,
+    explicit?.resource?.trim() || env.FITBOD_OAUTH_RESOURCE?.trim() || mcpUrl,
     'OAuth resource',
     allowInsecureLocalEndpoints,
   );
   const clientId = assertSafeOAuthEndpoint(
-    explicit?.clientId ?? env.FITBOD_CLIENT_ID ?? DEFAULT_FITBOD_CLIENT_ID,
+    explicit?.clientId?.trim() || env.FITBOD_CLIENT_ID?.trim() || DEFAULT_FITBOD_CLIENT_ID,
     'CIMD client_id',
     allowInsecureLocalEndpoints,
   );
   const redirectUri =
-    explicit?.redirectUri ?? env.FITBOD_REDIRECT_URI ?? DEFAULT_FITBOD_REDIRECT_URI;
-  const webAppUrl = (explicit?.webAppUrl ?? env.WB2_WEB_URL ?? DEFAULT_FITBOD_WEB_APP_URL).replace(
-    /\/+$/,
-    '',
-  );
-  const scope = explicit?.scope ?? env.FITBOD_OAUTH_SCOPE ?? DEFAULT_FITBOD_SCOPE;
+    explicit?.redirectUri?.trim() || env.FITBOD_REDIRECT_URI?.trim() || defaultRedirectUri;
+  const webAppUrl = resolveWebAppUrl(explicit?.webAppUrl, env, DEFAULT_FITBOD_WEB_APP_URL);
+  const scope = explicit?.scope?.trim() || env.FITBOD_OAUTH_SCOPE?.trim() || DEFAULT_FITBOD_SCOPE;
 
-  const authUri = explicit?.authUri ?? env.FITBOD_AUTH_URI;
-  const tokenUri = explicit?.tokenUri ?? env.FITBOD_TOKEN_URI;
-  const revocationUri = explicit?.revocationUri ?? env.FITBOD_REVOCATION_URI;
+  const authUri = explicit?.authUri?.trim() || env.FITBOD_AUTH_URI?.trim();
+  const tokenUri = explicit?.tokenUri?.trim() || env.FITBOD_TOKEN_URI?.trim();
+  const revocationUri = explicit?.revocationUri?.trim() || env.FITBOD_REVOCATION_URI?.trim();
 
   return {
     mcpUrl,

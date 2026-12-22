@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -27,11 +28,40 @@ export function resolveDbPath(explicitPath?: string): string {
   return explicitPath ?? process.env.WB2_DB_PATH ?? DEFAULT_DB_PATH;
 }
 
+function resolveRealPathOrFallback(targetPath: string): string {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
+function enforcePosixFileMode(filePath: string, mode: number): void {
+  try {
+    fs.chmodSync(filePath, mode);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw err;
+    }
+  }
+}
+
 export function createDb(explicitPath?: string): Wb2DbHandle {
   const dbPath = resolveDbPath(explicitPath);
+  const isPosix = process.platform !== 'win32';
+  const isFileDb = dbPath !== ':memory:';
 
-  if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  if (isFileDb) {
+    const dbDir = path.dirname(dbPath);
+    fs.mkdirSync(dbDir, { recursive: true, ...(isPosix ? { mode: 0o700 } : {}) });
+    if (isPosix) {
+      if (resolveRealPathOrFallback(dbDir) !== resolveRealPathOrFallback(os.tmpdir())) {
+        fs.chmodSync(dbDir, 0o700);
+      }
+      const fd = fs.openSync(dbPath, fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW, 0o600);
+      fs.closeSync(fd);
+      fs.chmodSync(dbPath, 0o600);
+    }
   }
 
   const sqlite = new Database(dbPath);
@@ -44,6 +74,12 @@ export function createDb(explicitPath?: string): Wb2DbHandle {
   } catch (err) {
     sqlite.close();
     throw err;
+  }
+
+  if (isFileDb && isPosix) {
+    enforcePosixFileMode(dbPath, 0o600);
+    enforcePosixFileMode(`${dbPath}-wal`, 0o600);
+    enforcePosixFileMode(`${dbPath}-shm`, 0o600);
   }
 
   return {

@@ -1,5 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { eq } from 'drizzle-orm';
 import { isRefreshTokenExpired } from '@wb2/core/domain';
 import type { SyncSourceStatus } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
@@ -10,8 +8,16 @@ import {
   withTokenRefreshLock,
   type OAuthTokenRecord,
 } from '../db/oauth.js';
-import { syncState } from '../db/schema.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
+import {
+  generatePkcePair,
+  PendingOAuthStateStore,
+  revokeOAuthTokenBestEffort,
+  sanitizeReturnPath,
+  type PendingAuthEntry,
+  type ServerFetch,
+} from '../shared/oauth-common.js';
+import { recordSyncState } from '../shared/sync-state.js';
 import { GOOGLE_HEALTH_SCOPES, type GoogleOAuthConfig } from './config.js';
 import {
   classifyGoogleError,
@@ -20,72 +26,12 @@ import {
   GoogleSyncError,
 } from './errors.js';
 
-export type ServerFetch = typeof fetch;
-
 export interface GoogleOAuthDeps {
   fetchFn?: ServerFetch;
   now?: () => Date;
 }
 
-export interface PendingAuthEntry {
-  codeVerifier: string;
-  redirectUri: string;
-  returnPath: string;
-  expiresAtMs: number;
-}
-
-const STATE_TTL_MS = 10 * 60 * 1000;
 const ACCESS_TOKEN_REFRESH_BUFFER_MS = 60 * 1000;
-
-export class PendingOAuthStateStore {
-  private readonly entries = new Map<string, PendingAuthEntry>();
-
-  create(entry: Omit<PendingAuthEntry, 'expiresAtMs'>, nowMs = Date.now()): string {
-    this.prune(nowMs);
-    const state = randomBytes(24).toString('base64url');
-    this.entries.set(state, {
-      ...entry,
-      expiresAtMs: nowMs + STATE_TTL_MS,
-    });
-    return state;
-  }
-
-  consume(state: string, nowMs = Date.now()): PendingAuthEntry | null {
-    this.prune(nowMs);
-    const entry = this.entries.get(state);
-    if (!entry) {
-      return null;
-    }
-    this.entries.delete(state);
-    if (entry.expiresAtMs <= nowMs) {
-      return null;
-    }
-    return entry;
-  }
-
-  private prune(nowMs: number): void {
-    for (const [key, entry] of this.entries.entries()) {
-      if (entry.expiresAtMs <= nowMs) {
-        this.entries.delete(key);
-      }
-    }
-  }
-}
-
-export function sanitizeReturnPath(candidate: string | undefined | null): string {
-  if (!candidate) return '/';
-  const trimmed = candidate.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
-    return '/';
-  }
-  return trimmed;
-}
-
-export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
-  const codeVerifier = randomBytes(32).toString('base64url');
-  const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
-  return { codeVerifier, codeChallenge };
-}
 
 export function buildGoogleAuthUrl(
   config: GoogleOAuthConfig,
@@ -125,58 +71,6 @@ interface GoogleTokenResponse {
   refresh_token_expires_in?: number;
   scope?: string;
   token_type?: string;
-}
-
-export function recordGoogleSyncState(
-  db: Wb2Database,
-  patch: {
-    status: string;
-    syncCursor?: string | null;
-    lastSyncedAt?: string | null;
-    lastAttemptAt?: string | null;
-    lastErrorCode?: string | null;
-    lastErrorMessage?: string | null;
-    updatedAt: string;
-  },
-): void {
-  const existing = db
-    .select()
-    .from(syncState)
-    .where(eq(syncState.source, 'google-health'))
-    .get();
-
-  db.insert(syncState)
-    .values({
-      source: 'google-health',
-      status: patch.status,
-      syncCursor: patch.syncCursor !== undefined ? patch.syncCursor : (existing?.syncCursor ?? null),
-      lastSyncedAt:
-        patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : (existing?.lastSyncedAt ?? null),
-      lastAttemptAt:
-        patch.lastAttemptAt !== undefined ? patch.lastAttemptAt : (existing?.lastAttemptAt ?? null),
-      lastErrorCode:
-        patch.lastErrorCode !== undefined ? patch.lastErrorCode : (existing?.lastErrorCode ?? null),
-      lastErrorMessage:
-        patch.lastErrorMessage !== undefined
-          ? patch.lastErrorMessage
-          : (existing?.lastErrorMessage ?? null),
-      updatedAt: patch.updatedAt,
-    })
-    .onConflictDoUpdate({
-      target: syncState.source,
-      set: {
-        status: patch.status,
-        ...(patch.syncCursor !== undefined ? { syncCursor: patch.syncCursor } : {}),
-        ...(patch.lastSyncedAt !== undefined ? { lastSyncedAt: patch.lastSyncedAt } : {}),
-        ...(patch.lastAttemptAt !== undefined ? { lastAttemptAt: patch.lastAttemptAt } : {}),
-        ...(patch.lastErrorCode !== undefined ? { lastErrorCode: patch.lastErrorCode } : {}),
-        ...(patch.lastErrorMessage !== undefined
-          ? { lastErrorMessage: patch.lastErrorMessage }
-          : {}),
-        updatedAt: patch.updatedAt,
-      },
-    })
-    .run();
 }
 
 export async function exchangeGoogleAuthCode(
@@ -247,7 +141,7 @@ export async function exchangeGoogleAuthCode(
     refreshTokenExpiresAt,
   });
 
-  recordGoogleSyncState(db, {
+  recordSyncState(db, 'google-health', {
     status: 'connected',
     lastAttemptAt: nowIso,
     lastErrorCode: null,
@@ -271,7 +165,7 @@ export async function getValidGoogleAccessToken(
     const token = getOAuthToken(db, 'google-health');
     if (!token) {
       const err = createTokenExpiredError();
-      recordGoogleSyncState(db, {
+      recordSyncState(db, 'google-health', {
         status: 'needs-reconnect',
         lastAttemptAt: nowIso,
         lastErrorCode: err.code,
@@ -283,7 +177,7 @@ export async function getValidGoogleAccessToken(
 
     if (isRefreshTokenExpired(token.refreshTokenExpiresAt, nowMs)) {
       const err = createTokenExpiredError();
-      recordGoogleSyncState(db, {
+      recordSyncState(db, 'google-health', {
         status: 'needs-reconnect',
         lastAttemptAt: nowIso,
         lastErrorCode: err.code,
@@ -303,7 +197,7 @@ export async function getValidGoogleAccessToken(
 
     if (!token.refreshToken) {
       const err = createTokenExpiredError();
-      recordGoogleSyncState(db, {
+      recordSyncState(db, 'google-health', {
         status: 'needs-reconnect',
         lastAttemptAt: nowIso,
         lastErrorCode: err.code,
@@ -330,7 +224,7 @@ export async function getValidGoogleAccessToken(
       });
     } catch (err) {
       const classified = classifyGoogleError(err);
-      recordGoogleSyncState(db, {
+      recordSyncState(db, 'google-health', {
         status: 'error',
         lastAttemptAt: nowIso,
         lastErrorCode: classified.code,
@@ -343,7 +237,7 @@ export async function getValidGoogleAccessToken(
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
       const classified = classifyGoogleHttpError(response.status, errorText);
-      recordGoogleSyncState(db, {
+      recordSyncState(db, 'google-health', {
         status: classified.requiresReconnect ? 'needs-reconnect' : 'error',
         lastAttemptAt: nowIso,
         lastErrorCode: classified.code,
@@ -390,19 +284,14 @@ export async function disconnectGoogleHealth(
   if (existingToken && config) {
     const tokenToRevoke = existingToken.refreshToken ?? existingToken.accessToken;
     const fetchFn = deps?.fetchFn ?? fetch;
-    try {
-      await fetchFn(config.revokeUri, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ token: tokenToRevoke }).toString(),
-      });
-    } catch {
-      // Best-effort revoke; always proceed with local disconnect cleanup.
-    }
+    await revokeOAuthTokenBestEffort(fetchFn, {
+      revocationEndpoint: config.revokeUri,
+      token: tokenToRevoke,
+    });
   }
 
   deleteOAuthToken(db, 'google-health');
-  recordGoogleSyncState(db, {
+  recordSyncState(db, 'google-health', {
     status: 'disconnected',
     syncCursor: null,
     lastErrorCode: null,

@@ -1,6 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_REPO_ROOT,
+  DEFAULT_WEB_APP_URL,
+  loadMergedEnv,
+  resolveServerPort,
+  resolveWebAppUrl,
+} from '../shared/env.js';
+import { assertSafeOAuthEndpoint } from '../shared/oauth-common.js';
+import { GoogleSyncError } from './errors.js';
+
+export { DEFAULT_WEB_APP_URL };
 
 // Google Health API v4 rejects tokens carrying non-Health scopes (403 DISALLOWED_OAUTH_SCOPES,
 // e.g. drive_resource). Keep this list strictly to googlehealth.* scopes; any future Drive/Sheets
@@ -17,7 +27,6 @@ export const DEFAULT_GOOGLE_AUTH_URI = 'https://accounts.google.com/o/oauth2/v2/
 export const DEFAULT_GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';
 export const DEFAULT_GOOGLE_REVOKE_URI = 'https://oauth2.googleapis.com/revoke';
 export const DEFAULT_GOOGLE_HEALTH_API_BASE = 'https://health.googleapis.com/v4';
-export const DEFAULT_WEB_APP_URL = 'http://127.0.0.1:5173';
 
 export interface GoogleOAuthConfig {
   clientId: string;
@@ -27,6 +36,7 @@ export interface GoogleOAuthConfig {
   revokeUri: string;
   redirectUri: string;
   webAppUrl: string;
+  allowInsecureLocalEndpoints?: boolean;
 }
 
 export interface LoadGoogleOAuthConfigOptions {
@@ -35,51 +45,36 @@ export interface LoadGoogleOAuthConfigOptions {
   explicitConfig?: Partial<GoogleOAuthConfig> | null;
 }
 
+// Intentionally omit auth_uri/token_uri from untrusted client_secret.json files so
+// endpoints remain pinned to DEFAULT_GOOGLE_* constants.
 interface GoogleClientSecretFile {
   installed?: {
     client_id?: string;
     client_secret?: string;
-    auth_uri?: string;
-    token_uri?: string;
   };
   web?: {
     client_id?: string;
     client_secret?: string;
-    auth_uri?: string;
-    token_uri?: string;
   };
 }
 
-const DEFAULT_REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
-
-function parseDotEnvFile(filePath: string): Record<string, string> {
-  if (!fs.existsSync(filePath)) {
-    return {};
-  }
-  const content = fs.readFileSync(filePath, 'utf8');
-  const parsed: Record<string, string> = {};
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) {
-      continue;
-    }
-    const eqIndex = line.indexOf('=');
-    if (eqIndex <= 0) {
-      continue;
-    }
-    const key = line.slice(0, eqIndex).trim();
-    let value = line.slice(eqIndex + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    if (key) {
-      parsed[key] = value;
-    }
-  }
-  return parsed;
+function assertSafeGoogleEndpoint(
+  rawUrl: string,
+  label: string,
+  allowInsecureLocalEndpoints = false,
+): string {
+  return assertSafeOAuthEndpoint(rawUrl, label, {
+    allowInsecureLocalEndpoints,
+    providerName: 'Google',
+    createError: ({ message, userMessage }) =>
+      new GoogleSyncError({
+        code: 'upstream_error',
+        userMessage,
+        message,
+        retryable: false,
+        requiresReconnect: false,
+      }),
+  });
 }
 
 function readClientSecretFile(filePath: string): {
@@ -112,33 +107,42 @@ export function loadGoogleOAuthConfig(
   }
 
   const repoRoot = options?.repoRoot ?? DEFAULT_REPO_ROOT;
-  const dotEnv = parseDotEnvFile(path.join(repoRoot, '.env'));
-  const mergedEnv: Record<string, string | undefined> = {
-    ...dotEnv,
-    ...(options?.env ?? process.env),
-  };
-
-  const port = mergedEnv.PORT?.trim() || '8765';
+  const mergedEnv = loadMergedEnv({ repoRoot, env: options?.env });
+  const port = resolveServerPort(mergedEnv);
   const defaultRedirectUri = `http://127.0.0.1:${port}/auth/google/callback`;
   const redirectUri =
     options?.explicitConfig?.redirectUri?.trim() ||
     mergedEnv.GOOGLE_REDIRECT_URI?.trim() ||
     defaultRedirectUri;
-  const webAppUrl = (
-    options?.explicitConfig?.webAppUrl?.trim() ||
-    mergedEnv.WB2_WEB_URL?.trim() ||
-    DEFAULT_WEB_APP_URL
-  ).replace(/\/+$/, '');
+  const webAppUrl = resolveWebAppUrl(
+    options?.explicitConfig?.webAppUrl,
+    mergedEnv,
+    DEFAULT_WEB_APP_URL,
+  );
+  const allowInsecureLocalEndpoints = options?.explicitConfig?.allowInsecureLocalEndpoints ?? false;
 
   if (options?.explicitConfig?.clientId && options?.explicitConfig?.clientSecret) {
     return {
       clientId: options.explicitConfig.clientId,
       clientSecret: options.explicitConfig.clientSecret,
-      authUri: options.explicitConfig.authUri ?? DEFAULT_GOOGLE_AUTH_URI,
-      tokenUri: options.explicitConfig.tokenUri ?? DEFAULT_GOOGLE_TOKEN_URI,
-      revokeUri: options.explicitConfig.revokeUri ?? DEFAULT_GOOGLE_REVOKE_URI,
+      authUri: assertSafeGoogleEndpoint(
+        options.explicitConfig.authUri ?? DEFAULT_GOOGLE_AUTH_URI,
+        'authorization',
+        allowInsecureLocalEndpoints,
+      ),
+      tokenUri: assertSafeGoogleEndpoint(
+        options.explicitConfig.tokenUri ?? DEFAULT_GOOGLE_TOKEN_URI,
+        'token',
+        allowInsecureLocalEndpoints,
+      ),
+      revokeUri: assertSafeGoogleEndpoint(
+        options.explicitConfig.revokeUri ?? DEFAULT_GOOGLE_REVOKE_URI,
+        'revocation',
+        allowInsecureLocalEndpoints,
+      ),
       redirectUri,
       webAppUrl,
+      allowInsecureLocalEndpoints,
     };
   }
 
@@ -153,6 +157,7 @@ export function loadGoogleOAuthConfig(
       revokeUri: DEFAULT_GOOGLE_REVOKE_URI,
       redirectUri,
       webAppUrl,
+      allowInsecureLocalEndpoints,
     };
   }
 
@@ -169,6 +174,7 @@ export function loadGoogleOAuthConfig(
       revokeUri: DEFAULT_GOOGLE_REVOKE_URI,
       redirectUri,
       webAppUrl,
+      allowInsecureLocalEndpoints,
     };
   }
 

@@ -12,9 +12,8 @@ import {
 import { withFitbodRetries, type FitbodMcpClient } from '../fitbod/client.js';
 import { loadFitbodOAuthConfig } from '../fitbod/config.js';
 import { classifyFitbodHttpError, parseRetryAfterMs } from '../fitbod/errors.js';
-import { recordFitbodSyncState } from '../fitbod/oauth.js';
 import { syncFitbod } from '../fitbod/sync.js';
-import { recordGoogleSyncState } from '../google/oauth.js';
+import { recordSyncState } from '../shared/sync-state.js';
 
 const handles: Wb2DbHandle[] = [];
 
@@ -284,7 +283,7 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
       expiresAt: new Date(nowMs + 300_000).toISOString(),
       refreshTokenExpiresAt: new Date(nowMs + 5 * 86400_000).toISOString(),
     });
-    recordFitbodSyncState(handle.db, {
+    recordSyncState(handle.db, 'fitbod', {
       status: 'connected',
       lastSyncedAt: staleIso,
       updatedAt: staleIso,
@@ -297,7 +296,7 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
       expiresAt: new Date(nowMs + 3600_000).toISOString(),
       refreshTokenExpiresAt: new Date(nowMs + 5 * 86400_000).toISOString(),
     });
-    recordGoogleSyncState(handle.db, {
+    recordSyncState(handle.db, 'google-health', {
       status: 'connected',
       lastSyncedAt: freshIso,
       updatedAt: freshIso,

@@ -55,7 +55,6 @@ import {
   disconnectFitbod,
   discoverFitbodOAuthMetadata,
   exchangeFitbodAuthCode,
-  recordFitbodSyncState,
 } from './fitbod/oauth.js';
 import { syncFitbod } from './fitbod/sync.js';
 import {
@@ -67,10 +66,15 @@ import {
   buildGoogleAuthUrl,
   disconnectGoogleHealth,
   exchangeGoogleAuthCode,
-  PendingOAuthStateStore,
-  recordGoogleSyncState,
 } from './google/oauth.js';
 import { syncGoogleHealth } from './google/sync.js';
+import {
+  isJsonContentType,
+  mapSyncErrorCodeToHttpStatus,
+  readOptionalJsonObject,
+} from './shared/http-errors.js';
+import { PendingOAuthStateStore } from './shared/oauth-common.js';
+import { recordSyncState } from './shared/sync-state.js';
 import { runParallelSync } from './sync/orchestrator.js';
 
 export interface CreateAppOptions {
@@ -113,36 +117,6 @@ function isAllowedLoopbackOrigin(origin: string, allowedOrigins: ReadonlySet<str
   }
 }
 
-async function readOptionalJsonObject(
-  c: { req: { text: () => Promise<string>; header: (name: string) => string | undefined } },
-): Promise<
-  | { ok: true; data: Record<string, unknown> | null }
-  | { ok: false; status: 400 | 415; error: string }
-> {
-  const rawText = await c.req.text();
-  if (rawText.trim().length === 0) {
-    return { ok: true, data: null };
-  }
-  const contentType = c.req.header('content-type') ?? '';
-  if (!contentType.toLowerCase().includes('application/json')) {
-    return {
-      ok: false,
-      status: 415,
-      error: 'Content-Type must be application/json when sending a request body',
-    };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    return { ok: false, status: 400, error: 'Invalid JSON payload' };
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ok: false, status: 400, error: 'Sync payload must be a JSON object' };
-  }
-  return { ok: true, data: parsed as Record<string, unknown> };
-}
-
 export function createApp(options?: CreateAppOptions) {
   const dbHandle = options?.dbHandle ?? createDb(options?.dbPath);
   const googleStateStore = new PendingOAuthStateStore();
@@ -155,7 +129,7 @@ export function createApp(options?: CreateAppOptions) {
 
   const app = new Hono();
 
-  // Fail-closed same-origin CSRF guard on all mutating localhost endpoints
+  // Fail-closed same-origin CSRF and strict JSON Content-Type guard on all mutating localhost endpoints
   app.use('*', async (c, next) => {
     const method = c.req.method.toUpperCase();
     if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
@@ -183,6 +157,30 @@ export function createApp(options?: CreateAppOptions) {
         }
         if (!isAllowedLoopbackOrigin(origin, allowedOrigins)) {
           return c.json({ error: 'Cross-origin request blocked', code: 'csrf_blocked' }, 403);
+        }
+      }
+
+      const contentType = c.req.header('content-type');
+      if (contentType !== undefined) {
+        if (!isJsonContentType(contentType)) {
+          return c.json(
+            {
+              error: 'Content-Type must be application/json',
+              code: 'unsupported_media_type',
+            },
+            415,
+          );
+        }
+      } else if (c.req.raw.body !== null) {
+        const rawText = await c.req.raw.clone().text();
+        if (rawText.trim().length > 0) {
+          return c.json(
+            {
+              error: 'Content-Type must be application/json when sending a request body',
+              code: 'unsupported_media_type',
+            },
+            415,
+          );
         }
       }
     }
@@ -233,15 +231,16 @@ export function createApp(options?: CreateAppOptions) {
   });
 
   app.put('/api/settings', async (c) => {
-    let rawBody: unknown;
-    try {
-      rawBody = await c.req.json();
-    } catch {
+    const bodyResult = await readOptionalJsonObject(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: bodyResult.error }, bodyResult.status);
+    }
+    if (!bodyResult.data) {
       return c.json({ error: 'Invalid JSON payload' }, 400);
     }
 
     try {
-      const validated = validateUpdateAppSettingsInput(rawBody);
+      const validated = validateUpdateAppSettingsInput(bodyResult.data);
       const updated = updateAppSettings(dbHandle.db, validated);
       return c.json(updated);
     } catch (err) {
@@ -297,7 +296,7 @@ export function createApp(options?: CreateAppOptions) {
       const validPending = state ? googleStateStore.consume(state, getNow().getTime()) : null;
       if (validPending) {
         const nowIso = getNow().toISOString();
-        recordGoogleSyncState(dbHandle.db, {
+        recordSyncState(dbHandle.db, 'google-health', {
           status: 'needs-reconnect',
           lastAttemptAt: nowIso,
           lastErrorCode: 'auth_revoked',
@@ -362,7 +361,7 @@ export function createApp(options?: CreateAppOptions) {
       const message =
         err instanceof GoogleSyncError ? err.userMessage : 'Google OAuth callback failed';
       const nowIso = getNow().toISOString();
-      recordGoogleSyncState(dbHandle.db, {
+      recordSyncState(dbHandle.db, 'google-health', {
         status: 'needs-reconnect',
         lastAttemptAt: nowIso,
         lastErrorCode: err instanceof GoogleSyncError ? err.code : 'auth_revoked',
@@ -423,7 +422,7 @@ export function createApp(options?: CreateAppOptions) {
       const validPending = state ? fitbodStateStore.consume(state, getNow().getTime()) : null;
       if (validPending) {
         const nowIso = getNow().toISOString();
-        recordFitbodSyncState(dbHandle.db, {
+        recordSyncState(dbHandle.db, 'fitbod', {
           status: 'needs-reconnect',
           lastAttemptAt: nowIso,
           lastErrorCode: 'auth_revoked',
@@ -494,7 +493,7 @@ export function createApp(options?: CreateAppOptions) {
       const message =
         err instanceof FitbodSyncError ? err.userMessage : 'Fitbod OAuth callback failed';
       const nowIso = getNow().toISOString();
-      recordFitbodSyncState(dbHandle.db, {
+      recordSyncState(dbHandle.db, 'fitbod', {
         status: 'needs-reconnect',
         lastAttemptAt: nowIso,
         lastErrorCode: err instanceof FitbodSyncError ? err.code : 'auth_revoked',
@@ -592,14 +591,7 @@ export function createApp(options?: CreateAppOptions) {
       return c.json(result);
     } catch (err) {
       if (err instanceof FitbodSyncError) {
-        const httpStatus =
-          err.code === 'auth_revoked' || err.code === 'token_expired'
-            ? 401
-            : err.code === 'rate_limited'
-              ? 429
-              : err.code === 'missing_credentials'
-                ? 503
-                : 502;
+        const httpStatus = mapSyncErrorCodeToHttpStatus(err.code);
         const statuses = getSyncSourceStatuses(dbHandle.db, {
           nowMs: getNow().getTime(),
           googleOAuthConfigured: resolveGoogleConfig() !== null,
@@ -629,14 +621,7 @@ export function createApp(options?: CreateAppOptions) {
       return c.json(result);
     } catch (err) {
       if (err instanceof GoogleSyncError) {
-        const httpStatus =
-          err.code === 'auth_revoked' || err.code === 'token_expired'
-            ? 401
-            : err.code === 'rate_limited'
-              ? 429
-              : err.code === 'missing_credentials'
-                ? 503
-                : 502;
+        const httpStatus = mapSyncErrorCodeToHttpStatus(err.code);
         const statuses = getSyncSourceStatuses(dbHandle.db, {
           nowMs: getNow().getTime(),
           googleOAuthConfigured: googleConfig !== null,
