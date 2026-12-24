@@ -12,6 +12,16 @@ export const FITBOD_PROTOCOL_VERSION = '2025-11-25';
 export const FITBOD_DEFAULT_ACCESS_TTL_SEC = 300;
 export const FITBOD_DEFAULT_REFRESH_TTL_SEC = 7 * 24 * 60 * 60;
 
+export const FITBOD_READ_ONLY_TOOLS = [
+  'get_workout_history',
+  'get_workout_details',
+  'get_personal_records',
+  'get_muscle_group_balance',
+  'get_muscle_strength_scores',
+] as const;
+
+export type FitbodReadOnlyToolName = (typeof FITBOD_READ_ONLY_TOOLS)[number];
+
 export interface FitbodOAuthConfig {
   mcpUrl: string;
   resource: string;

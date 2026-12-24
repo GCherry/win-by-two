@@ -29,6 +29,7 @@ export interface DailyRollUpRequest {
   dataType: DailyRollUpDataType;
   startDate: CivilDate;
   endDate: CivilDate;
+  maxPages?: number;
 }
 
 export interface ReconcileRequest {
@@ -36,6 +37,7 @@ export interface ReconcileRequest {
   syncToken?: string | null;
   filter?: string;
   pageSize?: number;
+  maxPages?: number;
 }
 
 export interface ReconcileResponse {
@@ -130,8 +132,13 @@ export class GoogleHealthClient {
     request: DailyRollUpRequest,
   ): Promise<Record<string, unknown>[]> {
     const url = `${this.apiBaseUrl}/users/me/dataTypes/${request.dataType}/dataPoints:dailyRollUp`;
+    const maxPages =
+      request.maxPages !== undefined && Number.isFinite(request.maxPages)
+        ? Math.max(1, Math.floor(request.maxPages))
+        : undefined;
     const allPoints: Record<string, unknown>[] = [];
     let pageToken: string | undefined;
+    let pagesFetched = 0;
 
     do {
       const payload = await this.requestJson<{
@@ -151,10 +158,11 @@ export class GoogleHealthClient {
         },
       });
 
+      pagesFetched += 1;
       const pagePoints = payload.rollupDataPoints ?? payload.dataPoints ?? [];
       allPoints.push(...pagePoints);
       pageToken = payload.nextPageToken || undefined;
-    } while (pageToken);
+    } while (pageToken && (maxPages === undefined || pagesFetched < maxPages));
 
     return allPoints;
   }
@@ -168,10 +176,15 @@ export class GoogleHealthClient {
     const clampedPageSize = isSessionType
       ? Math.min(requestedPageSize, MAX_SESSION_PAGE_SIZE)
       : requestedPageSize;
+    const maxPages =
+      request.maxPages !== undefined && Number.isFinite(request.maxPages)
+        ? Math.max(1, Math.floor(request.maxPages))
+        : undefined;
 
     const allPoints: Record<string, unknown>[] = [];
     let pageToken: string | undefined;
     let nextSyncToken: string | null = null;
+    let pagesFetched = 0;
 
     do {
       const url = new URL(
@@ -195,6 +208,7 @@ export class GoogleHealthClient {
         syncToken?: string;
       }>(url.toString(), accessToken, { method: 'GET' });
 
+      pagesFetched += 1;
       if (Array.isArray(payload.dataPoints)) {
         allPoints.push(...payload.dataPoints);
       }
@@ -202,7 +216,7 @@ export class GoogleHealthClient {
         nextSyncToken = payload.nextSyncToken ?? payload.syncToken ?? nextSyncToken;
       }
       pageToken = payload.nextPageToken || undefined;
-    } while (pageToken);
+    } while (pageToken && (maxPages === undefined || pagesFetched < maxPages));
 
     return { dataPoints: allPoints, nextSyncToken };
   }

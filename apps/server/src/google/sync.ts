@@ -36,13 +36,13 @@ import {
 export const INITIAL_BACKFILL_DAYS = 365;
 export const INCREMENTAL_LOOKBACK_DAYS = 7;
 
-const DAILY_ROLLUP_TYPES: readonly DailyRollUpDataType[] = [
+export const DAILY_ROLLUP_TYPES: readonly DailyRollUpDataType[] = [
   'steps',
   'active-zone-minutes',
   'total-calories',
 ];
 
-const RECONCILE_TYPES: readonly ReconcileDataType[] = [
+export const RECONCILE_TYPES: readonly ReconcileDataType[] = [
   'sleep',
   'exercise',
   'weight',
@@ -73,7 +73,7 @@ function parseCursorMap(raw: string | null | undefined): CursorMap {
   }
 }
 
-function buildReconcileFilter(dataType: ReconcileDataType, startIso: string): string {
+export function buildReconcileFilter(dataType: ReconcileDataType, startIso: string): string {
   const civilDate = startIso.slice(0, 10);
   const civilDateTime = startIso.slice(0, 19);
   switch (dataType) {
