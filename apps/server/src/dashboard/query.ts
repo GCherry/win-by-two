@@ -694,6 +694,10 @@ export function queryDashboard(
   // Monthly Attendance Calendar
   const attendance = buildAttendanceMonth(targetMonth, nonDupWorkouts, nonDupActivities);
 
+  const workoutsTargetWeekly = normalizePositiveTarget(settings.targets.workoutsPerWeek);
+  const stepsTargetDaily = normalizePositiveTarget(settings.targets.dailySteps);
+  const azmTargetWeekly = normalizePositiveTarget(settings.targets.weeklyAzm);
+
   return {
     range: options.range,
     windowStartDate,
@@ -708,17 +712,17 @@ export function queryDashboard(
     overview: {
       totalVolumeKg,
       workoutsCount,
-      workoutsTargetWeekly: settings.targets.workoutsPerWeek,
-      workoutsTargetPeriod: scaleWeeklyTarget(settings.targets.workoutsPerWeek, windowDays),
+      workoutsTargetWeekly,
+      workoutsTargetPeriod: scaleWeeklyTarget(workoutsTargetWeekly, windowDays),
       workoutsWeeklyAvg,
       strengthScore: latestStrength ? roundTo(latestStrength.overallScore, 1) : null,
       strengthScoreDelta,
       strengthScoreCapturedAt: latestStrength?.capturedAt ?? null,
       avgDailySteps,
-      stepsTargetDaily: settings.targets.dailySteps,
+      stepsTargetDaily,
       totalAzm,
-      azmTargetWeekly: settings.targets.weeklyAzm,
-      azmTargetPeriod: scaleWeeklyTarget(settings.targets.weeklyAzm, windowDays),
+      azmTargetWeekly,
+      azmTargetPeriod: scaleWeeklyTarget(azmTargetWeekly, windowDays),
       azmWeeklyAvg,
       weightDeltaKg,
     },
@@ -747,13 +751,13 @@ export function queryDashboard(
         weightDeltaKg,
         latestBodyFatPct: latestBodyFatRow?.bodyFatPct ?? null,
         bodyFatDeltaPct,
-        targetWeightKg: settings.targets.weightKg,
-        targetBodyFatPct: settings.targets.bodyFatPct,
+        targetWeightKg: normalizePositiveTarget(settings.targets.weightKg),
+        targetBodyFatPct: normalizePositiveTarget(settings.targets.bodyFatPct),
         measuredAt,
       },
       calories: {
         avgDailyKcal: avgCalRaw !== null ? Math.round(avgCalRaw) : null,
-        targetDailyKcal: settings.targets.dailyCaloriesKcal,
+        targetDailyKcal: normalizePositiveTarget(settings.targets.dailyCaloriesKcal),
         daysCount: calorieValues.length,
       },
     },

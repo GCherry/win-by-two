@@ -160,10 +160,11 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
   - Total: **`155 passed | 1 skipped`**.
 - `rg -n "\[DEBUG-" apps packages` → **0 matches (exit `0` via `|| true`)**.
 - Note: Updated 1 arithmetic comment/expectation in `query-dashboard-parity.test.ts` (`rec90` `sampleCount` = `8` rather than `7`, since `2026-11-18` is 31d ago and rightly excluded from 30d = `6` samples while included in 90d = `8` samples) and restored the `TimeRange` type import in `dedup/engine.ts`.
+- **Round 1 Review Fix (`[F1]`):** Normalized all remaining targets (`workoutsPerWeek`, `dailySteps`, `weeklyAzm`, `weightKg`, `bodyFatPct`, `dailyCaloriesKcal`) via `normalizePositiveTarget` at the `queryDashboard` seam (without changing `scaleWeeklyTarget`), extended `dashboard.test.ts` (Red: `expected +0 to be null` → Green), and re-ran full `pnpm lint && pnpm typecheck && pnpm build && pnpm test` → **exit `0`** (`@wb2/core` `20/20`, `@wb2/server` `99 passed | 1 skipped`, `@wb2/web` `36/36`; total **`155 passed | 1 skipped`**).
 
 #### Phase Summary
 
-Unified dual query-engine formulas across `dashboard/query.ts`, `query/queries.ts`, `dedup/engine.ts`, and `workouts/query.ts` onto `domain/{window,biometric-baseline,muscle-load}.ts` and `fitbod/parsers.ts`, deduplicated `rowToAppSettings`, added padded SQL `WHERE` date bounds (covering attendance target month and `body`/`strength` prior history), fixed `reps > 0` set volume in both `queryRecentTraining` and `queryExerciseProgress`, fixed `wb2 sync` disconnected exit-code handling, fixed `DailyTargetsGrid.tsx` and `OverviewHeroCard.tsx` boundary/a11y bugs, and passed full monorepo verification (`155 passed | 1 skipped`).
+Unified dual query-engine formulas across `dashboard/query.ts`, `query/queries.ts`, `dedup/engine.ts`, and `workouts/query.ts` onto `domain/{window,biometric-baseline,muscle-load}.ts` and `fitbod/parsers.ts`, deduplicated `rowToAppSettings`, added padded SQL `WHERE` date bounds (covering attendance target month and `body`/`strength` prior history), fixed `reps > 0` set volume in both `queryRecentTraining` and `queryExerciseProgress`, fixed `wb2 sync` disconnected exit-code handling, fixed `DailyTargetsGrid.tsx` and `OverviewHeroCard.tsx` boundary/a11y bugs, resolved Round 1 `[F1]` (all `queryDashboard` targets normalized), and passed full monorepo verification (`155 passed | 1 skipped`).
 
 ## Wave 4: Independent Review, Acceptance Check, Plan Archival & PR Prep <!-- serial -->
 

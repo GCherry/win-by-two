@@ -714,7 +714,14 @@ describe('GET /api/dashboard', () => {
     const putRes = await app.request('/api/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targets: { sleepSec: 0 } }),
+      body: JSON.stringify({
+        targets: {
+          workoutsPerWeek: 0,
+          dailySteps: 0,
+          weeklyAzm: 0,
+          sleepSec: 0,
+        },
+      }),
     });
     expect(putRes.status).toBe(200);
 
@@ -722,6 +729,11 @@ describe('GET /api/dashboard', () => {
     expect(data.muscleLoad.items).toHaveLength(2);
     expect(data.muscleLoad.items.every((item) => item.percentage === 0 && item.neglected === false)).toBe(true);
     expect(data.muscleLoad.neglected).toBeNull();
+    expect(data.overview.workoutsTargetWeekly).toBeNull();
+    expect(data.overview.workoutsTargetPeriod).toBeNull();
+    expect(data.overview.stepsTargetDaily).toBeNull();
+    expect(data.overview.azmTargetWeekly).toBeNull();
+    expect(data.overview.azmTargetPeriod).toBeNull();
     expect(data.dailyTargets.sleep.targetSec).toBeNull();
   });
 });
