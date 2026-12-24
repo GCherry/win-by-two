@@ -12,6 +12,7 @@ import type {
   UnitSystem,
 } from '@wb2/core/types';
 import { createDb, type Wb2DbHandle } from './db/client.js';
+import { VALID_MUSCLE_WINDOW_KEYS, type MuscleWindowKey } from './domain/muscle-load.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
 import { loadFitbodOAuthConfig, type FitbodOAuthConfig } from './fitbod/config.js';
 import { loadGoogleOAuthConfig, type GoogleOAuthConfig } from './google/config.js';
@@ -79,7 +80,7 @@ function formatQueryHelp(): string {
     '  --period <weekly|monthly> (for rollup)',
     '  --window-key <4w|52w>    (for muscle-balance)',
     '  --exercise <name>        (for exercise-progress)',
-    '  --baseline-days <N>      (for recovery, default 90)',
+    '  --baseline-days <N>      (for recovery, default 30, 7-365)',
     '  --limit <N>              Max items/buckets',
     '  --include-duplicates     Include deduplicated records',
     '  --format <json|markdown> Output format (default: json)',
@@ -212,20 +213,24 @@ function formatSyncOutcomeLine(outcome: ParallelSyncSourceOutcome): string {
   return `- **${outcome.status.label} (${outcome.source}):** skipped (${reason})${code}${detail}`;
 }
 
-function isOutcomeFailure(outcome: ParallelSyncSourceOutcome): boolean {
+function isOutcomeFailure(
+  outcome: ParallelSyncSourceOutcome,
+  treatDisconnectedAsFailure: boolean,
+): boolean {
   if (outcome.outcome === 'error') return true;
-  if (
-    outcome.outcome === 'skipped' &&
-    (outcome.reason === 'needs-reconnect' || outcome.reason === 'disconnected')
-  ) {
-    return true;
+  if (outcome.outcome === 'skipped') {
+    if (outcome.reason === 'needs-reconnect') return true;
+    if (outcome.reason === 'disconnected' && treatDisconnectedAsFailure) return true;
   }
   return false;
 }
 
-function formatSyncFailureSummary(outcomes: readonly ParallelSyncSourceOutcome[]): string {
+function formatSyncFailureSummary(
+  outcomes: readonly ParallelSyncSourceOutcome[],
+  treatDisconnectedAsFailure: boolean,
+): string {
   return outcomes
-    .filter(isOutcomeFailure)
+    .filter((o) => isOutcomeFailure(o, treatDisconnectedAsFailure))
     .map((o) => {
       if (o.outcome === 'error') {
         return `${o.source}: [${o.errorCode ?? 'error'}] ${o.errorMessage ?? o.status.detail ?? 'Sync failed'}`;
@@ -305,6 +310,27 @@ async function handleQueryCommand(
     };
   }
 
+  const rawWindowKey = getSingleFlag(parsed, 'window-key') as MuscleWindowKey | undefined;
+  if (rawWindowKey !== undefined && !VALID_MUSCLE_WINDOW_KEYS.includes(rawWindowKey)) {
+    return {
+      exitCode: 1,
+      stdout: '',
+      stderr: `Invalid --window-key "${rawWindowKey}". Expected "4w" or "52w".`,
+    };
+  }
+
+  const baselineDays = parsePositiveIntFlag(
+    getSingleFlag(parsed, 'baseline-days'),
+    'baseline-days',
+  );
+  if (baselineDays !== undefined && (baselineDays < 7 || baselineDays > 365)) {
+    return {
+      exitCode: 1,
+      stdout: '',
+      stderr: `Invalid --baseline-days "${baselineDays}". Expected an integer between 7 and 365.`,
+    };
+  }
+
   const dbPath = getSingleFlag(parsed, 'db');
   const ownsDb = !deps.dbHandle;
   const dbHandle = deps.dbHandle ?? createDb(dbPath);
@@ -316,9 +342,9 @@ async function handleQueryCommand(
       to: getSingleFlag(parsed, 'to'),
       units: rawUnits,
       period: rawPeriod,
-      windowKey: getSingleFlag(parsed, 'window-key'),
+      windowKey: rawWindowKey,
       exercise: getSingleFlag(parsed, 'exercise'),
-      baselineDays: parsePositiveIntFlag(getSingleFlag(parsed, 'baseline-days'), 'baseline-days'),
+      baselineDays,
       limit: parsePositiveIntFlag(getSingleFlag(parsed, 'limit'), 'limit'),
       includeDuplicates: parsed.booleans.has('include-duplicates'),
       now: deps.now ? deps.now() : undefined,
@@ -389,7 +415,12 @@ async function handleSyncCommand(
 
     const targetSources: DataSourceId[] = sources.length > 0 ? sources : [...VALID_SOURCES];
     const targetOutcomes = targetSources.map((src) => result.results[src]);
-    const hasFailure = targetOutcomes.some(isOutcomeFailure);
+    const explicitSourceSelection = sources.length > 0;
+    const allTargetDisconnected =
+      targetOutcomes.length > 0 &&
+      targetOutcomes.every((o) => o.outcome === 'skipped' && o.reason === 'disconnected');
+    const treatDisconnectedAsFailure = explicitSourceSelection || allTargetDisconnected;
+    const hasFailure = targetOutcomes.some((o) => isOutcomeFailure(o, treatDisconnectedAsFailure));
 
     const stdout =
       format === 'markdown'
@@ -403,7 +434,9 @@ async function handleSyncCommand(
           ].join('\n')
         : JSON.stringify(result, null, 2);
 
-    const stderr = hasFailure ? formatSyncFailureSummary(targetOutcomes) : '';
+    const stderr = hasFailure
+      ? formatSyncFailureSummary(targetOutcomes, treatDisconnectedAsFailure)
+      : '';
     return {
       exitCode: hasFailure ? 1 : 0,
       stdout,

@@ -1,10 +1,5 @@
-import {
-  BASELINE_MIN_SAMPLES,
-  computePercentileRange,
-  evaluateBaselineStatus,
-  MUSCLE_NEGLECTED_THRESHOLD_PCT,
-  TIME_RANGES,
-} from '@wb2/core/domain';
+import { and, asc, desc, eq, gte, inArray, lt, lte, sql, type SQL } from 'drizzle-orm';
+import { BASELINE_LOOKBACK_DAYS } from '@wb2/core/domain';
 import {
   formatDistance,
   formatDuration,
@@ -15,7 +10,6 @@ import {
 } from '@wb2/core/format';
 import type {
   ActivityBalanceQueryData,
-  BiometricBaselineRange,
   BodyTrendMetricSummary,
   BodyTrendsQueryData,
   BodyTrendSeriesPoint,
@@ -24,13 +18,10 @@ import type {
   ExerciseProgressQueryData,
   ExerciseProgressSessionPoint,
   MuscleBalanceQueryData,
-  MuscleLoadItem,
-  MuscleLoadSource,
   QueryEnvelope,
   QueryName,
   QueryPersonalRecordItem,
   QueryTopExercise,
-  QueryWindow,
   QueryWorkoutSummary,
   RecentTrainingQueryData,
   RecoveryDailyEntry,
@@ -56,6 +47,26 @@ import {
   workoutSets,
 } from '../db/schema.js';
 import { queryUnifiedFeed } from '../dedup/engine.js';
+import {
+  computeBiometricBaseline,
+  type BiometricRawKey,
+} from '../domain/biometric-baseline.js';
+import {
+  computeMuscleLoad,
+  computeSetVolumeKg,
+  type MuscleWindowKey,
+} from '../domain/muscle-load.js';
+import {
+  clampLookbackDays,
+  DAY_MS,
+  getSqlPaddedIsoWindowBounds,
+  inDateWindow,
+  inIsoWindow,
+  normalizePositiveTarget,
+  parseDatePrefix,
+  resolveQueryWindow,
+  resolveTrailingUtcDateWindow,
+} from '../domain/window.js';
 import {
   buildQueryFreshness,
   readActiveSettingsReadOnly,
@@ -128,7 +139,7 @@ export interface RecentTrainingQueryParams extends BaseQueryParams {
 
 export interface MuscleBalanceQueryParams {
   range?: TimeRange;
-  windowKey?: string;
+  windowKey?: MuscleWindowKey;
   units?: UnitSystem;
   now?: Date;
 }
@@ -150,108 +161,13 @@ export interface RollupQueryParams extends BaseQueryParams {
 
 export type CacheStatusQueryParams = Pick<BaseQueryParams, 'units' | 'now'>;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
-
 function roundTo(value: number, decimals = 1): number {
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
 }
 
-function toUtcDateStr(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
-function parseDatePrefix(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const m = DATE_PREFIX_RE.exec(iso);
-  return m ? m[0] : null;
-}
-
-function parseTimestampMs(raw: string | null | undefined): number | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const ms = Date.parse(trimmed);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-function normalizeEndBound(rawTo: string): string {
-  const trimmed = rawTo.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    return `${trimmed}T23:59:59.999Z`;
-  }
-  return trimmed;
-}
-
-function resolveWindow(
-  params: Pick<BaseQueryParams, 'range' | 'from' | 'to'> | undefined,
-  defaultRange: TimeRange,
-  nowDate: Date,
-): QueryWindow {
-  const range: TimeRange =
-    params?.range && TIME_RANGES.includes(params.range) ? params.range : defaultRange;
-  const toIso = params?.to ? normalizeEndBound(params.to) : nowDate.toISOString();
-  const toMs = parseTimestampMs(toIso) ?? nowDate.getTime();
-
-  if (params?.from) {
-    const fromMs = parseTimestampMs(params.from);
-    if (fromMs !== null) {
-      return {
-        range,
-        from: new Date(fromMs).toISOString(),
-        to: new Date(toMs).toISOString(),
-      };
-    }
-  }
-
-  let from: string | null = null;
-  switch (range) {
-    case '7D':
-      from = new Date(toMs - 7 * DAY_MS).toISOString();
-      break;
-    case '30D':
-      from = new Date(toMs - 30 * DAY_MS).toISOString();
-      break;
-    case '90D':
-      from = new Date(toMs - 90 * DAY_MS).toISOString();
-      break;
-    case 'YTD': {
-      const year = new Date(toMs).getUTCFullYear();
-      from = `${year}-01-01T00:00:00.000Z`;
-      break;
-    }
-    case 'All':
-      from = null;
-      break;
-  }
-
-  return {
-    range,
-    from,
-    to: new Date(toMs).toISOString(),
-  };
-}
-
-function inIsoWindow(ts: string, window: QueryWindow): boolean {
-  const ms = parseTimestampMs(ts);
-  const toMs = parseTimestampMs(window.to) ?? Number.POSITIVE_INFINITY;
-  if (ms === null || ms > toMs) return false;
-  if (window.from !== null) {
-    const fromMs = parseTimestampMs(window.from);
-    if (fromMs !== null && ms < fromMs) return false;
-  }
-  return true;
-}
-
-function inDateWindow(dateStr: string, window: QueryWindow): boolean {
-  const toDate = window.to.slice(0, 10);
-  if (dateStr > toDate) return false;
-  if (window.from !== null) {
-    const fromDate = window.from.slice(0, 10);
-    if (dateStr < fromDate) return false;
-  }
-  return true;
+function compareUtf16(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function parseStringArray(json: string): string[] {
@@ -295,6 +211,10 @@ function clampLimit(limit: number | undefined, fallback: number, max = 500): num
   return Math.min(Math.max(1, Math.floor(limit)), max);
 }
 
+function getWindowSqlBounds(window: { from: string | null; to: string }) {
+  return getSqlPaddedIsoWindowBounds(window.from ? window.from.slice(0, 10) : null, window.to.slice(0, 10));
+}
+
 export function queryRecentTraining(
   db: Wb2Database,
   params?: RecentTrainingQueryParams,
@@ -304,29 +224,34 @@ export function queryRecentTraining(
   const unitSystem = params?.units ?? settings.unitSystem;
   const includeDuplicates = params?.includeDuplicates ?? false;
   const limit = clampLimit(params?.limit, 20);
-  const window = resolveWindow(params, settings.timeRange, nowDate);
+  const window = resolveQueryWindow(params, settings.timeRange, nowDate);
   const freshness = buildQueryFreshness(db, ['fitbod'], {
     unitSystem,
     nowMs: nowDate.getTime(),
   });
 
+  const bounds = getWindowSqlBounds(window);
+  const workoutConds: SQL[] = [lt(workouts.startedAt, bounds.upperBoundExclusive)];
+  if (bounds.lowerBound !== null) {
+    workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
+  }
   const allWorkouts = db
     .select()
     .from(workouts)
+    .where(and(...workoutConds))
     .all()
     .filter((w) => inIsoWindow(w.startedAt, window));
 
   const hiddenDuplicates = allWorkouts.filter((w) => w.isDuplicate).length;
   const visibleWorkouts = allWorkouts
     .filter((w) => includeDuplicates || !w.isDuplicate)
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || a.id.localeCompare(b.id));
+    .sort((a, b) => compareUtf16(b.startedAt, a.startedAt) || compareUtf16(a.id, b.id));
 
-  const visibleWorkoutIds = new Set(visibleWorkouts.map((w) => w.id));
-  const sets = db
-    .select()
-    .from(workoutSets)
-    .all()
-    .filter((s) => visibleWorkoutIds.has(s.workoutId));
+  const visibleWorkoutIds = visibleWorkouts.map((w) => w.id);
+  const sets =
+    visibleWorkoutIds.length > 0
+      ? db.select().from(workoutSets).where(inArray(workoutSets.workoutId, visibleWorkoutIds)).all()
+      : [];
 
   const setsByWorkout = new Map<string, typeof sets>();
   const exerciseAgg = new Map<
@@ -346,10 +271,13 @@ export function queryRecentTraining(
       maxWeightKg: null,
     };
     prev.setsCount += 1;
-    const reps = s.reps ?? 0;
+    const reps = s.reps !== null && Number.isFinite(s.reps) && s.reps > 0 ? s.reps : 0;
     prev.totalReps += reps;
-    if (s.weightKg !== null && Number.isFinite(s.weightKg)) {
-      prev.totalVolumeKg += s.weightKg * Math.max(1, reps);
+    const setVolume = computeSetVolumeKg(s.weightKg, s.reps);
+    if (setVolume !== null) {
+      prev.totalVolumeKg += setVolume;
+    }
+    if (s.weightKg !== null && Number.isFinite(s.weightKg) && s.weightKg >= 0) {
       prev.maxWeightKg =
         prev.maxWeightKg === null ? s.weightKg : Math.max(prev.maxWeightKg, s.weightKg);
     }
@@ -394,12 +322,17 @@ export function queryRecentTraining(
     .sort((a, b) => b.totalVolumeKg - a.totalVolumeKg || b.setsCount - a.setsCount)
     .slice(0, 10);
 
+  const prConds: SQL[] = [lt(personalRecords.achievedAt, bounds.upperBoundExclusive)];
+  if (bounds.lowerBound !== null) {
+    prConds.push(gte(personalRecords.achievedAt, bounds.lowerBound));
+  }
   const prRows = db
     .select()
     .from(personalRecords)
+    .where(and(...prConds))
     .all()
     .filter((pr) => inIsoWindow(pr.achievedAt, window))
-    .sort((a, b) => b.achievedAt.localeCompare(a.achievedAt) || a.id.localeCompare(b.id))
+    .sort((a, b) => compareUtf16(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id))
     .slice(0, limit);
 
   const prItems: QueryPersonalRecordItem[] = prRows.map((pr) => ({
@@ -446,94 +379,60 @@ export function queryMuscleBalance(
   const nowDate = params?.now ?? new Date();
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
-  const range = params?.range ?? settings.timeRange;
-  const windowKey =
-    params?.windowKey ?? (range === '7D' || range === '30D' ? '4w' : '52w');
+  const requestedRange = params?.range ?? settings.timeRange;
+  const window = resolveQueryWindow({ range: requestedRange }, settings.timeRange, nowDate);
   const freshness = buildQueryFreshness(db, ['fitbod'], {
     unitSystem,
     nowMs: nowDate.getTime(),
   });
 
-  const snapshotRows = db.select().from(muscleBalanceSnapshots).all();
-  const matchingSnapshots = snapshotRows.filter((r) => r.windowKey === windowKey);
+  const bounds = getWindowSqlBounds(window);
+  const workoutConds: SQL[] = [
+    eq(workouts.isDuplicate, false),
+    lt(workouts.startedAt, bounds.upperBoundExclusive),
+  ];
+  if (bounds.lowerBound !== null) {
+    workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
+  }
+  const workoutsInWindow = db
+    .select()
+    .from(workouts)
+    .where(and(...workoutConds))
+    .all()
+    .filter((w) => inIsoWindow(w.startedAt, window));
 
-  let source: MuscleLoadSource = 'none';
-  let muscles: MuscleLoadItem[] = [];
-
-  if (matchingSnapshots.length > 0) {
-    const latestCapturedAt = matchingSnapshots
-      .map((r) => r.capturedAt)
-      .sort((a, b) => b.localeCompare(a))[0]!;
-    const latestRows = matchingSnapshots.filter((r) => r.capturedAt === latestCapturedAt);
-    const maxPct = Math.max(...latestRows.map((r) => r.percentage), 0);
-    const neglectedThreshold = maxPct * (MUSCLE_NEGLECTED_THRESHOLD_PCT / 100);
-
-    source = windowKey === '52w' ? 'snapshot-52w' : 'snapshot-4w';
-    muscles = latestRows
-      .map((r) => ({
-        muscleGroup: r.muscleGroup,
-        volumeKg: roundTo(r.volumeKg, 2),
-        setsCount: r.setsCount,
-        percentage: roundTo(r.percentage, 1),
-        neglected: r.setsCount === 0 || (maxPct > 0 && r.percentage < neglectedThreshold),
-      }))
-      .sort((a, b) => b.volumeKg - a.volumeKg || a.muscleGroup.localeCompare(b.muscleGroup));
-  } else {
-    const window = resolveWindow({ range }, settings.timeRange, nowDate);
-    const visibleWorkouts = db
-      .select()
-      .from(workouts)
-      .all()
-      .filter((w) => !w.isDuplicate && inIsoWindow(w.startedAt, window));
-
-    if (visibleWorkouts.length > 0) {
-      const sets = db.select().from(workoutSets).all();
-      const setCountByWorkout = new Map<string, number>();
-      for (const s of sets) {
-        setCountByWorkout.set(s.workoutId, (setCountByWorkout.get(s.workoutId) ?? 0) + 1);
-      }
-
-      const agg = new Map<string, { volumeKg: number; setsCount: number }>();
-      for (const w of visibleWorkouts) {
-        const groups = parseStringArray(w.muscleGroupsJson);
-        if (groups.length === 0) continue;
-        const shareVol = w.totalVolumeKg / groups.length;
-        const shareSets = Math.max(1, Math.round((setCountByWorkout.get(w.id) ?? 0) / groups.length));
-        for (const group of groups) {
-          const prev = agg.get(group) ?? { volumeKg: 0, setsCount: 0 };
-          prev.volumeKg += shareVol;
-          prev.setsCount += shareSets;
-          agg.set(group, prev);
-        }
-      }
-
-      const totalVol = [...agg.values()].reduce((sum, item) => sum + item.volumeKg, 0);
-      const rawItems = [...agg.entries()].map(([muscleGroup, item]) => ({
-        muscleGroup,
-        volumeKg: roundTo(item.volumeKg, 2),
-        setsCount: item.setsCount,
-        percentage: totalVol > 0 ? roundTo((item.volumeKg / totalVol) * 100, 1) : 0,
-      }));
-      const maxPct = Math.max(...rawItems.map((i) => i.percentage), 0);
-      const neglectedThreshold = maxPct * (MUSCLE_NEGLECTED_THRESHOLD_PCT / 100);
-
-      source = 'workouts';
-      muscles = rawItems
-        .map((item) => ({
-          ...item,
-          neglected: item.setsCount === 0 || (maxPct > 0 && item.percentage < neglectedThreshold),
-        }))
-        .sort((a, b) => b.volumeKg - a.volumeKg || a.muscleGroup.localeCompare(b.muscleGroup));
+  const workoutIds = workoutsInWindow.map((w) => w.id);
+  const setCountsByWorkoutId = new Map<string, number>();
+  if (workoutIds.length > 0) {
+    const countRows = db
+      .select({
+        workoutId: workoutSets.workoutId,
+        count: sql<number>`count(*)`,
+      })
+      .from(workoutSets)
+      .where(inArray(workoutSets.workoutId, workoutIds))
+      .groupBy(workoutSets.workoutId)
+      .all();
+    for (const row of countRows) {
+      setCountsByWorkoutId.set(row.workoutId, Number(row.count));
     }
   }
 
-  const neglectedMuscles = muscles.filter((m) => m.neglected);
+  const snapshotRows = db.select().from(muscleBalanceSnapshots).all();
+  const computed = computeMuscleLoad({
+    range: window.range,
+    workoutsInWindow,
+    setCountsByWorkoutId,
+    snapshotRows,
+    explicitWindowKey: params?.windowKey,
+  });
 
   const latestStrengthRow = db
     .select()
     .from(strengthScoreSnapshots)
-    .all()
-    .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
+    .orderBy(desc(strengthScoreSnapshots.capturedAt), asc(strengthScoreSnapshots.id))
+    .limit(1)
+    .get();
 
   const strengthScore: StrengthScoreSnapshot | null = latestStrengthRow
     ? {
@@ -546,13 +445,13 @@ export function queryMuscleBalance(
 
   return {
     query: 'muscle-balance',
-    params: { range, windowKey, units: unitSystem },
+    params: { range: window.range, windowKey: computed.windowKey, units: unitSystem },
     freshness,
     data: {
-      windowKey,
-      source,
-      muscles,
-      neglectedMuscles,
+      windowKey: computed.windowKey,
+      source: computed.source,
+      muscles: computed.allItems,
+      neglectedMuscles: computed.neglectedItems,
       strengthScore,
     },
   };
@@ -561,30 +460,22 @@ export function queryMuscleBalance(
 function buildBaselineMetric(
   windowValues: readonly number[],
   baselineValues: readonly number[],
-  latestValue: number | null,
+  latestRow: { value: number; rawJson: string } | null,
+  rawKey: BiometricRawKey,
+  baselineDays: number,
 ): RecoveryMetricRange {
   const avg = averageOrNull(windowValues, 1);
   const min = windowValues.length > 0 ? roundTo(Math.min(...windowValues), 1) : null;
   const max = windowValues.length > 0 ? roundTo(Math.max(...windowValues), 1) : null;
-  const range =
-    baselineValues.length >= BASELINE_MIN_SAMPLES
-      ? computePercentileRange(baselineValues, 0.1, 0.9)
-      : null;
+  const latestValue = latestRow?.value ?? null;
 
-  const baseline: BiometricBaselineRange = {
-    min: range?.min ?? null,
-    max: range?.max ?? null,
-    source: baselineValues.length >= BASELINE_MIN_SAMPLES ? 'derived-30d' : 'insufficient',
-    sampleCount: baselineValues.length,
-    minRequiredSamples: BASELINE_MIN_SAMPLES,
-    status: evaluateBaselineStatus(
-      avg,
-      range?.min ?? null,
-      range?.max ?? null,
-      baselineValues.length,
-      BASELINE_MIN_SAMPLES,
-    ),
-  };
+  const baseline = computeBiometricBaseline({
+    latestValue,
+    latestRawJson: latestRow?.rawJson,
+    rawKey,
+    trailingSamples: baselineValues,
+    lookbackDays: baselineDays,
+  });
 
   return {
     latest: latestValue !== null ? roundTo(latestValue, 1) : null,
@@ -602,51 +493,75 @@ export function queryRecovery(
   const nowDate = params?.now ?? new Date();
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
-  const baselineDays = Math.max(7, Math.floor(params?.baselineDays ?? 90));
+  const baselineDays = clampLookbackDays(params?.baselineDays, BASELINE_LOOKBACK_DAYS, 7, 365);
   const limit = clampLimit(params?.limit, 30);
-  const window = resolveWindow(params, settings.timeRange, nowDate);
+  const window = resolveQueryWindow(params, settings.timeRange, nowDate);
   const freshness = buildQueryFreshness(db, ['google-health'], {
     unitSystem,
     nowMs: nowDate.getTime(),
   });
 
-  const toMs = parseTimestampMs(window.to) ?? nowDate.getTime();
-  const baselineFromDate = toUtcDateStr(toMs - baselineDays * DAY_MS);
   const toDate = window.to.slice(0, 10);
+  const baselineSpan = resolveTrailingUtcDateWindow(toDate, baselineDays);
+  const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, toDate)];
+  if (window.from !== null) {
+    const windowFromDate = window.from.slice(0, 10);
+    const earliestNeeded =
+      windowFromDate < baselineSpan.startDate ? windowFromDate : baselineSpan.startDate;
+    dailyConds.push(gte(dailyHealthMetrics.date, earliestNeeded));
+  }
 
   const allDaily = db
     .select()
     .from(dailyHealthMetrics)
+    .where(and(...dailyConds))
     .all()
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => compareUtf16(a.date, b.date));
 
   const windowDaily = allDaily.filter((d) => inDateWindow(d.date, window));
   const baselineDaily = allDaily.filter(
-    (d) => d.date >= baselineFromDate && d.date <= toDate,
+    (d) => d.date >= baselineSpan.startDate && d.date <= baselineSpan.endDate,
   );
 
-  const windowHrv = windowDaily
-    .map((d) => d.hrvMs)
-    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const windowHrvRows = windowDaily.filter(
+    (d) => d.hrvMs !== null && Number.isFinite(d.hrvMs),
+  );
+  const windowHrv = windowHrvRows.map((d) => d.hrvMs!);
   const baselineHrv = baselineDaily
     .map((d) => d.hrvMs)
     .filter((v): v is number => v !== null && Number.isFinite(v));
-  const latestHrv = windowHrv.length > 0 ? windowHrv[windowHrv.length - 1]! : null;
+  const latestHrvRow =
+    windowHrvRows.length > 0
+      ? { value: windowHrvRows[windowHrvRows.length - 1]!.hrvMs!, rawJson: windowHrvRows[windowHrvRows.length - 1]!.rawJson }
+      : null;
 
-  const windowRhr = windowDaily
-    .map((d) => d.restingHeartRateBpm)
-    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const windowRhrRows = windowDaily.filter(
+    (d) => d.restingHeartRateBpm !== null && Number.isFinite(d.restingHeartRateBpm),
+  );
+  const windowRhr = windowRhrRows.map((d) => d.restingHeartRateBpm!);
   const baselineRhr = baselineDaily
     .map((d) => d.restingHeartRateBpm)
     .filter((v): v is number => v !== null && Number.isFinite(v));
-  const latestRhr = windowRhr.length > 0 ? windowRhr[windowRhr.length - 1]! : null;
+  const latestRhrRow =
+    windowRhrRows.length > 0
+      ? {
+          value: windowRhrRows[windowRhrRows.length - 1]!.restingHeartRateBpm!,
+          rawJson: windowRhrRows[windowRhrRows.length - 1]!.rawJson,
+        }
+      : null;
 
+  const sleepBounds = getWindowSqlBounds(window);
+  const sleepConds: SQL[] = [lt(sleepSessions.endedAt, sleepBounds.upperBoundExclusive)];
+  if (sleepBounds.lowerBound !== null) {
+    sleepConds.push(gte(sleepSessions.endedAt, sleepBounds.lowerBound));
+  }
   const sleepRows = db
     .select()
     .from(sleepSessions)
+    .where(and(...sleepConds))
     .all()
     .filter((s) => inIsoWindow(s.endedAt, window))
-    .sort((a, b) => a.endedAt.localeCompare(b.endedAt));
+    .sort((a, b) => compareUtf16(a.endedAt, b.endedAt) || compareUtf16(a.id, b.id));
 
   const sleepDurations = sleepRows.map((s) => s.durationSec);
   const sleepEfficiencies = sleepRows
@@ -657,7 +572,7 @@ export function queryRecovery(
       ? Math.round(sleepDurations.reduce((a, b) => a + b, 0) / sleepDurations.length)
       : null;
 
-  const targetSec = settings.targets.sleepSec;
+  const targetSec = normalizePositiveTarget(settings.targets.sleepSec);
   const targetDeltaSec =
     avgSleepSec !== null && targetSec !== null ? avgSleepSec - targetSec : null;
 
@@ -674,7 +589,7 @@ export function queryRecovery(
   const dailyByDate = new Map(windowDaily.map((d) => [d.date, d]));
   const allDates = new Set<string>([...dailyByDate.keys(), ...sleepByDate.keys()]);
   const daily: RecoveryDailyEntry[] = [...allDates]
-    .sort((a, b) => b.localeCompare(a))
+    .sort((a, b) => compareUtf16(b, a))
     .slice(0, limit)
     .map((date) => {
       const m = dailyByDate.get(date);
@@ -685,7 +600,8 @@ export function queryRecovery(
         restingHeartRateBpm: m?.restingHeartRateBpm ?? null,
         sleepDurationSec: sl?.durationSec ?? null,
         sleepDurationLabel: sl ? formatSleepHours(sl.durationSec) : null,
-        sleepEfficiencyPct: sl?.efficiency !== null && sl?.efficiency !== undefined ? roundTo(sl.efficiency, 1) : null,
+        sleepEfficiencyPct:
+          sl?.efficiency !== null && sl?.efficiency !== undefined ? roundTo(sl.efficiency, 1) : null,
       };
     });
 
@@ -714,8 +630,20 @@ export function queryRecovery(
         targetLabel: targetSec !== null ? formatSleepHours(targetSec) : null,
         targetDeltaSec,
       },
-      hrv: buildBaselineMetric(windowHrv, baselineHrv, latestHrv),
-      rhr: buildBaselineMetric(windowRhr, baselineRhr, latestRhr),
+      hrv: buildBaselineMetric(
+        windowHrv,
+        baselineHrv,
+        latestHrvRow,
+        'daily-heart-rate-variability',
+        baselineDays,
+      ),
+      rhr: buildBaselineMetric(
+        windowRhr,
+        baselineRhr,
+        latestRhrRow,
+        'daily-resting-heart-rate',
+        baselineDays,
+      ),
       daily,
     },
   };
@@ -730,7 +658,7 @@ export function queryActivityBalance(
   const unitSystem = params?.units ?? settings.unitSystem;
   const includeDuplicates = params?.includeDuplicates ?? false;
   const limit = clampLimit(params?.limit, 25);
-  const window = resolveWindow(params, settings.timeRange, nowDate);
+  const window = resolveQueryWindow(params, settings.timeRange, nowDate);
   const freshness = buildQueryFreshness(db, ['fitbod', 'google-health'], {
     unitSystem,
     nowMs: nowDate.getTime(),
@@ -758,9 +686,14 @@ export function queryActivityBalance(
   );
   const googleCaloriesKcal = googleItems.reduce((sum, i) => sum + (i.caloriesKcal ?? 0), 0);
 
+  const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, window.to.slice(0, 10))];
+  if (window.from !== null) {
+    dailyConds.push(gte(dailyHealthMetrics.date, window.from.slice(0, 10)));
+  }
   const dailyRows = db
     .select()
     .from(dailyHealthMetrics)
+    .where(and(...dailyConds))
     .all()
     .filter((d) => inDateWindow(d.date, window));
 
@@ -810,10 +743,10 @@ export function queryActivityBalance(
         daysCount: dailyRows.length,
         avgDailySteps,
         totalSteps,
-        stepsTargetDaily: settings.targets.dailySteps,
+        stepsTargetDaily: normalizePositiveTarget(settings.targets.dailySteps),
         totalAzm,
         avgDailyAzm,
-        azmTargetWeekly: settings.targets.weeklyAzm,
+        azmTargetWeekly: normalizePositiveTarget(settings.targets.weeklyAzm),
       },
       recentItems: feed.items.slice(0, limit),
     },
@@ -865,25 +798,36 @@ export function queryBodyTrends(
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
   const limit = clampLimit(params?.limit, 90);
-  const window = resolveWindow(params, settings.timeRange, nowDate);
+  const window = resolveQueryWindow(params, settings.timeRange, nowDate);
   const freshness = buildQueryFreshness(db, ['google-health'], {
     unitSystem,
     nowMs: nowDate.getTime(),
   });
 
+  const bounds = getWindowSqlBounds(window);
+  const bodyConds: SQL[] = [lt(bodyMeasurements.measuredAt, bounds.upperBoundExclusive)];
+  if (bounds.lowerBound !== null) {
+    bodyConds.push(gte(bodyMeasurements.measuredAt, bounds.lowerBound));
+  }
   const bodyRows = db
     .select()
     .from(bodyMeasurements)
+    .where(and(...bodyConds))
     .all()
     .filter((b) => inIsoWindow(b.measuredAt, window))
-    .sort((a, b) => a.measuredAt.localeCompare(b.measuredAt));
+    .sort((a, b) => compareUtf16(a.measuredAt, b.measuredAt) || compareUtf16(a.id, b.id));
 
+  const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, window.to.slice(0, 10))];
+  if (window.from !== null) {
+    dailyConds.push(gte(dailyHealthMetrics.date, window.from.slice(0, 10)));
+  }
   const dailyRows = db
     .select()
     .from(dailyHealthMetrics)
+    .where(and(...dailyConds))
     .all()
     .filter((d) => inDateWindow(d.date, window))
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => compareUtf16(a.date, b.date));
 
   const weightValues = bodyRows
     .map((b) => b.weightKg)
@@ -929,7 +873,7 @@ export function queryBodyTrends(
   }
 
   const series = [...byDate.values()]
-    .sort((a, b) => a.date.localeCompare(b.date))
+    .sort((a, b) => compareUtf16(a.date, b.date))
     .slice(-limit);
 
   return {
@@ -947,19 +891,19 @@ export function queryBodyTrends(
       weight: summarizeTrendMetric(
         weightValues,
         (kg) => formatWeight(kg, unitSystem),
-        settings.targets.weightKg,
+        normalizePositiveTarget(settings.targets.weightKg),
         2,
       ),
       bodyFatPct: summarizeTrendMetric(
         bodyFatValues,
         (pct) => `${pct.toFixed(1)}%`,
-        settings.targets.bodyFatPct,
+        normalizePositiveTarget(settings.targets.bodyFatPct),
         1,
       ),
       dailyCaloriesKcal: summarizeTrendMetric(
         calorieValues,
         (kcal) => `${Math.round(kcal).toLocaleString('en-US')} kcal`,
-        settings.targets.dailyCaloriesKcal,
+        normalizePositiveTarget(settings.targets.dailyCaloriesKcal),
         0,
       ),
       series,
@@ -1013,7 +957,7 @@ export function queryRollup(
   const includeDuplicates = params?.includeDuplicates ?? false;
   const defaultRange: TimeRange = period === 'monthly' ? '90D' : '30D';
   const limit = clampLimit(params?.limit, 12);
-  const window = resolveWindow(params, defaultRange, nowDate);
+  const window = resolveQueryWindow(params, defaultRange, nowDate);
   const freshness = buildQueryFreshness(db, ['fitbod', 'google-health'], {
     unitSystem,
     nowMs: nowDate.getTime(),
@@ -1052,8 +996,12 @@ export function queryRollup(
     return created;
   };
 
-  for (const w of db.select().from(workouts).all()) {
-    if (!includeDuplicates && w.isDuplicate) continue;
+  const bounds = getWindowSqlBounds(window);
+
+  const workoutConds: SQL[] = [lt(workouts.startedAt, bounds.upperBoundExclusive)];
+  if (!includeDuplicates) workoutConds.push(eq(workouts.isDuplicate, false));
+  if (bounds.lowerBound !== null) workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
+  for (const w of db.select().from(workouts).where(and(...workoutConds)).all()) {
     if (!inIsoWindow(w.startedAt, window)) continue;
     const date = parseDatePrefix(w.startedAt);
     if (!date) continue;
@@ -1063,8 +1011,10 @@ export function queryRollup(
     b.workoutVolumeKg += w.totalVolumeKg;
   }
 
-  for (const a of db.select().from(activities).all()) {
-    if (!includeDuplicates && a.isDuplicate) continue;
+  const activityConds: SQL[] = [lt(activities.startedAt, bounds.upperBoundExclusive)];
+  if (!includeDuplicates) activityConds.push(eq(activities.isDuplicate, false));
+  if (bounds.lowerBound !== null) activityConds.push(gte(activities.startedAt, bounds.lowerBound));
+  for (const a of db.select().from(activities).where(and(...activityConds)).all()) {
     if (!inIsoWindow(a.startedAt, window)) continue;
     const date = parseDatePrefix(a.startedAt);
     if (!date) continue;
@@ -1075,7 +1025,9 @@ export function queryRollup(
     b.activityCaloriesKcal += a.caloriesKcal ?? 0;
   }
 
-  for (const d of db.select().from(dailyHealthMetrics).all()) {
+  const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, window.to.slice(0, 10))];
+  if (window.from !== null) dailyConds.push(gte(dailyHealthMetrics.date, window.from.slice(0, 10)));
+  for (const d of db.select().from(dailyHealthMetrics).where(and(...dailyConds)).all()) {
     if (!inDateWindow(d.date, window)) continue;
     const b = ensureBucket(d.date);
     if (d.steps !== null) b.steps.push(d.steps);
@@ -1085,7 +1037,9 @@ export function queryRollup(
     if (d.caloriesKcal !== null) b.calories.push(d.caloriesKcal);
   }
 
-  for (const s of db.select().from(sleepSessions).all()) {
+  const sleepConds: SQL[] = [lt(sleepSessions.endedAt, bounds.upperBoundExclusive)];
+  if (bounds.lowerBound !== null) sleepConds.push(gte(sleepSessions.endedAt, bounds.lowerBound));
+  for (const s of db.select().from(sleepSessions).where(and(...sleepConds)).all()) {
     if (!inIsoWindow(s.endedAt, window)) continue;
     const date = parseDatePrefix(s.endedAt);
     if (!date) continue;
@@ -1093,7 +1047,9 @@ export function queryRollup(
     b.sleepSecs.push(s.durationSec);
   }
 
-  for (const m of db.select().from(bodyMeasurements).all()) {
+  const bodyConds: SQL[] = [lt(bodyMeasurements.measuredAt, bounds.upperBoundExclusive)];
+  if (bounds.lowerBound !== null) bodyConds.push(gte(bodyMeasurements.measuredAt, bounds.lowerBound));
+  for (const m of db.select().from(bodyMeasurements).where(and(...bodyConds)).all()) {
     if (!inIsoWindow(m.measuredAt, window) || m.weightKg === null) continue;
     const date = parseDatePrefix(m.measuredAt);
     if (!date) continue;
@@ -1105,7 +1061,7 @@ export function queryRollup(
   }
 
   const buckets: RollupBucket[] = [...accMap.values()]
-    .sort((a, b) => b.periodKey.localeCompare(a.periodKey))
+    .sort((a, b) => compareUtf16(b.periodKey, a.periodKey))
     .slice(0, limit)
     .map((b) => {
       const avgSleepSec =
@@ -1192,10 +1148,6 @@ export interface ExerciseProgressQueryParams extends BaseQueryParams {
   includeDuplicates?: boolean;
 }
 
-function compareUtf16(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 function computeEpley1RmKg(weightKg: number | null, reps: number | null): number | null {
   if (
     weightKg === null ||
@@ -1224,17 +1176,20 @@ export function queryExerciseProgress(
   const includeDuplicates = params?.includeDuplicates ?? false;
   const limit = clampLimit(params?.limit, 50);
   const exerciseQuery = params?.exercise?.trim() ?? '';
-  const window = resolveWindow(params, '90D', nowDate);
+  const window = resolveQueryWindow(params, '90D', nowDate);
   const freshness = buildQueryFreshness(db, ['fitbod'], {
     unitSystem,
     nowMs: nowDate.getTime(),
   });
 
-  const allSets = db.select().from(workoutSets).all();
+  const distinctRows = db
+    .selectDistinct({ exerciseName: workoutSets.exerciseName })
+    .from(workoutSets)
+    .all();
   const distinctNames = new Set<string>();
-  for (const s of allSets) {
-    if (s.exerciseName.trim()) {
-      distinctNames.add(s.exerciseName);
+  for (const row of distinctRows) {
+    if (row.exerciseName.trim()) {
+      distinctNames.add(row.exerciseName);
     }
   }
   const availableExercises = [...distinctNames].sort(compareUtf16);
@@ -1250,14 +1205,19 @@ export function queryExerciseProgress(
         ? exactMatches
         : availableExercises.filter((name) => name.toLowerCase().includes(normalizedQuery));
   }
-  const matchedSet = new Set(matchedExercises);
+
+  const bounds = getWindowSqlBounds(window);
+  const workoutConds: SQL[] = [lt(workouts.startedAt, bounds.upperBoundExclusive)];
+  if (!includeDuplicates) workoutConds.push(eq(workouts.isDuplicate, false));
+  if (bounds.lowerBound !== null) workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
 
   const workoutsById = new Map(
     db
       .select()
       .from(workouts)
+      .where(and(...workoutConds))
       .all()
-      .filter((w) => (includeDuplicates || !w.isDuplicate) && inIsoWindow(w.startedAt, window))
+      .filter((w) => inIsoWindow(w.startedAt, window))
       .map((w) => [w.id, w]),
   );
 
@@ -1274,9 +1234,19 @@ export function queryExerciseProgress(
   }
   const sessionMap = new Map<string, SessionAcc>();
 
-  if (matchedSet.size > 0) {
-    for (const s of allSets) {
-      if (!matchedSet.has(s.exerciseName)) continue;
+  if (matchedExercises.length > 0 && workoutsById.size > 0) {
+    const matchingSets = db
+      .select()
+      .from(workoutSets)
+      .where(
+        and(
+          inArray(workoutSets.exerciseName, matchedExercises),
+          inArray(workoutSets.workoutId, [...workoutsById.keys()]),
+        ),
+      )
+      .all();
+
+    for (const s of matchingSets) {
       const workout = workoutsById.get(s.workoutId);
       if (!workout) continue;
       const date = parseDatePrefix(workout.startedAt) ?? workout.startedAt.slice(0, 10);
@@ -1295,8 +1265,11 @@ export function queryExerciseProgress(
       acc.setsCount += 1;
       const reps = s.reps !== null && Number.isFinite(s.reps) && s.reps > 0 ? s.reps : 0;
       acc.totalReps += reps;
+      const setVolume = computeSetVolumeKg(s.weightKg, s.reps);
+      if (setVolume !== null) {
+        acc.totalVolumeKg += setVolume;
+      }
       if (s.weightKg !== null && Number.isFinite(s.weightKg) && s.weightKg >= 0) {
-        acc.totalVolumeKg += s.weightKg * Math.max(1, reps);
         acc.maxWeightKg =
           acc.maxWeightKg === null ? s.weightKg : Math.max(acc.maxWeightKg, s.weightKg);
       }
@@ -1358,14 +1331,24 @@ export function queryExerciseProgress(
   const slicedSessions = fullSessions.slice(-limit);
 
   const prRows =
-    matchedSet.size > 0
-      ? db
-          .select()
-          .from(personalRecords)
-          .all()
-          .filter((pr) => matchedSet.has(pr.exerciseName) && inIsoWindow(pr.achievedAt, window))
-          .sort((a, b) => compareUtf16(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id))
-          .slice(0, limit)
+    matchedExercises.length > 0
+      ? (() => {
+          const prConds: SQL[] = [
+            inArray(personalRecords.exerciseName, matchedExercises),
+            lt(personalRecords.achievedAt, bounds.upperBoundExclusive),
+          ];
+          if (bounds.lowerBound !== null) {
+            prConds.push(gte(personalRecords.achievedAt, bounds.lowerBound));
+          }
+          return db
+            .select()
+            .from(personalRecords)
+            .where(and(...prConds))
+            .all()
+            .filter((pr) => inIsoWindow(pr.achievedAt, window))
+            .sort((a, b) => compareUtf16(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id))
+            .slice(0, limit);
+        })()
       : [];
 
   const prItems: QueryPersonalRecordItem[] = prRows.map((pr) => ({

@@ -36,6 +36,11 @@ function ProgressRing({
   const clamped = Math.max(0, Math.min(1, ratio));
   const offset = circumference * (1 - clamped);
 
+  const clampedPercent =
+    percent !== null && Number.isFinite(percent)
+      ? Math.max(0, Math.min(100, percent))
+      : null;
+
   return (
     <div className="flex flex-col items-center gap-1.5 text-center">
       <div
@@ -43,7 +48,8 @@ function ProgressRing({
         aria-label={`${label}: ${valueText}`}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={percent !== null ? Math.min(100, percent) : 0}
+        aria-valuenow={clampedPercent ?? undefined}
+        aria-valuetext={clampedPercent !== null ? valueText : undefined}
         className="relative flex items-center justify-center shrink-0 w-19 h-19"
       >
         <svg viewBox="0 0 80 80" className="w-full h-full -rotate-90" aria-hidden="true">
@@ -68,7 +74,10 @@ function ProgressRing({
             strokeDashoffset={offset.toFixed(1)}
           />
         </svg>
-        <div className="absolute inset-0 flex items-center justify-center px-1">
+        <div
+          className="absolute inset-0 flex items-center justify-center px-1"
+          aria-hidden="true"
+        >
           <span className="stat-num text-xs text-invert-ink">{valueText}</span>
         </div>
       </div>

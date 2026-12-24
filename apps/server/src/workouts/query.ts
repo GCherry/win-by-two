@@ -28,6 +28,8 @@ import {
   resolveUtcDateWindow,
   type PersonalRecordRow,
 } from '../dedup/engine.js';
+import { computeSetVolumeKg } from '../domain/muscle-load.js';
+import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
 
 export { matchPersonalRecordsForWorkout, resolveUtcDateWindow, type PersonalRecordRow };
 
@@ -119,37 +121,6 @@ function toPersonalRecordItem(row: PersonalRecordRow): PersonalRecordItem {
   };
 }
 
-function extractExerciseMuscleGroups(rawJson: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const extracted = safeParseJson(rawJson);
-  if (!extracted) return map;
-
-  const root = asRecord(extracted.data) ?? asRecord(extracted.workout) ?? extracted;
-  const exercisesRaw = Array.isArray(root.sets)
-    ? root.sets
-    : Array.isArray(root.exercises)
-      ? root.exercises
-      : Array.isArray(root.workout_exercises)
-        ? root.workout_exercises
-        : [];
-
-  for (const rawEx of exercisesRaw) {
-    const ex = asRecord(rawEx);
-    if (!ex) continue;
-    const exerciseName = asString(ex.exercise_name ?? ex.name ?? ex.exerciseName);
-    const muscleGroup = asString(
-      ex.muscle_group_name ?? ex.muscle_group ?? ex.primary_muscle ?? ex.muscleGroup,
-    );
-    if (!exerciseName || !muscleGroup) continue;
-    const key = exerciseName.toLowerCase();
-    if (!map.has(key)) {
-      map.set(key, muscleGroup);
-    }
-  }
-
-  return map;
-}
-
 function matchPrMetricsForSet(
   set: { weightKg: number | null; reps: number | null; volumeKg: number | null },
   exercisePrs: readonly PersonalRecordItem[],
@@ -224,7 +195,7 @@ export function getWorkoutDetail(db: Wb2Database, workoutId: string): WorkoutDet
     }
   }
 
-  const muscleGroupsByExercise = extractExerciseMuscleGroups(row.rawJson);
+  const muscleGroupsByExercise = extractExerciseMuscleGroupsFromWorkoutRawJson(row.rawJson);
   const groupsByKey = new Map<
     string,
     {
@@ -250,10 +221,8 @@ export function getWorkoutDetail(db: Wb2Database, workoutId: string): WorkoutDet
       groupsByKey.set(key, group);
     }
 
-    const volumeKg =
-      setRow.weightKg !== null && setRow.reps !== null && setRow.reps > 0
-        ? roundTo(setRow.weightKg * setRow.reps, 2)
-        : null;
+    const rawSetVolume = computeSetVolumeKg(setRow.weightKg, setRow.reps);
+    const volumeKg = rawSetVolume !== null ? roundTo(rawSetVolume, 2) : null;
     const prMetricTypes = matchPrMetricsForSet(
       { weightKg: setRow.weightKg, reps: setRow.reps, volumeKg },
       group.prs,

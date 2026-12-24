@@ -404,11 +404,22 @@ describe('cache-first typed read-only query layer', () => {
     });
     expect(recentMetric.data.personalRecords[0]!.formattedValue).toBe('100.0 kg');
 
+    // Default queryMuscleBalance matches Dashboard workouts-first precedence
     const balance = queryMuscleBalance(handle.db, { now: NOW, range: '30D' });
-    expect(balance.data.source).toBe('snapshot-4w');
-    expect(balance.data.muscles.map((m) => m.muscleGroup)).toEqual(['Chest', 'Back', 'Calves']);
-    expect(balance.data.neglectedMuscles.map((m) => m.muscleGroup)).toEqual(['Calves']);
+    expect(balance.data.source).toBe('workouts');
+    expect(balance.data.muscles.map((m) => m.muscleGroup)).toEqual(['Chest', 'Triceps', 'Back', 'Biceps', 'Cardio']);
+    expect(balance.data.neglectedMuscles.map((m) => m.muscleGroup)).toEqual(['Cardio']);
     expect(balance.data.strengthScore?.overallScore).toBe(84);
+
+    // Explicit windowKey selects matching snapshots with canonical % of top muscle
+    const balanceSnap = queryMuscleBalance(handle.db, {
+      now: NOW,
+      range: '30D',
+      windowKey: '4w',
+    });
+    expect(balanceSnap.data.source).toBe('snapshot-4w');
+    expect(balanceSnap.data.muscles.map((m) => m.muscleGroup)).toEqual(['Chest', 'Back', 'Calves']);
+    expect(balanceSnap.data.neglectedMuscles.map((m) => m.muscleGroup)).toEqual(['Calves']);
 
     const recovery = queryRecovery(handle.db, { now: NOW, range: '7D', baselineDays: 30 });
     expect(recovery.data.sleep.nightsCount).toBe(2);
@@ -652,5 +663,57 @@ describe('cache-first typed read-only query layer', () => {
     expect(limited.data.sessionsCount).toBe(2);
     expect(limited.data.weightDeltaKg).toBe(10);
     expect(limited.data.totalVolumeKg).toBe(850);
+  });
+
+  it('normalizes sleep.targetSec=0 to null and does not mark all-zero muscle groups neglected', () => {
+    const handle = openMemDb();
+    const nowIso = NOW.toISOString();
+    handle.db
+      .insert(appSettings)
+      .values({
+        id: 1,
+        unitSystem: 'imperial',
+        themePalette: 'mint-gold-black',
+        themeMode: 'dark',
+        timeRange: '7D',
+        targetSleepSec: 0,
+        updatedAt: nowIso,
+      })
+      .run();
+    handle.db
+      .insert(muscleBalanceSnapshots)
+      .values([
+        {
+          id: 'z-1',
+          windowKey: '4w',
+          muscleGroup: 'Chest',
+          volumeKg: 0,
+          setsCount: 0,
+          percentage: 0,
+          rawJson: '{}',
+          capturedAt: nowIso,
+        },
+        {
+          id: 'z-2',
+          windowKey: '4w',
+          muscleGroup: 'Back',
+          volumeKg: 0,
+          setsCount: 0,
+          percentage: 0,
+          rawJson: '{}',
+          capturedAt: nowIso,
+        },
+      ])
+      .run();
+
+    const recovery = queryRecovery(handle.db, { now: NOW, range: '7D' });
+    expect(recovery.data.sleep.targetSec).toBeNull();
+    expect(recovery.data.sleep.targetLabel).toBeNull();
+    expect(recovery.data.sleep.targetDeltaSec).toBeNull();
+
+    const balance = queryMuscleBalance(handle.db, { now: NOW, range: '7D' });
+    expect(balance.data.muscles).toHaveLength(2);
+    expect(balance.data.muscles.every((m) => m.percentage === 0 && m.neglected === false)).toBe(true);
+    expect(balance.data.neglectedMuscles).toEqual([]);
   });
 });

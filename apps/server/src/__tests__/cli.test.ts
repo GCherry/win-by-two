@@ -255,4 +255,168 @@ describe('wb2 CLI', () => {
     expect(mdRes.stdout).toContain('### Exercise Progress: squat');
     expect(mdRes.stdout).toContain('Barbell Squat');
   });
+
+  it('handles disconnected sources honestly across default and explicit wb2 sync invocations', async () => {
+    const dbHandle = openMemDb();
+    const fitbodSynced = {
+      source: 'fitbod' as const,
+      outcome: 'synced' as const,
+      result: {
+        source: 'fitbod' as const,
+        mode: 'incremental' as const,
+        status: {
+          source: 'fitbod' as const,
+          label: 'Fitbod MCP',
+          state: 'connected' as const,
+          lastSyncedAt: NOW.toISOString(),
+          detail: 'Synced',
+        },
+        counts: {
+          dailyMetrics: 0,
+          sleepSessions: 0,
+          activities: 0,
+          bodyMeasurements: 0,
+          workouts: 1,
+        },
+      },
+      status: {
+        source: 'fitbod' as const,
+        label: 'Fitbod MCP',
+        state: 'connected' as const,
+        lastSyncedAt: NOW.toISOString(),
+        detail: 'Synced',
+      },
+    };
+    const fitbodFresh = {
+      source: 'fitbod' as const,
+      outcome: 'skipped' as const,
+      reason: 'fresh',
+      status: {
+        source: 'fitbod' as const,
+        label: 'Fitbod MCP',
+        state: 'connected' as const,
+        lastSyncedAt: NOW.toISOString(),
+        detail: 'Synced',
+      },
+    };
+    const googleDisconnected = {
+      source: 'google-health' as const,
+      outcome: 'skipped' as const,
+      reason: 'disconnected',
+      status: {
+        source: 'google-health' as const,
+        label: 'Google Health',
+        state: 'disconnected' as const,
+        lastSyncedAt: null,
+        detail: 'Not connected yet',
+      },
+    };
+    const fitbodDisconnected = {
+      source: 'fitbod' as const,
+      outcome: 'skipped' as const,
+      reason: 'disconnected',
+      status: {
+        source: 'fitbod' as const,
+        label: 'Fitbod MCP',
+        state: 'disconnected' as const,
+        lastSyncedAt: null,
+        detail: 'Not connected yet',
+      },
+    };
+    const googleNeedsReconnect = {
+      source: 'google-health' as const,
+      outcome: 'skipped' as const,
+      reason: 'needs-reconnect',
+      status: {
+        source: 'google-health' as const,
+        label: 'Google Health',
+        state: 'needs-reconnect' as const,
+        lastSyncedAt: null,
+        errorCode: 'token_expired' as const,
+        detail: 'Token expired',
+      },
+    };
+
+    const makeRes = (
+      fitbod: ParallelSyncResponse['results']['fitbod'],
+      googleHealth: ParallelSyncResponse['results']['google-health'],
+    ): ParallelSyncResponse => ({
+      triggeredAt: NOW.toISOString(),
+      onlyStale: false,
+      results: { fitbod, 'google-health': googleHealth },
+    });
+
+    // Default sync: one synced + one disconnected -> exit 0
+    const singleOk = await runCli(['sync'], {
+      dbHandle,
+      googleOAuthConfig: null,
+      runSyncFn: async () => makeRes(fitbodSynced, googleDisconnected),
+    });
+    expect(singleOk.exitCode).toBe(0);
+    expect(singleOk.stderr).toBe('');
+
+    // Default sync --only-stale: one fresh + one disconnected -> exit 0
+    const freshOk = await runCli(['sync', '--only-stale'], {
+      dbHandle,
+      googleOAuthConfig: null,
+      runSyncFn: async () => makeRes(fitbodFresh, googleDisconnected),
+    });
+    expect(freshOk.exitCode).toBe(0);
+    expect(freshOk.stderr).toBe('');
+
+    // Default sync: one synced + one needs-reconnect -> exit 1
+    const reconnectFail = await runCli(['sync'], {
+      dbHandle,
+      googleOAuthConfig: null,
+      runSyncFn: async () => makeRes(fitbodSynced, googleNeedsReconnect),
+    });
+    expect(reconnectFail.exitCode).toBe(1);
+    expect(reconnectFail.stderr).toContain('google-health');
+
+    // Default sync: both disconnected -> exit 1
+    const allDisconnected = await runCli(['sync'], {
+      dbHandle,
+      googleOAuthConfig: null,
+      runSyncFn: async () => makeRes(fitbodDisconnected, googleDisconnected),
+    });
+    expect(allDisconnected.exitCode).toBe(1);
+
+    // Explicit --source google-health when disconnected -> exit 1
+    const explicitDisconnected = await runCli(['sync', '--source', 'google-health'], {
+      dbHandle,
+      googleOAuthConfig: null,
+      runSyncFn: async () => makeRes(fitbodSynced, googleDisconnected),
+    });
+    expect(explicitDisconnected.exitCode).toBe(1);
+  });
+
+  it('rejects invalid --window-key and out-of-range --baseline-days with exit code 1', async () => {
+    const dbHandle = openMemDb();
+
+    const badWindowKey = await runCli(
+      ['query', 'muscle-balance', '--window-key', '12w'],
+      { dbHandle, now: () => NOW },
+    );
+    expect(badWindowKey.exitCode).toBe(1);
+    expect(badWindowKey.stderr).toContain('--window-key');
+    expect(badWindowKey.stderr).toContain('4w');
+    expect(badWindowKey.stderr).toContain('52w');
+
+    const tooLowBaseline = await runCli(
+      ['query', 'recovery', '--baseline-days', '3'],
+      { dbHandle, now: () => NOW },
+    );
+    expect(tooLowBaseline.exitCode).toBe(1);
+    expect(tooLowBaseline.stderr).toContain('--baseline-days');
+    expect(tooLowBaseline.stderr).toContain('7');
+    expect(tooLowBaseline.stderr).toContain('365');
+
+    const tooHighBaseline = await runCli(
+      ['query', 'recovery', '--baseline-days', '1000'],
+      { dbHandle, now: () => NOW },
+    );
+    expect(tooHighBaseline.exitCode).toBe(1);
+    expect(tooHighBaseline.stderr).toContain('--baseline-days');
+    expect(tooHighBaseline.stderr).toContain('365');
+  });
 });

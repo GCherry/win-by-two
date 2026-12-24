@@ -11,9 +11,6 @@ import type {
   DataSourceId,
   QueryFreshnessMetadata,
   SourceFreshness,
-  ThemeMode,
-  ThemePalette,
-  TimeRange,
   UnitSystem,
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
@@ -29,7 +26,7 @@ import {
   workouts,
   workoutSets,
 } from '../db/schema.js';
-import { getSyncSourceStatuses } from '../db/settings.js';
+import { getSyncSourceStatuses, rowToAppSettings } from '../db/settings.js';
 
 const SETTINGS_ROW_ID = 1;
 
@@ -69,22 +66,7 @@ export function readActiveSettingsReadOnly(db: Wb2Database): AppSettings {
     return getDefaultAppSettings();
   }
 
-  return {
-    unitSystem: row.unitSystem as UnitSystem,
-    themePalette: row.themePalette as ThemePalette,
-    themeMode: row.themeMode as ThemeMode,
-    timeRange: row.timeRange as TimeRange,
-    targets: {
-      workoutsPerWeek: row.targetWorkoutsPerWeek,
-      dailySteps: row.targetDailySteps,
-      weeklyAzm: row.targetWeeklyAzm,
-      sleepSec: row.targetSleepSec,
-      weightKg: row.targetWeightKg,
-      bodyFatPct: row.targetBodyFatPct,
-      dailyCaloriesKcal: row.targetDailyCaloriesKcal,
-    },
-    updatedAt: row.updatedAt,
-  };
+  return rowToAppSettings(row);
 }
 
 export interface BuildQueryFreshnessOptions {

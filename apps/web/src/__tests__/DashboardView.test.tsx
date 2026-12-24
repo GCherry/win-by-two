@@ -299,7 +299,7 @@ describe('DashboardView', () => {
     expect(screen.getByRole('progressbar', { name: 'Steps Goal: 98%' })).toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: 'AZM Goal: 120%' })).toBeInTheDocument();
     expect(screen.getByTestId('daily-sleep-value')).toHaveTextContent('7h 40m');
-    expect(screen.getByTestId('daily-hrv-rhr-value')).toHaveTextContent('68ms/ 54bpm');
+    expect(screen.getByTestId('daily-hrv-rhr-value')).toHaveTextContent('68ms / 54bpm');
     expect(screen.getByText(/HRV & RHR: In range/i)).toBeInTheDocument();
     expect(screen.getByTestId('daily-weight-value')).toHaveTextContent('176.4 lb');
     expect(screen.getByTestId('daily-calories-value')).toHaveTextContent('2,640');
@@ -528,5 +528,86 @@ describe('DashboardView', () => {
     expect(screen.queryByText(/Goal 0/i)).not.toBeInTheDocument();
     expect(screen.getByText('HRV: Building baseline (2/5 days)')).toBeInTheDocument();
     expect(screen.getByText('RHR: Building baseline (4/5 days)')).toBeInTheDocument();
+  });
+
+  it('suppresses Goal 0.0h for sleep target 0, fixes HRV/RHR spacing, and sets WAI-ARIA progressbar attributes', async () => {
+    const boundaryFixture = buildDashboardFixture({
+      overview: {
+        ...buildDashboardFixture().overview,
+        workoutsCount: 3,
+        workoutsTargetWeekly: 0,
+        workoutsTargetPeriod: 0,
+        totalAzm: 180,
+        azmTargetWeekly: 150,
+        azmTargetPeriod: 150,
+      },
+      dailyTargets: {
+        ...buildDashboardFixture().dailyTargets,
+        sleep: {
+          ...buildDashboardFixture().dailyTargets.sleep,
+          targetSec: 0,
+        },
+      },
+    });
+
+    renderDashboard({ fixture: boundaryFixture });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('daily-hrv-rhr-value')).toHaveTextContent('68ms / 54bpm');
+    });
+    expect(screen.queryByText(/Goal 0\.0h/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Goal 0/i)).not.toBeInTheDocument();
+
+    const indeterminateRing = screen.getByRole('progressbar', { name: 'Workouts: 3' });
+    expect(indeterminateRing).not.toHaveAttribute('aria-valuenow');
+    expect(indeterminateRing).not.toHaveAttribute('aria-valuetext');
+    expect(indeterminateRing.querySelector('div[aria-hidden="true"]')).toHaveTextContent('3');
+
+    const overTargetRing = screen.getByRole('progressbar', { name: 'AZM Goal: 120%' });
+    expect(overTargetRing).toHaveAttribute('aria-valuemin', '0');
+    expect(overTargetRing).toHaveAttribute('aria-valuemax', '100');
+    expect(overTargetRing).toHaveAttribute('aria-valuenow', '100');
+    expect(overTargetRing).toHaveAttribute('aria-valuetext', '120%');
+    expect(overTargetRing.querySelector('div[aria-hidden="true"]')).toHaveTextContent('120%');
+
+    cleanup();
+
+    const fractionalTargetFixture = buildDashboardFixture({
+      range: '7D',
+      windowDays: 7,
+      overview: {
+        ...buildDashboardFixture().overview,
+        workoutsCount: 3,
+        workoutsTargetWeekly: 4,
+        workoutsTargetPeriod: 4,
+      },
+    });
+    renderDashboard({ fixture: fractionalTargetFixture });
+    await waitFor(() => {
+      expect(screen.getByRole('progressbar', { name: 'Workouts: 3/4' })).toBeInTheDocument();
+    });
+    const workoutsRing = screen.getByRole('progressbar', { name: 'Workouts: 3/4' });
+    expect(workoutsRing).toHaveAttribute('aria-valuemin', '0');
+    expect(workoutsRing).toHaveAttribute('aria-valuemax', '100');
+    expect(workoutsRing).toHaveAttribute('aria-valuenow', '75');
+    expect(workoutsRing).toHaveAttribute('aria-valuetext', '3/4');
+    expect(workoutsRing.querySelector('div[aria-hidden="true"]')).toHaveTextContent('3/4');
+
+    cleanup();
+
+    const nullBiometricsFixture = buildDashboardFixture({
+      dailyTargets: {
+        ...buildDashboardFixture().dailyTargets,
+        recovery: {
+          ...buildDashboardFixture().dailyTargets.recovery,
+          latestHrvMs: null,
+          latestRhrBpm: null,
+        },
+      },
+    });
+    renderDashboard({ fixture: nullBiometricsFixture });
+    await waitFor(() => {
+      expect(screen.getByTestId('daily-hrv-rhr-value')).toHaveTextContent('— / —');
+    });
   });
 });
