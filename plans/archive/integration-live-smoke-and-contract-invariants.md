@@ -133,14 +133,14 @@ Implemented `FITBOD_READ_ONLY_TOOLS`, paginated/retried `FitbodMcpClient.listToo
 
 ### Phase 3: Verify, Self-Review, Independent Review, Acceptance Check & PR Prep
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Coordinator (Engineering) — Dec 24, 2026 01:40:35 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Release) — Dec 24, 2026 01:50:00 PM PST
 
 - [x] Run `pnpm --filter @wb2/server exec vitest run src/__tests__/contract-invariants.test.ts` and confirm exit `0`.
 - [x] Run `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test`) and confirm exit `0` with both live suites cleanly skipped in offline CI mode.
 - [x] Run `WB2_LIVE_FITBOD_TEST=0 WB2_LIVE_GOOGLE_TEST=0 pnpm test:live` and confirm exit `0` selecting both live suites (`2 skipped (2)`).
-- [ ] Verify `0` `[DEBUG-` probes and clean `git status`, self-review `git diff main`, commit cleanly, and pass independent read-only two-axis review (`L2`) and Planner `Acceptance Check` (`T4`).
-- [ ] Fill **Final Recap** and **Deployment Plan**, archive plan to `plans/archive/integration-live-smoke-and-contract-invariants.md`, push, open PR (`Closes #62`), sync Issue `#62` checkboxes, watch CI, and stop at human merge gate.
+- [x] Verify `0` `[DEBUG-` probes and clean `git status`, self-review `git diff main`, commit cleanly, and pass independent read-only two-axis review (`L2`) and Planner `Acceptance Check` (`T4`).
+- [x] Fill **Final Recap** and **Deployment Plan**, archive plan to `plans/archive/integration-live-smoke-and-contract-invariants.md`, push, open PR (`Closes #62`), sync Issue `#62` checkboxes, watch CI, and stop at human merge gate.
 
 #### Verification Plan
 
@@ -152,26 +152,29 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
   - `pnpm -r test` → `@wb2/core`: `1 passed (1)` / `20 passed (20)`; `@wb2/web`: `5 passed (5)` / `36 passed (36)`; `@wb2/server`: `23 passed | 2 skipped (25)` / `119 passed | 2 skipped (121)`; total **`175 passed | 2 skipped (177)`**.
 - `WB2_LIVE_FITBOD_TEST=0 WB2_LIVE_GOOGLE_TEST=0 pnpm test:live` → **exit `0`** (`2 skipped (2)` files: `fitbod.live.test.ts`, `google.live.test.ts`, `2 skipped (2)` tests).
 - `rg -n '\[DEBUG-' packages apps` → **`0`** matches.
-- Independent read-only review (`L2`, Round 1, `33e106b`) → **Standards: `PASS`**, **Spec: `FAIL`** (1 blocking finding: `google.live.test.ts` discarded/skipped `null` parser results). Fixed by asserting non-null parsed records, IDs/dates, and finite metrics for all 3 `dailyRollUp` and 6 `reconcile` types (field keys only in error messages).
+- Independent read-only review (`L2`, Round 1, `4981a10ccb848cb737c259f45250e745`, `33e106b`) → **Standards: `PASS`**, **Spec: `FAIL`** (1 blocking finding: `google.live.test.ts` discarded/skipped `null` parser results). Fixed in `2ff8cc5` by asserting non-null parsed records, IDs/dates, and finite metrics for all 3 `dailyRollUp` and 6 `reconcile` types (field keys only in error messages).
 - Post-fix `pnpm lint && pnpm typecheck && WB2_LIVE_FITBOD_TEST=0 WB2_LIVE_GOOGLE_TEST=0 pnpm test:live` → **exit `0`** (`eslint`: `✖ 12 problems (0 errors, 12 warnings)`, `typecheck`: exit `0`, `test:live`: `2 skipped (2)`).
+- Independent read-only review (`L2`, Round 2 Narrowing Gate, `70aa170904bdef4c22619588764ba1a2`, `2ff8cc5`) → Round 1 finding **RESOLVED**; **Standards: `PASS`**, **Spec: `PASS`**, **Overall: `PASS`** (`0` blocking findings; non-blocking notes preserved for PR `## Code Review Summary`).
+- Read-only Planner `Acceptance Check` (`T4`, Run 1, `f983fd1d23c574690064d37c61dbccb6`, `2ff8cc5`) → **`ALL MET`** (all implemented items verified; `lint`/`typecheck`/`test`/`test:live` re-run read-only).
 - **Explicit skipped / deferred scope:** Live OAuth network execution of `fitbod.live.test.ts` and `google.live.test.ts` against real Fitbod / Google Health accounts is deferred to local checkouts containing `data/wb2.sqlite` tokens (CI and this sandbox have no live OAuth credentials). Playwright E2E and full GitHub Actions CI run on the PR after push.
 
 #### Phase Summary
 
-All offline verification checks (`contract-invariants.test.ts`, full `pnpm verify`, `test:live` wiring with env flags disabled, `0` debug probes, and `git diff main` self-review) passed. Pending clean commit, independent read-only review (`L2`), Planner `Acceptance Check` (`T4`), plan archival, and PR creation.
+Completed offline verification, passed Round 2 independent two-axis review (`PASS`/`PASS`, `0` blocking after fixing Round 1's `google.live.test.ts` assertion gap in `2ff8cc5`) and Planner `Acceptance Check` (`ALL MET`), refreshed **Final Recap** and **Deployment Plan**, and archived this plan to `plans/archive/integration-live-smoke-and-contract-invariants.md` ahead of push/PR (`Risk: Medium` — stops at human merge gate).
 
 ## Final Recap
 
 - **Delivered:**
-  - Exported `FITBOD_READ_ONLY_TOOLS` / `FitbodReadOnlyToolName` (`apps/server/src/fitbod/config.ts`) and `DAILY_ROLLUP_TYPES` / `RECONCILE_TYPES` / `buildReconcileFilter` (`apps/server/src/google/sync.ts`) as single sources of truth shared across production sync, offline contract invariants, and live smoke tests.
+  - Exported `FITBOD_READ_ONLY_TOOLS` / `FitbodReadOnlyToolName` (`apps/server/src/fitbod/config.ts`) and `DAILY_ROLLUP_TYPES` / `RECONCILE_TYPES` / `buildReconcileFilter` (`apps/server/src/google/sync.ts`). (Note: `fitbod/sync.ts` retains string literals checked for exact parity by `contract-invariants.test.ts`.)
   - Added paginated, retried `listTools()` (`FITBOD_MAX_LIST_TOOLS_PAGES = 10`) and `FitbodMcpToolDescriptor` to `FitbodMcpClient` (`apps/server/src/fitbod/client.ts`); updated all 5 existing mock objects in `oauth-parity.test.ts` and `fitbod-sync.test.ts`.
   - Added optional `maxPages?: number` cap to `DailyRollUpRequest` and `ReconcileRequest` (`apps/server/src/google/client.ts`) so live smoke tests issue strictly 1 HTTP call per data type.
   - Added 5-test offline CI contract suite `apps/server/src/__tests__/contract-invariants.test.ts` (pinned timestamps, negative regression proofs for PR `#41`/`#48`, real `syncGoogleHealth` / `syncFitbod` capture checks, in-process `McpServer` `listTools()` + header checks, sanitized live-payload fixture parsing for all 5 Fitbod + 9 Google Health types, and `test:live` / `.env.example` wiring checks).
-  - Expanded `apps/server/src/__tests__/fitbod.live.test.ts` to assert `listTools()` and exercise all 5 read-only tools; added opt-in `apps/server/src/__tests__/google.live.test.ts` (`WB2_LIVE_GOOGLE_TEST=1`) exercising 1-day `dailyRollUp` (`maxPages: 1`) across all 3 rollup types and `pageSize: 1, maxPages: 1` `reconcile` across all 6 reconcile types.
+  - Expanded `apps/server/src/__tests__/fitbod.live.test.ts` to assert `listTools()` and exercise all 5 read-only tools; added opt-in `apps/server/src/__tests__/google.live.test.ts` (`WB2_LIVE_GOOGLE_TEST=1`) exercising 1-day `dailyRollUp` (`maxPages: 1`) across all 3 rollup types and `pageSize: 1, maxPages: 1` `reconcile` across all 6 reconcile types with strict non-null parsed-shape and finite-metric assertions.
   - Added zero-dependency cross-platform `"test:live"` script to root `package.json` and documented `# WB2_LIVE_GOOGLE_TEST=1` in `.env.example`.
 - **Red → Green Proof:**
   - Red (`main@3744f30`): `contract-invariants.test.ts` failed `3 failed | 2 passed (5)` (missing `RECONCILE_TYPES`, `FITBOD_READ_ONLY_TOOLS`, and `scripts['test:live']`).
-  - Green: `contract-invariants.test.ts` passed `5/5`; full `pnpm verify` exited `0` (`0 errors, 12 warnings`, **`175 passed | 2 skipped (177)`**); `WB2_LIVE_FITBOD_TEST=0 WB2_LIVE_GOOGLE_TEST=0 pnpm test:live` exited `0` (`2 skipped (2)`).
+  - Green: `contract-invariants.test.ts` passed `5/5`; full `pnpm verify` exited `0` (`0 errors, 12 warnings`, **`175 passed | 2 skipped (177)`**); post-fix `pnpm lint && pnpm typecheck && WB2_LIVE_FITBOD_TEST=0 WB2_LIVE_GOOGLE_TEST=0 pnpm test:live` exited `0` (`2 skipped (2)`).
+- **Commits:** `33e106b` (implementation + tests + write-back), `2ff8cc5` (Reviewer Round 1 fix: non-null parsed-shape assertions in `google.live.test.ts`), archival commit on `test/integration-live-smoke-and-contract-invariants`.
 - **Out of Scope (tracked separately):** `#63`–`#65`, `#67`, `#69`–`#73`, `#79`, `#47`, `#22`, and live execution against real user OAuth tokens in CI.
 
 ## Deployment Plan
