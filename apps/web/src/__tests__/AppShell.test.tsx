@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../app/AppShell.js';
 import { AppProviders, createTestQueryClient } from '../app/providers.js';
+import { DEFAULT_TEST_NOW_ISO, DEFAULT_TEST_NOW_MS } from '../test/setup.js';
 
 afterEach(() => {
   cleanup();
@@ -9,6 +10,7 @@ afterEach(() => {
 });
 
 function renderShell(customSources?: unknown[]) {
+  let settingsPutCount = 0;
   let settingsState = {
     unitSystem: 'imperial',
     themePalette: 'mint-gold-black',
@@ -46,12 +48,13 @@ function renderShell(customSources?: unknown[]) {
   const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
     if (input === '/api/settings') {
       if (init?.method === 'PUT' && init.body) {
+        settingsPutCount += 1;
         const patch = JSON.parse(String(init.body)) as Partial<typeof settingsState>;
         settingsState = {
           ...settingsState,
           ...patch,
           targets: { ...settingsState.targets, ...(patch.targets ?? {}) },
-          updatedAt: new Date().toISOString(),
+          updatedAt: new Date(DEFAULT_TEST_NOW_MS + settingsPutCount * 1000).toISOString(),
         };
       }
       return new Response(JSON.stringify(settingsState), { status: 200 });
@@ -64,7 +67,7 @@ function renderShell(customSources?: unknown[]) {
     if (input === '/api/sync' && init?.method === 'POST') {
       return new Response(
         JSON.stringify({
-          triggeredAt: new Date().toISOString(),
+          triggeredAt: DEFAULT_TEST_NOW_ISO,
           onlyStale: false,
           results: {
             fitbod: {
@@ -74,7 +77,7 @@ function renderShell(customSources?: unknown[]) {
                 source: 'fitbod',
                 label: 'Fitbod MCP',
                 state: 'connected',
-                lastSyncedAt: new Date().toISOString(),
+                lastSyncedAt: DEFAULT_TEST_NOW_ISO,
                 detail: 'Synced',
               },
             },
@@ -105,7 +108,7 @@ function renderShell(customSources?: unknown[]) {
             source: 'google-health',
             label: 'Google Health',
             state: 'connected',
-            lastSyncedAt: new Date().toISOString(),
+            lastSyncedAt: DEFAULT_TEST_NOW_ISO,
             detail: 'Synced',
           },
           counts: { dailyMetrics: 1, sleepSessions: 0, activities: 0, bodyMeasurements: 0 },
@@ -376,8 +379,8 @@ describe('AppShell', () => {
   });
 
   it('shows proactive <= 24h expiry badge in Top Bar when Google Health refresh token is expiring soon', async () => {
-    const nowIso = new Date().toISOString();
-    const soonIso = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+    const nowIso = DEFAULT_TEST_NOW_ISO;
+    const soonIso = new Date(DEFAULT_TEST_NOW_MS + 8 * 60 * 60 * 1000).toISOString();
     renderShell([
       {
         source: 'fitbod',
@@ -452,7 +455,7 @@ describe('AppShell', () => {
   });
 
   it('triggers parallel POST /api/sync from Top Bar Sync Now button', async () => {
-    const nowIso = new Date().toISOString();
+    const nowIso = DEFAULT_TEST_NOW_ISO;
     const { fetchMock } = renderShell([
       {
         source: 'fitbod',
@@ -482,7 +485,7 @@ describe('AppShell', () => {
   });
 
   it('auto-triggers stale-only POST /api/sync once on mount when a connected source is > 60m old, and skips when fresh', async () => {
-    const staleIso = new Date(Date.now() - 90 * 60 * 1000).toISOString();
+    const staleIso = new Date(DEFAULT_TEST_NOW_MS - 90 * 60 * 1000).toISOString();
     const { fetchMock } = renderShell([
       {
         source: 'fitbod',
@@ -511,7 +514,7 @@ describe('AppShell', () => {
     });
 
     cleanup();
-    const freshIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const freshIso = new Date(DEFAULT_TEST_NOW_MS - 10 * 60 * 1000).toISOString();
     const freshRender = renderShell([
       {
         source: 'fitbod',
@@ -527,7 +530,7 @@ describe('AppShell', () => {
   });
 
   it('renders Fitbod <= 24h expiry badge and Reconnect banner linking to /auth/fitbod/start', async () => {
-    const soonIso = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString();
+    const soonIso = new Date(DEFAULT_TEST_NOW_MS + 6 * 60 * 60 * 1000).toISOString();
     renderShell([
       {
         source: 'fitbod',
