@@ -31,6 +31,7 @@ function makeMockFitbodClient(
   onHistoryCall: () => Promise<unknown>,
 ): FitbodMcpClient {
   return {
+    listTools: async () => [],
     callTool: async (name) => {
       if (name === 'get_workout_history') {
         return onHistoryCall();

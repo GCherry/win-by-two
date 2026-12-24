@@ -150,6 +150,7 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
     let maxConcurrentDetails = 0;
 
     const mockClient: FitbodMcpClient = {
+      listTools: async () => [],
       async callTool(name, args = {}) {
         if (name === 'get_workout_history') {
           listCalls.push(args);
@@ -371,6 +372,7 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
     const fetchedDetailIds: number[] = [];
 
     const makeClient = (): FitbodMcpClient => ({
+      listTools: async () => [],
       async callTool(name, args = {}) {
         if (name === 'get_workout_history') {
           return { data: historicalSummaries, meta: { weight_unit: 'kg' } };
@@ -459,6 +461,7 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
         pacingSleeps.push(ms);
       },
       mcpClientFactory: async () => ({
+        listTools: async () => [],
         async callTool(name, args = {}) {
           if (name === 'get_workout_history') {
             return { data: manySummaries, meta: { weight_unit: 'kg' } };
@@ -518,6 +521,7 @@ describe('Fitbod sync engine, concurrency/retry, and parallel sync orchestrator 
         now: () => new Date(nowMs),
         detailConcurrency: 2,
         mcpClientFactory: async () => ({
+          listTools: async () => [],
           async callTool(name, args = {}) {
             if (name === 'get_workout_history') {
               return { data: summaries, meta: { weight_unit: 'kg' } };

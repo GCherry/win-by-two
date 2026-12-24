@@ -14,8 +14,15 @@ import { getValidFitbodAccessToken } from './oauth.js';
 
 export const FITBOD_DETAIL_CONCURRENCY = 2;
 export const FITBOD_MAX_RETRIES = 2;
+export const FITBOD_MAX_LIST_TOOLS_PAGES = 10;
+
+export interface FitbodMcpToolDescriptor {
+  name: string;
+  description?: string;
+}
 
 export interface FitbodMcpClient {
+  listTools(): Promise<readonly FitbodMcpToolDescriptor[]>;
   callTool(name: string, args?: Record<string, unknown>): Promise<unknown>;
   close(): Promise<void>;
 }
@@ -195,6 +202,38 @@ export async function createFitbodMcpClient(
   }
 
   return {
+    async listTools(): Promise<readonly FitbodMcpToolDescriptor[]> {
+      const tools: FitbodMcpToolDescriptor[] = [];
+      let cursor: string | undefined;
+
+      for (let page = 0; page < FITBOD_MAX_LIST_TOOLS_PAGES; page += 1) {
+        const result = await withFitbodRetries(
+          async () => {
+            currentAccessToken = await getValidFitbodAccessToken(db, config, {
+              fetchFn: baseFetch,
+              now: deps?.now,
+            });
+            return client.listTools(cursor ? { cursor } : undefined);
+          },
+          { maxRetries, sleep, getRetryAfterMs },
+        );
+
+        const pageTools = result.tools ?? [];
+        for (const tool of pageTools) {
+          tools.push({
+            name: tool.name,
+            ...(tool.description !== undefined ? { description: tool.description } : {}),
+          });
+        }
+
+        if (!result.nextCursor || result.nextCursor === cursor || pageTools.length === 0) {
+          break;
+        }
+        cursor = result.nextCursor;
+      }
+
+      return tools;
+    },
     async callTool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
       return withFitbodRetries(
         async () => {
