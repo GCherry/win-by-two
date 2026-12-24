@@ -52,8 +52,17 @@ describe.skipIf(!runLive)(
             expect(Array.isArray(points)).toBe(true);
             for (const point of points) {
               const parsed = parseDailyRollUpPoint(dataType, point);
-              if (parsed !== null) {
-                expect(parsed.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+              expect(
+                parsed,
+                `Failed to parse live Google Health dailyRollUp "${dataType}" point (keys: ${Object.keys(point).join(', ')})`,
+              ).not.toBeNull();
+              expect(parsed!.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+              if (dataType === 'steps') {
+                expect(Number.isFinite(parsed!.steps)).toBe(true);
+              } else if (dataType === 'active-zone-minutes') {
+                expect(Number.isFinite(parsed!.activeZoneMinutes)).toBe(true);
+              } else {
+                expect(Number.isFinite(parsed!.caloriesKcal)).toBe(true);
               }
             }
           }
@@ -70,14 +79,44 @@ describe.skipIf(!runLive)(
             expect(result.dataPoints.length).toBeLessThanOrEqual(1);
 
             for (const point of result.dataPoints) {
+              const keys = Object.keys(point).join(', ');
               if (dataType === 'sleep') {
-                parseSleepDataPoint(point);
+                const parsed = parseSleepDataPoint(point);
+                expect(
+                  parsed,
+                  `Failed to parse live Google Health "sleep" point (keys: ${keys})`,
+                ).not.toBeNull();
+                expect(parsed!.id).toMatch(/^google-health:sleep:/);
+                expect(Number.isFinite(parsed!.durationSec)).toBe(true);
               } else if (dataType === 'exercise') {
-                parseExerciseDataPoint(point);
+                const parsed = parseExerciseDataPoint(point);
+                expect(
+                  parsed,
+                  `Failed to parse live Google Health "exercise" point (keys: ${keys})`,
+                ).not.toBeNull();
+                expect(parsed!.id).toMatch(/^google-health:exercise:/);
+                expect(Number.isFinite(parsed!.durationSec)).toBe(true);
               } else if (dataType === 'weight' || dataType === 'body-fat') {
-                parseBodyMeasurementDataPoint(dataType, point);
+                const parsed = parseBodyMeasurementDataPoint(dataType, point);
+                expect(
+                  parsed,
+                  `Failed to parse live Google Health "${dataType}" point (keys: ${keys})`,
+                ).not.toBeNull();
+                expect(parsed!.id).toMatch(new RegExp(`^google-health:${dataType}:`));
+                const metric = dataType === 'weight' ? parsed!.weightKg : parsed!.bodyFatPct;
+                expect(Number.isFinite(metric)).toBe(true);
               } else {
-                parseDailyBiometricPoint(dataType, point);
+                const parsed = parseDailyBiometricPoint(dataType, point);
+                expect(
+                  parsed,
+                  `Failed to parse live Google Health "${dataType}" point (keys: ${keys})`,
+                ).not.toBeNull();
+                expect(parsed!.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+                const metric =
+                  dataType === 'daily-resting-heart-rate'
+                    ? parsed!.restingHeartRateBpm
+                    : parsed!.hrvMs;
+                expect(Number.isFinite(metric)).toBe(true);
               }
             }
           }

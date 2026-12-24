@@ -152,6 +152,8 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
   - `pnpm -r test` → `@wb2/core`: `1 passed (1)` / `20 passed (20)`; `@wb2/web`: `5 passed (5)` / `36 passed (36)`; `@wb2/server`: `23 passed | 2 skipped (25)` / `119 passed | 2 skipped (121)`; total **`175 passed | 2 skipped (177)`**.
 - `WB2_LIVE_FITBOD_TEST=0 WB2_LIVE_GOOGLE_TEST=0 pnpm test:live` → **exit `0`** (`2 skipped (2)` files: `fitbod.live.test.ts`, `google.live.test.ts`, `2 skipped (2)` tests).
 - `rg -n '\[DEBUG-' packages apps` → **`0`** matches.
+- Independent read-only review (`L2`, Round 1, `33e106b`) → **Standards: `PASS`**, **Spec: `FAIL`** (1 blocking finding: `google.live.test.ts` discarded/skipped `null` parser results). Fixed by asserting non-null parsed records, IDs/dates, and finite metrics for all 3 `dailyRollUp` and 6 `reconcile` types (field keys only in error messages).
+- Post-fix `pnpm lint && pnpm typecheck && WB2_LIVE_FITBOD_TEST=0 WB2_LIVE_GOOGLE_TEST=0 pnpm test:live` → **exit `0`** (`eslint`: `✖ 12 problems (0 errors, 12 warnings)`, `typecheck`: exit `0`, `test:live`: `2 skipped (2)`).
 - **Explicit skipped / deferred scope:** Live OAuth network execution of `fitbod.live.test.ts` and `google.live.test.ts` against real Fitbod / Google Health accounts is deferred to local checkouts containing `data/wb2.sqlite` tokens (CI and this sandbox have no live OAuth credentials). Playwright E2E and full GitHub Actions CI run on the PR after push.
 
 #### Phase Summary
