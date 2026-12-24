@@ -79,7 +79,7 @@ function formatQueryHelp(): string {
     '  --period <weekly|monthly> (for rollup)',
     '  --window-key <4w|52w>    (for muscle-balance)',
     '  --exercise <name>        (for exercise-progress)',
-    '  --baseline-days <N>      (for recovery, default 90)',
+    '  --baseline-days <N>      (for recovery, default 30)',
     '  --limit <N>              Max items/buckets',
     '  --include-duplicates     Include deduplicated records',
     '  --format <json|markdown> Output format (default: json)',
@@ -212,20 +212,24 @@ function formatSyncOutcomeLine(outcome: ParallelSyncSourceOutcome): string {
   return `- **${outcome.status.label} (${outcome.source}):** skipped (${reason})${code}${detail}`;
 }
 
-function isOutcomeFailure(outcome: ParallelSyncSourceOutcome): boolean {
+function isOutcomeFailure(
+  outcome: ParallelSyncSourceOutcome,
+  treatDisconnectedAsFailure: boolean,
+): boolean {
   if (outcome.outcome === 'error') return true;
-  if (
-    outcome.outcome === 'skipped' &&
-    (outcome.reason === 'needs-reconnect' || outcome.reason === 'disconnected')
-  ) {
-    return true;
+  if (outcome.outcome === 'skipped') {
+    if (outcome.reason === 'needs-reconnect') return true;
+    if (outcome.reason === 'disconnected' && treatDisconnectedAsFailure) return true;
   }
   return false;
 }
 
-function formatSyncFailureSummary(outcomes: readonly ParallelSyncSourceOutcome[]): string {
+function formatSyncFailureSummary(
+  outcomes: readonly ParallelSyncSourceOutcome[],
+  treatDisconnectedAsFailure: boolean,
+): string {
   return outcomes
-    .filter(isOutcomeFailure)
+    .filter((o) => isOutcomeFailure(o, treatDisconnectedAsFailure))
     .map((o) => {
       if (o.outcome === 'error') {
         return `${o.source}: [${o.errorCode ?? 'error'}] ${o.errorMessage ?? o.status.detail ?? 'Sync failed'}`;
@@ -389,7 +393,12 @@ async function handleSyncCommand(
 
     const targetSources: DataSourceId[] = sources.length > 0 ? sources : [...VALID_SOURCES];
     const targetOutcomes = targetSources.map((src) => result.results[src]);
-    const hasFailure = targetOutcomes.some(isOutcomeFailure);
+    const explicitSourceSelection = sources.length > 0;
+    const allTargetDisconnected =
+      targetOutcomes.length > 0 &&
+      targetOutcomes.every((o) => o.outcome === 'skipped' && o.reason === 'disconnected');
+    const treatDisconnectedAsFailure = explicitSourceSelection || allTargetDisconnected;
+    const hasFailure = targetOutcomes.some((o) => isOutcomeFailure(o, treatDisconnectedAsFailure));
 
     const stdout =
       format === 'markdown'
@@ -403,7 +412,9 @@ async function handleSyncCommand(
           ].join('\n')
         : JSON.stringify(result, null, 2);
 
-    const stderr = hasFailure ? formatSyncFailureSummary(targetOutcomes) : '';
+    const stderr = hasFailure
+      ? formatSyncFailureSummary(targetOutcomes, treatDisconnectedAsFailure)
+      : '';
     return {
       exitCode: hasFailure ? 1 : 0,
       stdout,

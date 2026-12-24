@@ -80,7 +80,7 @@ export const ASK_WB2_LLM_TOOLS: readonly LlmToolDefinition[] = [
       type: 'object',
       properties: {
         ...COMMON_WINDOW_PROPS,
-        baselineDays: { type: 'number', description: 'Baseline lookback window in days (default 90).' },
+        baselineDays: { type: 'number', description: 'Baseline lookback window in days (default 30).' },
       },
     },
   },

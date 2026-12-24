@@ -44,12 +44,20 @@ function formatRangeBounds(range: BiometricBaselineRange, unitSuffix: string): s
   if (range.min === null || range.max === null) {
     return null;
   }
-  const sourceNote = range.source === 'google' ? 'Google' : '30d';
+  const derivedMatch = /^derived-(\d+d)$/.exec(range.source);
+  const sourceNote = range.source === 'google' ? 'Google' : (derivedMatch?.[1] ?? '30d');
   return `${range.min}–${range.max} ${unitSuffix} (${sourceNote})`;
 }
 
 export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps) {
   const { sleep, recovery, body, calories } = dailyTargets;
+  const sleepTargetSec = sleep.targetSec !== null && sleep.targetSec > 0 ? sleep.targetSec : null;
+  const bodyTargetWeightKg =
+    body.targetWeightKg !== null && body.targetWeightKg > 0 ? body.targetWeightKg : null;
+  const targetDailyKcal =
+    calories.targetDailyKcal !== null && calories.targetDailyKcal > 0
+      ? calories.targetDailyKcal
+      : null;
 
   const hrvBadge = baselineStatusBadge(recovery.hrvRange);
   const rhrBadge = baselineStatusBadge(recovery.rhrRange);
@@ -86,7 +94,7 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
           </div>
           <div className="text-[11px] text-muted num">
             {sleep.avgEfficiencyPct !== null ? `${sleep.avgEfficiencyPct.toFixed(1)}% eff` : 'No efficiency'}
-            {sleep.targetSec !== null ? ` · Goal ${formatSleepHours(sleep.targetSec)}` : ''}
+            {sleepTargetSec !== null ? ` · Goal ${formatSleepHours(sleepTargetSec)}` : ''}
           </div>
           {sleepStagesSummary ? (
             <div className="text-[11px] text-muted num">{sleepStagesSummary}</div>
@@ -119,8 +127,8 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
             ) : (
               '—'
             )}
-            <span className="text-xs font-semibold text-muted ml-1">
-              /{' '}
+            <span className="text-xs font-semibold text-muted">
+              {' / '}
               {recovery.latestRhrBpm !== null ? (
                 <>
                   {recovery.latestRhrBpm.toFixed(0)}
@@ -187,9 +195,9 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
               ? ` · ${formatWeightDelta(body.weightDeltaKg, units)}`
               : ''}
           </div>
-          {body.targetWeightKg !== null && (
+          {bodyTargetWeightKg !== null && (
             <div className="text-[11px] text-muted num">
-              Goal {formatWeight(body.targetWeightKg, units)}
+              Goal {formatWeight(bodyTargetWeightKg, units)}
             </div>
           )}
         </div>
@@ -215,9 +223,9 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
               ? `avg kcal/day (${calories.daysCount}d)`
               : 'Sync Google Health for calories'}
           </div>
-          {calories.targetDailyKcal !== null && (
+          {targetDailyKcal !== null && (
             <div className="text-[11px] text-muted num">
-              Goal {formatCalories(calories.targetDailyKcal)}
+              Goal {formatCalories(targetDailyKcal)}
             </div>
           )}
         </div>

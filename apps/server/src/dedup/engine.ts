@@ -24,65 +24,15 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { activities, dedupOverrides, personalRecords, workouts, workoutSets } from '../db/schema.js';
+import { parseDatePrefix, resolveUtcDateWindow } from '../domain/window.js';
 
+export { resolveUtcDateWindow };
 export type PersonalRecordRow = typeof personalRecords.$inferSelect;
 
 const VALID_FEED_SOURCES: readonly FeedSourceFilter[] = ['all', 'fitbod', 'google-health'];
-const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
 const POSITIVE_INT_RE = /^\d+$/;
 const PR_MATCH_WINDOW_PAD_MS = 3_600_000;
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
-
-function toUtcDateStr(date: Date): string {
-  const y = date.getUTCFullYear();
-  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(date.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function parseDatePrefix(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const match = DATE_PREFIX_RE.exec(raw);
-  return match ? match[0] : null;
-}
-
-function addDaysToUtcDateStr(dateStr: string, days: number): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y!, (m ?? 1) - 1, d ?? 1));
-  dt.setUTCDate(dt.getUTCDate() + days);
-  return toUtcDateStr(dt);
-}
-
-/**
- * Resolves inclusive UTC `[windowStartDate, windowEndDate]` matching dashboard/query.ts.
- * Lives here (and is re-exported by workouts/query.ts) to keep module imports acyclic.
- */
-export function resolveUtcDateWindow(
-  range: TimeRange,
-  now: Date,
-  earliestDate?: string,
-): { windowStartDate: string; windowEndDate: string } {
-  const today = toUtcDateStr(now);
-  if (range === '7D') {
-    return { windowStartDate: addDaysToUtcDateStr(today, -6), windowEndDate: today };
-  }
-  if (range === '30D') {
-    return { windowStartDate: addDaysToUtcDateStr(today, -29), windowEndDate: today };
-  }
-  if (range === '90D') {
-    return { windowStartDate: addDaysToUtcDateStr(today, -89), windowEndDate: today };
-  }
-  if (range === 'YTD') {
-    return { windowStartDate: `${today.slice(0, 4)}-01-01`, windowEndDate: today };
-  }
-
-  const sevenDayFloor = addDaysToUtcDateStr(today, -6);
-  const parsedEarliest = parseDatePrefix(earliestDate);
-  const minDate = parsedEarliest ?? sevenDayFloor;
-  const clampedMin = minDate > today ? today : minDate;
-  const windowStartDate = clampedMin > sevenDayFloor ? sevenDayFloor : clampedMin;
-  return { windowStartDate, windowEndDate: today };
-}
 
 /**
  * Matches PR rows to a workout by explicit `workoutId`, or for live Fitbod compound PRs

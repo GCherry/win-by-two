@@ -681,4 +681,47 @@ describe('GET /api/dashboard', () => {
     expect((await app.request('/api/dashboard?month=0000-01')).status).toBe(400);
     expect((await app.request('/api/dashboard?month=bad')).status).toBe(400);
   });
+
+  it('does not mark all-zero muscle groups as neglected and normalizes sleep.targetSec=0 to null', async () => {
+    const dbHandle = makeDb();
+    dbHandle.db
+      .insert(muscleBalanceSnapshots)
+      .values([
+        {
+          id: 'zero-chest',
+          windowKey: '4w',
+          muscleGroup: 'Chest',
+          volumeKg: 0,
+          setsCount: 0,
+          percentage: 0,
+          rawJson: '{}',
+          capturedAt: NOW_ISO,
+        },
+        {
+          id: 'zero-back',
+          windowKey: '4w',
+          muscleGroup: 'Back',
+          volumeKg: 0,
+          setsCount: 0,
+          percentage: 0,
+          rawJson: '{}',
+          capturedAt: NOW_ISO,
+        },
+      ])
+      .run();
+
+    const app = createApp({ dbHandle, now: () => NOW });
+    const putRes = await app.request('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targets: { sleepSec: 0 } }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const data = (await (await app.request('/api/dashboard?range=7D')).json()) as DashboardResponse;
+    expect(data.muscleLoad.items).toHaveLength(2);
+    expect(data.muscleLoad.items.every((item) => item.percentage === 0 && item.neglected === false)).toBe(true);
+    expect(data.muscleLoad.neglected).toBeNull();
+    expect(data.dailyTargets.sleep.targetSec).toBeNull();
+  });
 });

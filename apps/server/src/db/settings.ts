@@ -52,7 +52,7 @@ export class SettingsValidationError extends Error {
   }
 }
 
-function rowToAppSettings(row: typeof appSettings.$inferSelect): AppSettings {
+export function rowToAppSettings(row: typeof appSettings.$inferSelect): AppSettings {
   return {
     unitSystem: row.unitSystem as UnitSystem,
     themePalette: row.themePalette as ThemePalette,

@@ -440,7 +440,7 @@ export interface DeleteDedupOverrideResponse {
   id: string;
 }
 
-export type BaselineRangeSource = 'google' | 'derived-30d' | 'insufficient';
+export type BaselineRangeSource = 'google' | `derived-${number}d` | 'insufficient';
 
 export type BaselineRangeStatus =
   | 'in-range'
