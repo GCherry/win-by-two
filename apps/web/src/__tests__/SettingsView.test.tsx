@@ -4,6 +4,7 @@ import type { AppSettings, LlmSettingsResponse, UpdateAppSettingsInput } from '@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../app/AppShell.js';
 import { AppProviders, createTestQueryClient } from '../app/providers.js';
+import { DEFAULT_TEST_NOW_ISO, DEFAULT_TEST_NOW_MS } from '../test/setup.js';
 
 afterEach(() => {
   cleanup();
@@ -53,7 +54,7 @@ function createMockBackend(initial?: Partial<AppSettings>) {
           ...state.targets,
           ...(body.targets ?? {}),
         },
-        updatedAt: new Date(Date.now() + putBodies.length * 1000).toISOString(),
+        updatedAt: new Date(DEFAULT_TEST_NOW_MS + putBodies.length * 1000).toISOString(),
       };
       return new Response(JSON.stringify(state), { status: 200 });
     }
@@ -198,8 +199,8 @@ describe('SettingsView', () => {
   });
 
   it('displays Google Health connection panel with expiry badge, Sync Now, and Disconnect actions', async () => {
-    const nowIso = new Date().toISOString();
-    const soonIso = new Date(Date.now() + 10 * 60 * 60 * 1000).toISOString();
+    const nowIso = DEFAULT_TEST_NOW_ISO;
+    const soonIso = new Date(DEFAULT_TEST_NOW_MS + 10 * 60 * 60 * 1000).toISOString();
     let googleState: 'connected' | 'disconnected' = 'connected';
 
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
@@ -302,8 +303,8 @@ describe('SettingsView', () => {
   });
 
   it('displays Fitbod MCP panel with Full History Backfill, Sync Now, and Disconnect actions', async () => {
-    const nowIso = new Date().toISOString();
-    const soonIso = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+    const nowIso = DEFAULT_TEST_NOW_ISO;
+    const soonIso = new Date(DEFAULT_TEST_NOW_MS + 8 * 60 * 60 * 1000).toISOString();
     let fitbodState: 'connected' | 'disconnected' = 'connected';
 
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {

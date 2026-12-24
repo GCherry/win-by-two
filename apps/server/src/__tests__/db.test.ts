@@ -70,7 +70,7 @@ describe('SQLite DB initialization & migrations', () => {
   it('enforces foreign keys and cascades workout_sets on workout delete', () => {
     const handle = createDb(makeTempDbPath());
     try {
-      const now = new Date().toISOString();
+      const now = '2026-12-20T12:30:00.000Z';
       handle.db
         .insert(workouts)
         .values({
