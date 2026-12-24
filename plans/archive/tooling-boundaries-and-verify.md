@@ -154,14 +154,14 @@ Added `apps/server/vitest.config.ts` with Vite 8 SSR conditions + `@wb2/core` in
 
 ### Phase 4: Verify, Review, Acceptance Check, Archive Plan & Open Ready PR
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Coordinator (Engineering) — Dec 24, 2026 12:30:13 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Release) — Dec 24, 2026 12:41:44 PM PST
 
 - [x] Verify `rm -rf packages/core/dist && pnpm wb2 query --list && pnpm test` exits `0`.
 - [x] Verify `pnpm verify`, `pnpm install --frozen-lockfile`, `pnpm audit --prod --audit-level=high`, and `0` `[DEBUG-` probes.
-- [ ] Run self-review, commit cleanly on `chore/tooling-boundaries-and-verify`, and pass independent read-only two-axis review (`L2`).
-- [ ] Pass read-only Planner `Acceptance Check` (`T4`) against every plan checkbox and Issue `#61` acceptance criterion.
-- [ ] Fill **Final Recap** and **Deployment Plan**, archive plan to `plans/archive/tooling-boundaries-and-verify.md`, push, open PR (`Closes #61`), sync Issue `#61` checkboxes, watch CI, and stop at human merge gate.
+- [x] Run self-review, commit cleanly on `chore/tooling-boundaries-and-verify` (`9375cef`), and pass independent read-only two-axis review (`L2`).
+- [x] Pass read-only Planner `Acceptance Check` (`T4`) against every plan checkbox and Issue `#61` acceptance criterion.
+- [x] Fill **Final Recap** and **Deployment Plan**, archive plan to `plans/archive/tooling-boundaries-and-verify.md`, push, open PR (`Closes #61`), sync Issue `#61` checkboxes, watch CI, and stop at human merge gate.
 
 #### Verification Plan
 
@@ -170,16 +170,31 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 - `pnpm install --frozen-lockfile` → **exit `0`** (`Already up to date` / `Lockfile is up to date`, `58ms`).
 - `pnpm audit --prod --audit-level=high` → **exit `0`** (`No known vulnerabilities found`).
 - `rg -n "\[DEBUG-" packages apps` → **0 matches** (`DEBUG_PROBES=0`).
-- _(Skipped/deferred: Playwright E2E and full GitHub Actions CI run will execute on the PR after push.)_
+- Independent read-only review (`40da81fdff32b37d454a166ca9b6d327`, Round 1 on `main...9375cef`) → **Standards: `PASS`**, **Spec: `PASS`**, **Overall: `PASS`** (`0` blocking findings, 9 non-blocking notes preserved for PR `## Code Review Summary`).
+- Read-only Planner `Acceptance Check` (`70cba90df09a52c3861308f38fa3e13a`, `T4` Run 1 on `9375cef`) → **`ALL MET`** (`0` blocking gaps).
+- _(Playwright E2E and full GitHub Actions CI run on the PR after push.)_
 
 #### Phase Summary
 
-_(write after review, acceptance check, and PR prep complete)_
+Completed full verification (both clean no-`dist` and `pnpm verify`), passed Round 1 independent two-axis review (`PASS`/`PASS`, `0` blocking) and Planner `Acceptance Check` (`ALL MET`), filled **Final Recap** and **Deployment Plan**, and archived this plan to `plans/archive/tooling-boundaries-and-verify.md` ahead of PR creation (`Risk: High` — stops at human merge gate).
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Delivered:**
+  - Migrated `eslint.config.mjs` to `defineConfig` (`eslint/config`), ignored `.worktrees/**`, `**/playwright-report/**`, and `**/test-results/**`, and composed non-shadowing rules for `@wb2/core` Expo purity, `fitbod ↔ google` isolation, Recharts isolation (`apps/web/src/features/**/components/**`), `@wb2/server` ban in `apps/web/src/**`, TSX hex-literal bans (avoiding anchors/IDs/headings/issue refs), unpinned test clock bans (exempting `*.live.test.ts`), and `max-lines` warnings at `500` code lines on non-test production source (`0 errors, 12 warnings`).
+  - Pinned `Date` globally in `apps/web/src/test/setup.ts` (`vi.useFakeTimers({ toFake: ['Date'], now: new Date(DEFAULT_TEST_NOW_ISO) })`) and replaced unpinned `new Date()`/`Date.now()` calls in `AppShell.test.tsx`, `SettingsView.test.tsx`, `AskWb2.test.tsx`, and `apps/server/src/__tests__/db.test.ts`.
+  - Fixed clean-checkout `@wb2/source` resolution via `apps/server/vitest.config.ts` (`resolve.conditions`, Vite 8 `ssr.resolve.conditions`, and `test.server.deps.inline: [/^@wb2\/core(?:\/|$)/]`), `--conditions=@wb2/source` on `tsx` scripts, and `pretest:e2e` building `@wb2/core`.
+  - Aligned `"packageManager": "pnpm@12.21.0"`, `"engines": { "node": ">=22.22.2" }`, `recharts: "^3.11.3"` (synced in `pnpm-lock.yaml` alongside pnpm 12's `packageManagerDependencies` document), added offline `pnpm verify`, removed all 5 hardcoded `version: 12` blocks from `pnpm/action-setup@v6` across `ci.yml`/`security.yml`/`release.yml`, dropped `Build @wb2/core` from `ci.yml`'s `test` job, and reused `pnpm verify` in `release.yml`.
+  - Added 8-test contract suite `apps/server/src/__tests__/tooling-boundaries.test.ts` proving Red → Green enforcement.
+- **Red → Green Proof:**
+  - Red (`main@e787949`): `rm -rf packages/core/dist && pnpm wb2 query --list` exited `1` (`ERR_MODULE_NOT_FOUND`), `pnpm --filter @wb2/server test` failed `20/22` files without `dist`, and `tooling-boundaries.test.ts` failed `8/8`.
+  - Green (`9375cef`): `rm -rf packages/core/dist && pnpm wb2 query --list && pnpm test` exited `0` (`153 passed | 1 skipped (154)`); `pnpm verify` exited `0` (`0 errors, 12 warnings`, `153 passed | 1 skipped (154)`).
+- **Commits:** `9375cef` (implementation + tests + Phases 1–4 write-back), archival commit on `chore/tooling-boundaries-and-verify`.
+- **Out of Scope (tracked separately):** `#62`–`#65`, `#69`–`#73`, and splitting the 12 existing `>500`-code-line production files.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Tooling & CI change (two-way door / revertable PR):** No DB migrations, no runtime app logic changes, and zero dependency version upgrades (`recharts` already resolved to `3.11.3`).
+- **CI behavior:** First PR run confirms `pnpm/action-setup@v6` reading `packageManager: "pnpm@12.21.0"`, pnpm 12's multi-document `pnpm-lock.yaml` on `--frozen-lockfile`, `ci.yml` `test` job running without pre-built `@wb2/core`, and Playwright E2E passing.
+- **Rollback:** Revert the PR merge commit on `main`.
+- **Release Gate:** `Risk: High` targeting `main` — awaits human review of CI and manual PR merge.
