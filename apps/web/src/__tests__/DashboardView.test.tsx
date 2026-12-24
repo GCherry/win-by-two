@@ -561,12 +561,37 @@ describe('DashboardView', () => {
     const indeterminateRing = screen.getByRole('progressbar', { name: 'Workouts: 3' });
     expect(indeterminateRing).not.toHaveAttribute('aria-valuenow');
     expect(indeterminateRing).not.toHaveAttribute('aria-valuetext');
+    expect(indeterminateRing.querySelector('div[aria-hidden="true"]')).toHaveTextContent('3');
 
     const overTargetRing = screen.getByRole('progressbar', { name: 'AZM Goal: 120%' });
     expect(overTargetRing).toHaveAttribute('aria-valuemin', '0');
     expect(overTargetRing).toHaveAttribute('aria-valuemax', '100');
     expect(overTargetRing).toHaveAttribute('aria-valuenow', '100');
     expect(overTargetRing).toHaveAttribute('aria-valuetext', '120%');
+    expect(overTargetRing.querySelector('div[aria-hidden="true"]')).toHaveTextContent('120%');
+
+    cleanup();
+
+    const fractionalTargetFixture = buildDashboardFixture({
+      range: '7D',
+      windowDays: 7,
+      overview: {
+        ...buildDashboardFixture().overview,
+        workoutsCount: 3,
+        workoutsTargetWeekly: 4,
+        workoutsTargetPeriod: 4,
+      },
+    });
+    renderDashboard({ fixture: fractionalTargetFixture });
+    await waitFor(() => {
+      expect(screen.getByRole('progressbar', { name: 'Workouts: 3/4' })).toBeInTheDocument();
+    });
+    const workoutsRing = screen.getByRole('progressbar', { name: 'Workouts: 3/4' });
+    expect(workoutsRing).toHaveAttribute('aria-valuemin', '0');
+    expect(workoutsRing).toHaveAttribute('aria-valuemax', '100');
+    expect(workoutsRing).toHaveAttribute('aria-valuenow', '75');
+    expect(workoutsRing).toHaveAttribute('aria-valuetext', '3/4');
+    expect(workoutsRing.querySelector('div[aria-hidden="true"]')).toHaveTextContent('3/4');
 
     cleanup();
 

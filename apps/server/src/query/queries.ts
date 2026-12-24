@@ -51,8 +51,13 @@ import {
   computeBiometricBaseline,
   type BiometricRawKey,
 } from '../domain/biometric-baseline.js';
-import { computeMuscleLoad, computeSetVolumeKg } from '../domain/muscle-load.js';
 import {
+  computeMuscleLoad,
+  computeSetVolumeKg,
+  type MuscleWindowKey,
+} from '../domain/muscle-load.js';
+import {
+  clampLookbackDays,
   DAY_MS,
   getSqlPaddedIsoWindowBounds,
   inDateWindow,
@@ -134,7 +139,7 @@ export interface RecentTrainingQueryParams extends BaseQueryParams {
 
 export interface MuscleBalanceQueryParams {
   range?: TimeRange;
-  windowKey?: string;
+  windowKey?: MuscleWindowKey;
   units?: UnitSystem;
   now?: Date;
 }
@@ -374,8 +379,8 @@ export function queryMuscleBalance(
   const nowDate = params?.now ?? new Date();
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
-  const range = params?.range ?? settings.timeRange;
-  const window = resolveQueryWindow({ range }, settings.timeRange, nowDate);
+  const requestedRange = params?.range ?? settings.timeRange;
+  const window = resolveQueryWindow({ range: requestedRange }, settings.timeRange, nowDate);
   const freshness = buildQueryFreshness(db, ['fitbod'], {
     unitSystem,
     nowMs: nowDate.getTime(),
@@ -415,7 +420,7 @@ export function queryMuscleBalance(
 
   const snapshotRows = db.select().from(muscleBalanceSnapshots).all();
   const computed = computeMuscleLoad({
-    range,
+    range: window.range,
     workoutsInWindow,
     setCountsByWorkoutId,
     snapshotRows,
@@ -440,7 +445,7 @@ export function queryMuscleBalance(
 
   return {
     query: 'muscle-balance',
-    params: { range, windowKey: computed.windowKey, units: unitSystem },
+    params: { range: window.range, windowKey: computed.windowKey, units: unitSystem },
     freshness,
     data: {
       windowKey: computed.windowKey,
@@ -488,7 +493,7 @@ export function queryRecovery(
   const nowDate = params?.now ?? new Date();
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
-  const baselineDays = Math.max(7, Math.floor(params?.baselineDays ?? BASELINE_LOOKBACK_DAYS));
+  const baselineDays = clampLookbackDays(params?.baselineDays, BASELINE_LOOKBACK_DAYS, 7, 365);
   const limit = clampLimit(params?.limit, 30);
   const window = resolveQueryWindow(params, settings.timeRange, nowDate);
   const freshness = buildQueryFreshness(db, ['google-health'], {

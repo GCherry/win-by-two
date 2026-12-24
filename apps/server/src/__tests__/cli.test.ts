@@ -389,4 +389,34 @@ describe('wb2 CLI', () => {
     });
     expect(explicitDisconnected.exitCode).toBe(1);
   });
+
+  it('rejects invalid --window-key and out-of-range --baseline-days with exit code 1', async () => {
+    const dbHandle = openMemDb();
+
+    const badWindowKey = await runCli(
+      ['query', 'muscle-balance', '--window-key', '12w'],
+      { dbHandle, now: () => NOW },
+    );
+    expect(badWindowKey.exitCode).toBe(1);
+    expect(badWindowKey.stderr).toContain('--window-key');
+    expect(badWindowKey.stderr).toContain('4w');
+    expect(badWindowKey.stderr).toContain('52w');
+
+    const tooLowBaseline = await runCli(
+      ['query', 'recovery', '--baseline-days', '3'],
+      { dbHandle, now: () => NOW },
+    );
+    expect(tooLowBaseline.exitCode).toBe(1);
+    expect(tooLowBaseline.stderr).toContain('--baseline-days');
+    expect(tooLowBaseline.stderr).toContain('7');
+    expect(tooLowBaseline.stderr).toContain('365');
+
+    const tooHighBaseline = await runCli(
+      ['query', 'recovery', '--baseline-days', '1000'],
+      { dbHandle, now: () => NOW },
+    );
+    expect(tooHighBaseline.exitCode).toBe(1);
+    expect(tooHighBaseline.stderr).toContain('--baseline-days');
+    expect(tooHighBaseline.stderr).toContain('365');
+  });
 });

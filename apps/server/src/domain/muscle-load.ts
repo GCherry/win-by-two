@@ -208,8 +208,11 @@ function selectLatestSnapshotRows(
   return matching.filter((row) => row.capturedAt === latestCapturedAt);
 }
 
+export const VALID_MUSCLE_WINDOW_KEYS = ['4w', '52w'] as const;
+export type MuscleWindowKey = (typeof VALID_MUSCLE_WINDOW_KEYS)[number];
+
 function finalizeSnapshotRows(
-  windowKey: string,
+  windowKey: MuscleWindowKey,
   rows: readonly MuscleLoadSnapshotInput[],
 ): ComputedMuscleLoad {
   const maxRawPct = Math.max(0, ...rows.map((r) => r.percentage));
@@ -232,7 +235,7 @@ export interface ComputeMuscleLoadOptions {
   workoutsInWindow: readonly MuscleLoadWorkoutInput[];
   setCountsByWorkoutId: ReadonlyMap<string, number>;
   snapshotRows: readonly MuscleLoadSnapshotInput[];
-  explicitWindowKey?: string;
+  explicitWindowKey?: MuscleWindowKey;
 }
 
 /**
@@ -241,13 +244,18 @@ export interface ComputeMuscleLoadOptions {
  * When an explicit `explicitWindowKey` is passed, snapshots for that key are preferred first.
  */
 export function computeMuscleLoad(options: ComputeMuscleLoadOptions): ComputedMuscleLoad {
-  const defaultWindowKey = options.range === '7D' || options.range === '30D' ? '4w' : '52w';
-  const resolvedWindowKey = options.explicitWindowKey ?? defaultWindowKey;
+  const defaultWindowKey: MuscleWindowKey =
+    options.range === '7D' || options.range === '30D' ? '4w' : '52w';
+  const validExplicitKey: MuscleWindowKey | undefined =
+    options.explicitWindowKey === '4w' || options.explicitWindowKey === '52w'
+      ? options.explicitWindowKey
+      : undefined;
+  const resolvedWindowKey: MuscleWindowKey = validExplicitKey ?? defaultWindowKey;
 
-  if (options.explicitWindowKey) {
-    const explicitRows = selectLatestSnapshotRows(options.snapshotRows, options.explicitWindowKey);
+  if (validExplicitKey) {
+    const explicitRows = selectLatestSnapshotRows(options.snapshotRows, validExplicitKey);
     if (explicitRows.length > 0) {
-      return finalizeSnapshotRows(options.explicitWindowKey, explicitRows);
+      return finalizeSnapshotRows(validExplicitKey, explicitRows);
     }
   }
 

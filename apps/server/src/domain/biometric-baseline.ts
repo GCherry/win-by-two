@@ -5,6 +5,7 @@ import {
   evaluateBaselineStatus,
 } from '@wb2/core/domain';
 import type { BiometricBaselineRange } from '@wb2/core/types';
+import { clampLookbackDays } from './window.js';
 
 export type BiometricRawKey = 'daily-heart-rate-variability' | 'daily-resting-heart-rate';
 
@@ -74,7 +75,7 @@ export function extractGooglePersonalRange(
     asFiniteNumber(rangeObj.max) ??
     asFiniteNumber(rangeObj.high);
 
-  if (min === null || max === null || min > max) {
+  if (min === null || max === null || min < 0 || max < 0 || min > max) {
     return null;
   }
   return { min: roundTo(min, 1), max: roundTo(max, 1) };
@@ -97,7 +98,7 @@ export interface ComputeBiometricBaselineOptions {
 export function computeBiometricBaseline(
   options: ComputeBiometricBaselineOptions,
 ): BiometricBaselineRange {
-  const lookbackDays = Math.max(1, Math.floor(options.lookbackDays ?? BASELINE_LOOKBACK_DAYS));
+  const lookbackDays = clampLookbackDays(options.lookbackDays, BASELINE_LOOKBACK_DAYS, 1);
   const minRequiredSamples = options.minRequiredSamples ?? BASELINE_MIN_SAMPLES;
   const latestValue =
     options.latestValue !== null && Number.isFinite(options.latestValue)

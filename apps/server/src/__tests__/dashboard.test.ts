@@ -1,9 +1,12 @@
+import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DashboardResponse } from '@wb2/core/types';
 import { createApp } from '../app.js';
+import { queryDashboard } from '../dashboard/query.js';
 import { createDb, type Wb2DbHandle } from '../db/client.js';
 import {
   activities,
+  appSettings,
   bodyMeasurements,
   dailyHealthMetrics,
   muscleBalanceSnapshots,
@@ -13,6 +16,7 @@ import {
   workouts,
   workoutSets,
 } from '../db/schema.js';
+import { queryBodyTrends } from '../query/index.js';
 import { recordSyncState } from '../shared/sync-state.js';
 
 const NOW = new Date('2026-12-19T12:00:00.000Z');
@@ -682,7 +686,7 @@ describe('GET /api/dashboard', () => {
     expect((await app.request('/api/dashboard?month=bad')).status).toBe(400);
   });
 
-  it('does not mark all-zero muscle groups as neglected and normalizes sleep.targetSec=0 to null', async () => {
+  it('does not mark all-zero muscle groups as neglected and normalizes zero targets to null', async () => {
     const dbHandle = makeDb();
     dbHandle.db
       .insert(muscleBalanceSnapshots)
@@ -735,5 +739,42 @@ describe('GET /api/dashboard', () => {
     expect(data.overview.azmTargetWeekly).toBeNull();
     expect(data.overview.azmTargetPeriod).toBeNull();
     expect(data.dailyTargets.sleep.targetSec).toBeNull();
+  });
+
+  it('normalizes direct-SQLite zero targets for weight, bodyFat, and dailyCaloriesKcal to null', () => {
+    const dbHandle = makeDb();
+    dbHandle.db
+      .insert(appSettings)
+      .values({
+        id: 1,
+        targetWeightKg: 0,
+        targetBodyFatPct: 0,
+        targetDailyCaloriesKcal: 0,
+        updatedAt: NOW_ISO,
+      })
+      .onConflictDoUpdate({
+        target: appSettings.id,
+        set: {
+          targetWeightKg: 0,
+          targetBodyFatPct: 0,
+          targetDailyCaloriesKcal: 0,
+          updatedAt: NOW_ISO,
+        },
+      })
+      .run();
+    const row = dbHandle.db.select().from(appSettings).where(eq(appSettings.id, 1)).get();
+    expect(row?.targetWeightKg).toBe(0);
+    expect(row?.targetBodyFatPct).toBe(0);
+    expect(row?.targetDailyCaloriesKcal).toBe(0);
+
+    const dash = queryDashboard(dbHandle.db, { range: '7D', now: NOW });
+    expect(dash.dailyTargets.body.targetWeightKg).toBeNull();
+    expect(dash.dailyTargets.body.targetBodyFatPct).toBeNull();
+    expect(dash.dailyTargets.calories.targetDailyKcal).toBeNull();
+
+    const bodyTrends = queryBodyTrends(dbHandle.db, { range: '7D', now: NOW });
+    expect(bodyTrends.data.weight.target).toBeNull();
+    expect(bodyTrends.data.bodyFatPct.target).toBeNull();
+    expect(bodyTrends.data.dailyCaloriesKcal.target).toBeNull();
   });
 });

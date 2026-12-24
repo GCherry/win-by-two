@@ -268,14 +268,7 @@ export function parseFitbodWorkoutDetails(
   nowIso: string,
 ): { workout: WorkoutInsert; sets: WorkoutSetInsert[] } {
   const extracted = extractMcpToolPayload(payload);
-  const unitsMeta = isRecord(extracted) && isRecord(extracted.units) ? extracted.units : null;
-  const root = isRecord(extracted)
-    ? isRecord(extracted.data)
-      ? extracted.data
-      : isRecord(extracted.workout)
-        ? extracted.workout
-        : extracted
-    : {};
+  const { unitsMeta, root, exercisesRaw, defaultWeightUnit } = unwrapFitbodWorkoutRoot(extracted);
 
   const workoutId = `fitbod:${summary.externalId}`;
   const startedAt = normalizeIsoTimestamp(
@@ -295,15 +288,6 @@ export function parseFitbodWorkoutDetails(
     endedAt = new Date(Date.parse(startedAt) + durationSec * 1000).toISOString();
   }
 
-  const exercisesRaw = Array.isArray(root.sets)
-    ? root.sets
-    : Array.isArray(root.exercises)
-      ? root.exercises
-      : Array.isArray(root.workout_exercises)
-        ? root.workout_exercises
-        : [];
-
-  const defaultWeightUnit = asString(unitsMeta?.weight ?? root.weight_unit ?? root.unit);
   const defaultDistanceUnit = asString(unitsMeta?.distance ?? root.distance_unit);
   const defaultVolumeUnit = asString(unitsMeta?.volume ?? root.volume_unit ?? defaultWeightUnit);
 
@@ -349,18 +333,7 @@ export function parseFitbodWorkoutDetails(
 
       const repsRaw = asNumber(setItem.reps);
       const reps = repsRaw !== null ? Math.round(repsRaw) : null;
-
-      const weightKgExplicit = asNumber(setItem.weight_kg) ?? asNumber(setItem.weightKg);
-      const weightLbExplicit = asNumber(setItem.weight_lb) ?? asNumber(setItem.weight_lbs);
-      const weightGeneric = asNumber(setItem.weight);
-      const setWeightUnit = asString(setItem.weight_unit ?? setItem.unit) ?? exerciseWeightUnit;
-
-      const weightKg =
-        weightKgExplicit !== null
-          ? roundTo(weightKgExplicit, 4)
-          : weightLbExplicit !== null
-            ? normalizeWeightToKg(weightLbExplicit, 'lb')
-            : normalizeWeightToKg(weightGeneric, setWeightUnit);
+      const weightKg = extractRawSetWeightKg(setItem, exerciseWeightUnit);
 
       const setDurationSec = (() => {
         const s =
@@ -816,20 +789,20 @@ function safeParseWorkoutRawJson(rawJson: string | null | undefined): Record<str
   }
 }
 
-function extractFitbodWorkoutExercises(rawJson: string): {
+function unwrapFitbodWorkoutRoot(extracted: unknown): {
+  unitsMeta: Record<string, unknown> | null;
+  root: Record<string, unknown>;
   exercisesRaw: unknown[];
   defaultWeightUnit: string | null;
 } {
-  const extracted = safeParseWorkoutRawJson(rawJson);
-  if (!extracted) {
-    return { exercisesRaw: [], defaultWeightUnit: null };
-  }
-  const unitsMeta = isRecord(extracted.units) ? extracted.units : null;
-  const root = isRecord(extracted.data)
-    ? extracted.data
-    : isRecord(extracted.workout)
-      ? extracted.workout
-      : extracted;
+  const unitsMeta = isRecord(extracted) && isRecord(extracted.units) ? extracted.units : null;
+  const root = isRecord(extracted)
+    ? isRecord(extracted.data)
+      ? extracted.data
+      : isRecord(extracted.workout)
+        ? extracted.workout
+        : extracted
+    : {};
   const exercisesRaw = Array.isArray(root.sets)
     ? root.sets
     : Array.isArray(root.exercises)
@@ -838,6 +811,18 @@ function extractFitbodWorkoutExercises(rawJson: string): {
         ? root.workout_exercises
         : [];
   const defaultWeightUnit = asString(unitsMeta?.weight ?? root.weight_unit ?? root.unit);
+  return { unitsMeta, root, exercisesRaw, defaultWeightUnit };
+}
+
+function extractFitbodWorkoutExercises(rawJson: string): {
+  exercisesRaw: unknown[];
+  defaultWeightUnit: string | null;
+} {
+  const extracted = safeParseWorkoutRawJson(rawJson);
+  if (!extracted) {
+    return { exercisesRaw: [], defaultWeightUnit: null };
+  }
+  const { exercisesRaw, defaultWeightUnit } = unwrapFitbodWorkoutRoot(extracted);
   return { exercisesRaw, defaultWeightUnit };
 }
 
@@ -884,7 +869,8 @@ export function extractMuscleLoadFromWorkoutRawJson(
       for (const rawSet of breakdowns) {
         if (!isRecord(rawSet)) continue;
         setsCount += 1;
-        const reps = asNumber(rawSet.reps);
+        const repsRaw = asNumber(rawSet.reps);
+        const reps = repsRaw !== null ? Math.round(repsRaw) : null;
         const weightKg = extractRawSetWeightKg(rawSet, exWeightUnit);
         if (reps !== null && reps > 0 && weightKg !== null && weightKg > 0) {
           volumeKg += weightKg * reps;

@@ -22,9 +22,26 @@ export function parseUtcDate(dateStr: string): Date {
   return new Date(Date.UTC(y!, (m ?? 1) - 1, d ?? 1));
 }
 
+export const MAX_LOOKBACK_DAYS = 3650;
+
+export function clampLookbackDays(
+  days: number | undefined,
+  fallback: number,
+  min = 1,
+  max = MAX_LOOKBACK_DAYS,
+): number {
+  if (days === undefined || !Number.isFinite(days)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.floor(days)));
+}
+
 export function addDaysToUtcDateStr(dateStr: string, days: number): string {
+  if (!Number.isFinite(days)) {
+    return dateStr;
+  }
   const dt = parseUtcDate(dateStr);
-  dt.setUTCDate(dt.getUTCDate() + days);
+  dt.setUTCDate(dt.getUTCDate() + Math.trunc(days));
   return toUtcDateStr(dt);
 }
 
@@ -92,7 +109,7 @@ export function resolveTrailingUtcDateWindow(
   endDate: string,
   days: number,
 ): { startDate: string; endDate: string; days: number } {
-  const safeDays = Math.max(1, Math.floor(days));
+  const safeDays = clampLookbackDays(days, 1, 1, MAX_LOOKBACK_DAYS);
   return {
     startDate: addDaysToUtcDateStr(endDate, -(safeDays - 1)),
     endDate,

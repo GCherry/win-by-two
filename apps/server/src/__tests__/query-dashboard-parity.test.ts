@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { TimeRange } from '@wb2/core/types';
 import { queryDashboard } from '../dashboard/query.js';
 import { createDb, type Wb2DbHandle } from '../db/client.js';
 import {
@@ -10,6 +11,14 @@ import {
   workouts,
   workoutSets,
 } from '../db/schema.js';
+import {
+  computeBiometricBaseline,
+  extractGooglePersonalRange,
+} from '../domain/biometric-baseline.js';
+import {
+  extractMuscleLoadFromWorkoutRawJson,
+  parseFitbodWorkoutDetails,
+} from '../fitbod/parsers.js';
 import {
   queryActivityBalance,
   queryBodyTrends,
@@ -467,11 +476,263 @@ describe('query-engine vs dashboard formula parity & architectural contracts', (
   it('delegates Fitbod rawJson parsing to fitbod/parsers.ts and reuses canonical rowToAppSettings', () => {
     const dashboardSrc = fs.readFileSync(path.join(SRC_ROOT, 'dashboard/query.ts'), 'utf8');
     const freshnessSrc = fs.readFileSync(path.join(SRC_ROOT, 'query/freshness.ts'), 'utf8');
+    const workoutsQuerySrc = fs.readFileSync(path.join(SRC_ROOT, 'workouts/query.ts'), 'utf8');
 
     expect(dashboardSrc).not.toMatch(/\bconst LB_TO_KG\b/);
     expect(dashboardSrc).not.toMatch(/\bfunction extractMuscleLoadFromWorkoutRaw\b/);
 
     expect(freshnessSrc).toMatch(/import\s*\{[^}]*\browToAppSettings\b[^}]*\}\s*from\s*'\.\.\/db\/settings\.js'/);
     expect(freshnessSrc).not.toMatch(/\btargetWorkoutsPerWeek\b/);
+
+    expect(workoutsQuerySrc).toMatch(
+      /import\s*\{[^}]*\bextractExerciseMuscleGroupsFromWorkoutRawJson\b[^}]*\}\s*from\s*'\.\.\/fitbod\/parsers\.js'/,
+    );
+    expect(workoutsQuerySrc).toMatch(
+      /import\s*\{[^}]*\bcomputeSetVolumeKg\b[^}]*\}\s*from\s*'\.\.\/domain\/muscle-load\.js'/,
+    );
+    expect(workoutsQuerySrc).not.toMatch(/\bfunction extractMuscleGroupsFromWorkoutRaw\b/);
+  });
+
+  it('uses resolved window.range in queryMuscleBalance when given an invalid runtime range', () => {
+    const { db } = openMemDb();
+
+    db.insert(muscleBalanceSnapshots)
+      .values([
+        {
+          id: 'snap-4w-chest',
+          windowKey: '4w',
+          muscleGroup: 'Chest',
+          volumeKg: 2000,
+          setsCount: 10,
+          percentage: 100,
+          rawJson: '{}',
+          capturedAt: NOW_ISO,
+        },
+        {
+          id: 'snap-52w-back',
+          windowKey: '52w',
+          muscleGroup: 'Back',
+          volumeKg: 9000,
+          setsCount: 40,
+          percentage: 100,
+          rawJson: '{}',
+          capturedAt: NOW_ISO,
+        },
+      ])
+      .run();
+
+    // Default active settings.timeRange is '7D' -> must fall back to '7D' and '4w'
+    const res = queryMuscleBalance(db, { range: '14D' as TimeRange, now: NOW });
+    expect(res.params.range).toBe('7D');
+    expect(res.data.windowKey).toBe('4w');
+    expect(res.data.source).toBe('snapshot-4w');
+    expect(res.data.muscles.map((m) => m.muscleGroup)).toEqual(['Chest']);
+  });
+
+  it('guards non-finite lookbackDays, rejects negative Google personalRange bounds, and keeps RHR baseline parity', () => {
+    const nanBaseline = computeBiometricBaseline({
+      latestValue: 62,
+      rawKey: 'daily-heart-rate-variability',
+      trailingSamples: [55, 60, 62, 65, 70],
+      lookbackDays: Number.NaN,
+    });
+    expect(nanBaseline.source).toBe('derived-30d');
+
+    const infBaseline = computeBiometricBaseline({
+      latestValue: 62,
+      rawKey: 'daily-heart-rate-variability',
+      trailingSamples: [55, 60, 62, 65, 70],
+      lookbackDays: Number.POSITIVE_INFINITY,
+    });
+    expect(infBaseline.source).toBe('derived-30d');
+
+    expect(
+      extractGooglePersonalRange(
+        JSON.stringify({ personalRange: { lowerBound: -5, upperBound: 10 } }),
+        'daily-heart-rate-variability',
+      ),
+    ).toBeNull();
+
+    const { db } = openMemDb();
+    db.insert(dailyHealthMetrics)
+      .values(
+        [52, 54, 55, 56, 58].map((rhr, idx) => ({
+          date: `2026-12-1${4 + idx}`,
+          steps: null,
+          activeZoneMinutes: null,
+          caloriesKcal: null,
+          restingHeartRateBpm: rhr,
+          hrvMs: null,
+          rawJson: '{}',
+          updatedAt: NOW_ISO,
+        })),
+      )
+      .run();
+
+    const dash = queryDashboard(db, { range: '7D', now: NOW });
+    const recNan = queryRecovery(db, { range: '7D', baselineDays: Number.NaN, now: NOW });
+    expect(recNan.data.baselineDays).toBe(30);
+    expect(recNan.data.rhr.baseline).toEqual(dash.dailyTargets.recovery.rhrRange);
+    expect(dash.dailyTargets.recovery.rhrRange.source).toBe('derived-30d');
+  });
+
+  it('rounds fractional reps identically in parseFitbodWorkoutDetails and extractMuscleLoadFromWorkoutRawJson', () => {
+    const rawPayload = {
+      units: { weight: 'kg' },
+      data: {
+        exercises: [
+          {
+            name: 'Squat',
+            muscle_group_name: 'Legs',
+            breakdowns: [
+              { reps: 0.4, weight_kg: 100 },
+              { reps: 10.4, weight_kg: 100 },
+            ],
+          },
+        ],
+      },
+    };
+    const parsed = parseFitbodWorkoutDetails(
+      rawPayload,
+      {
+        externalId: 'frac-reps',
+        startedAt: NOW_ISO,
+        endedAt: NOW_ISO,
+        durationSec: 1800,
+        totalVolumeKg: 0,
+        muscleGroups: ['Legs'],
+        rawJson: JSON.stringify(rawPayload),
+      },
+      NOW_ISO,
+    );
+    const extracted = extractMuscleLoadFromWorkoutRawJson(JSON.stringify(rawPayload));
+
+    expect(parsed.workout.totalVolumeKg).toBe(1000);
+    expect(extracted.get('Legs')?.volumeKg).toBe(1000);
+    expect(extracted.get('Legs')?.setsCount).toBe(2);
+  });
+
+  it('handles SQL +-1d padding for non-fractional Z and positive-offset timestamps inside 7D window', () => {
+    const { db } = openMemDb();
+    db.insert(workouts)
+      .values([
+        {
+          id: 'w-no-frac-z',
+          externalId: 'w-no-frac-z',
+          startedAt: '2026-12-13T00:00:00Z',
+          endedAt: '2026-12-13T00:45:00Z',
+          durationSec: 2700,
+          totalVolumeKg: 500,
+          muscleGroupsJson: JSON.stringify(['Chest']),
+          isDuplicate: false,
+          rawJson: '{}',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+        {
+          id: 'w-frac-z',
+          externalId: 'w-frac-z',
+          startedAt: '2026-12-13T00:00:00.000Z',
+          endedAt: '2026-12-13T01:00:00.000Z',
+          durationSec: 3600,
+          totalVolumeKg: 600,
+          muscleGroupsJson: JSON.stringify(['Back']),
+          isDuplicate: false,
+          rawJson: '{}',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+        {
+          id: 'w-plus14',
+          externalId: 'w-plus14',
+          startedAt: '2026-12-19T23:00:00+14:00', // 2026-12-19T09:00:00Z (<= NOW)
+          endedAt: '2026-12-19T23:45:00+14:00',
+          durationSec: 2700,
+          totalVolumeKg: 700,
+          muscleGroupsJson: JSON.stringify(['Legs']),
+          isDuplicate: false,
+          rawJson: '{}',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ])
+      .run();
+
+    const recent = queryRecentTraining(db, { range: '7D', now: NOW });
+    const dash = queryDashboard(db, { range: '7D', now: NOW });
+    expect(recent.data.workoutCount).toBe(3);
+    expect(dash.overview.workoutsCount).toBe(3);
+    expect(recent.data.workouts.map((w) => w.id).sort()).toEqual([
+      'w-frac-z',
+      'w-no-frac-z',
+      'w-plus14',
+    ]);
+  });
+
+  it('prefers explicit 52w snapshot over workouts and ranks all 9 muscle groups before dashboard slices to 8', () => {
+    const { db } = openMemDb();
+    const nineGroups = [
+      { name: 'Chest', vol: 1000 },
+      { name: 'Back', vol: 900 },
+      { name: 'Legs', vol: 800 },
+      { name: 'Shoulders', vol: 700 },
+      { name: 'Biceps', vol: 600 },
+      { name: 'Triceps', vol: 500 },
+      { name: 'Abs', vol: 400 },
+      { name: 'Glutes', vol: 300 },
+      { name: 'Calves', vol: 50 }, // 5% -> neglected, ranked 9th (outside top 8)
+    ];
+
+    db.insert(workouts)
+      .values({
+        id: 'w-9groups',
+        externalId: 'w-9groups',
+        startedAt: '2026-12-18T10:00:00.000Z',
+        endedAt: '2026-12-18T11:00:00.000Z',
+        durationSec: 3600,
+        totalVolumeKg: 5250,
+        muscleGroupsJson: JSON.stringify(nineGroups.map((g) => g.name)),
+        isDuplicate: false,
+        rawJson: JSON.stringify({
+          units: { weight: 'kg' },
+          data: {
+            exercises: nineGroups.map((g) => ({
+              name: `${g.name} Press`,
+              muscle_group_name: g.name,
+              breakdowns: [{ reps: 1, weight_kg: g.vol }],
+            })),
+          },
+        }),
+        createdAt: NOW_ISO,
+        updatedAt: NOW_ISO,
+      })
+      .run();
+
+    db.insert(muscleBalanceSnapshots)
+      .values(
+        nineGroups.map((g) => ({
+          id: `snap-52w-${g.name.toLowerCase()}`,
+          windowKey: '52w',
+          muscleGroup: g.name,
+          volumeKg: g.vol * 10,
+          setsCount: 10,
+          percentage: Math.round((g.vol / 1000) * 100),
+          rawJson: '{}',
+          capturedAt: NOW_ISO,
+        })),
+      )
+      .run();
+
+    const explicit52w = queryMuscleBalance(db, { range: '7D', windowKey: '52w', now: NOW });
+    expect(explicit52w.data.source).toBe('snapshot-52w');
+    expect(explicit52w.data.windowKey).toBe('52w');
+    expect(explicit52w.data.muscles).toHaveLength(9);
+    expect(explicit52w.data.neglectedMuscles[0]?.muscleGroup).toBe('Calves');
+
+    const dash = queryDashboard(db, { range: '7D', now: NOW });
+    expect(dash.muscleLoad.source).toBe('workouts');
+    expect(dash.muscleLoad.items).toHaveLength(8);
+    expect(dash.muscleLoad.items.some((m) => m.muscleGroup === 'Calves')).toBe(false);
+    expect(dash.muscleLoad.neglected?.muscleGroup).toBe('Calves');
   });
 });
