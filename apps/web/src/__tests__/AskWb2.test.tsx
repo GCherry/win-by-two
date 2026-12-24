@@ -6,6 +6,7 @@ import { AppProviders, createTestQueryClient } from '../app/providers.js';
 import { AskWb2View } from '../features/ask-wb2/AskWb2View.js';
 import { AskWb2Drawer } from '../features/ask-wb2/components/AskWb2Drawer.js';
 import { AskWb2RightRailWidget } from '../features/ask-wb2/components/AskWb2RightRailWidget.js';
+import { DEFAULT_TEST_NOW_ISO, DEFAULT_TEST_NOW_MS } from '../test/setup.js';
 
 afterEach(() => {
   cleanup();
@@ -88,7 +89,7 @@ function createConversationFixtures() {
               source: 'fitbod',
               label: 'Fitbod MCP',
               state: 'connected',
-              lastSyncedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+              lastSyncedAt: new Date(DEFAULT_TEST_NOW_MS - 10 * 60 * 1000).toISOString(),
               detail: 'Synced',
             },
             {
@@ -130,7 +131,7 @@ function createConversationFixtures() {
     if (input === '/api/sync' && method === 'POST') {
       return new Response(
         JSON.stringify({
-          triggeredAt: new Date().toISOString(),
+          triggeredAt: DEFAULT_TEST_NOW_ISO,
           onlyStale: false,
           results: {},
         }),

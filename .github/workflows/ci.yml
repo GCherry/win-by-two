@@ -25,8 +25,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -56,8 +54,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -67,9 +63,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Build @wb2/core
-        run: pnpm --filter @wb2/core build
 
       - name: Run Vitest suite
         run: pnpm test
@@ -88,8 +81,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v7

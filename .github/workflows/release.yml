@@ -27,8 +27,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -41,10 +39,7 @@ jobs:
 
       - name: Run full verification suite
         run: |
-          pnpm lint
-          pnpm typecheck
-          pnpm build
-          pnpm test
+          pnpm verify
           pnpm audit --prod --audit-level=high
 
       - name: Resolve release version

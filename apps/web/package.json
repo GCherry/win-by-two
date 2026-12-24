@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "pretest:e2e": "pnpm --filter @wb2/core build",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -18,7 +19,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-is": "^19.1.0",
-    "recharts": "^3.0.0"
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@babel/core": "^8.1.8",
