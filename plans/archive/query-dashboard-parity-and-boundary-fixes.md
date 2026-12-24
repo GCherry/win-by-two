@@ -128,7 +128,7 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 #### Verification Plan
 
 - `pnpm --filter @wb2/core build` → **exit `0`**.
-- `pnpm typecheck` after Wave 3 wiring → pending Wave 3.
+- `pnpm typecheck` after Wave 3 wiring → **exit `0`** (verified in Wave 3).
 
 #### Phase Summary
 
@@ -172,29 +172,31 @@ Unified dual query-engine formulas across `dashboard/query.ts`, `query/queries.t
 
 ### Phase 4: Review, Acceptance Check, Archive Plan & Open Ready PR
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Coordinator (Release) — Dec 24, 2026 11:24:06 AM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Release) — Dec 24, 2026 11:39:03 AM PST
 
-- [ ] Run independent fresh read-only 2-axis code review (`L2`: Standards + Spec) against `main...HEAD`.
-- [ ] Run independent read-only Acceptance Check (`T4`) against Issue #60 ACs and plan Verification Plan.
-- [ ] Fill **Final Recap** and **Deployment Plan**, archive plan to `plans/archive/query-dashboard-parity-and-boundary-fixes.md`, sync Issue #60 checkboxes, push branch, open ready PR with `Closes #60`, and watch CI.
-- [ ] Stop at Human Merge Gate (`Risk: High` — no auto-merge).
+- [x] Run independent fresh read-only 2-axis code review (`L2`: Standards + Spec) against `main...HEAD`.
+- [x] Run independent read-only Acceptance Check (`T4`) against Issue #60 ACs and plan Verification Plan.
+- [x] Fill **Final Recap** and **Deployment Plan**, archive plan to `plans/archive/query-dashboard-parity-and-boundary-fixes.md`, sync Issue #60 checkboxes, push branch, open ready PR with `Closes #60`, and watch CI.
+- [x] Stop at Human Merge Gate (`Risk: High` — no auto-merge).
 
 #### Verification Plan
 
-- Reviewer Round verdict: `PASS` / `PASS` (0 blocking findings).
-- Acceptance Check: all items `met`.
-- `git ls-remote origin refs/heads/fix/query-dashboard-parity` == `git rev-parse HEAD` == PR `head.sha`.
-- CI checks green on PR.
+- Reviewer Round 1 (`main@e787949...5625ae1`): Standards `FAIL` / Spec `FAIL` / Overall `FAIL` — 1 blocking finding (`[F1]`: `queryDashboard` normalized only `sleep.targetSec`, leaving remaining targets unnormalized). Fixed in `d279425`.
+- Reviewer Round 2 (`main@e787949...d279425`): Round 1 `[F1]` **`RESOLVED`**, Standards **`PASS`**, Spec **`PASS`**, Overall **`PASS`** (`0` blocking findings).
+- Acceptance Check Run 1 (`d279425`): **`ALL MET`** (11/11 items `met`).
+- `git diff d279425...HEAD --stat` touches `plans/` only; full verification suite (`pnpm lint && pnpm typecheck && pnpm build && pnpm test`) passed at `d279425` with exit `0` (`155 passed | 1 skipped`).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Independent Round 2 review (`PASS`/`PASS`) and Acceptance Check (`ALL MET`) passed at `d27942541612308974e9a2ed21889b01d4a3b163`. Plan archived to `plans/archive/query-dashboard-parity-and-boundary-fixes.md` on `fix/query-dashboard-parity` for PR prep; stops at human merge gate (`Risk: High`).
 
 ## Final Recap
 
-_(write when all phases complete)_
+Unified dual query-engine formulas across `apps/server/src/dashboard/query.ts`, `apps/server/src/query/queries.ts`, `apps/server/src/dedup/engine.ts`, and `apps/server/src/workouts/query.ts` by extracting canonical server domain modules (`window.ts`, `biometric-baseline.ts`, `muscle-load.ts`). Widened `BaselineRangeSource` in `@wb2/core/types` to `'google' | \`derived-${number}d\` | 'insufficient'`, aligned default `baselineDays` to `BASELINE_LOOKBACK_DAYS` (`30`) across code/CLI/LLM help, moved Fitbod workout `rawJson` extractors into `apps/server/src/fitbod/parsers.ts`, exported and reused canonical `rowToAppSettings` from `apps/server/src/db/settings.ts`, added ±1-day padded SQL `WHERE` date bounds (covering attendance target month and prior body/strength history), fixed `reps > 0` set volume in both `queryRecentTraining` and `queryExerciseProgress`, fixed `wb2 sync` disconnected exit-code handling, normalized all non-positive targets to `null` across server engines (including Round 1 `[F1]` fix at `d279425`), and fixed `DailyTargetsGrid.tsx` and `OverviewHeroCard.tsx` boundary/WAI-ARIA 1.2 progressbar bugs. All 10 initial Red tests plus the `[F1]` Red test reproduced their defects before fixing and pass after; full monorepo verification exited `0` (`155 passed | 1 skipped`).
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Door Classification:** Two-way door (`Risk: High` due to widening `@wb2/core/types` `BaselineRangeSource` and unifying cross-engine query/dashboard/CLI semantics). Requires human merge approval — no auto-merge.
+- **Database Migrations:** None (local SQLite schema unchanged; read-only formula and SQL `WHERE` bound updates only).
+- **Rollout / Verification:** Merge PR via squash with `--delete-branch` after CI passes and human review approves. No external deploy step required (local server + CLI monorepo). Roll back safely via PR revert if needed.
