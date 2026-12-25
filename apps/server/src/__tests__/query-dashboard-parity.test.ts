@@ -476,6 +476,7 @@ describe('query-engine vs dashboard formula parity & architectural contracts', (
   it('delegates Fitbod rawJson parsing to fitbod/parsers.ts and reuses canonical rowToAppSettings', () => {
     const dashboardSrc = fs.readFileSync(path.join(SRC_ROOT, 'dashboard/query.ts'), 'utf8');
     const freshnessSrc = fs.readFileSync(path.join(SRC_ROOT, 'query/freshness.ts'), 'utf8');
+    const workoutsDetailSrc = fs.readFileSync(path.join(SRC_ROOT, 'workouts/detail.ts'), 'utf8');
     const workoutsQuerySrc = fs.readFileSync(path.join(SRC_ROOT, 'workouts/query.ts'), 'utf8');
 
     expect(dashboardSrc).not.toMatch(/\bconst LB_TO_KG\b/);
@@ -484,12 +485,13 @@ describe('query-engine vs dashboard formula parity & architectural contracts', (
     expect(freshnessSrc).toMatch(/import\s*\{[^}]*\browToAppSettings\b[^}]*\}\s*from\s*'\.\.\/db\/settings\.js'/);
     expect(freshnessSrc).not.toMatch(/\btargetWorkoutsPerWeek\b/);
 
-    expect(workoutsQuerySrc).toMatch(
+    expect(workoutsDetailSrc).toMatch(
       /import\s*\{[^}]*\bextractExerciseMuscleGroupsFromWorkoutRawJson\b[^}]*\}\s*from\s*'\.\.\/fitbod\/parsers\.js'/,
     );
-    expect(workoutsQuerySrc).toMatch(
+    expect(workoutsDetailSrc).toMatch(
       /import\s*\{[^}]*\bcomputeSetVolumeKg\b[^}]*\}\s*from\s*'\.\.\/domain\/muscle-load\.js'/,
     );
+    expect(workoutsDetailSrc).not.toMatch(/\bfunction extractMuscleGroupsFromWorkoutRaw\b/);
     expect(workoutsQuerySrc).not.toMatch(/\bfunction extractMuscleGroupsFromWorkoutRaw\b/);
   });
 

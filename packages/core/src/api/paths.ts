@@ -1,0 +1,86 @@
+import type { DataSourceId, FeedSourceFilter, TimeRange } from '../types/index.js';
+
+export interface DashboardQueryParams {
+  range?: TimeRange;
+  month?: string;
+}
+
+export interface UnifiedFeedParams {
+  range?: TimeRange;
+  source?: FeedSourceFilter;
+  includeDuplicates?: boolean;
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
+export interface PersonalRecordsParams {
+  range?: TimeRange;
+  exercise?: string;
+  limit?: number;
+}
+
+export interface BiometricsQueryParams {
+  range?: TimeRange;
+}
+
+export function authRouteSegment(source: DataSourceId): string {
+  return source === 'google-health' ? 'google' : source;
+}
+
+export function buildDashboardPath(params?: DashboardQueryParams): string {
+  const parts: string[] = [];
+  if (params?.range) {
+    parts.push(`range=${encodeURIComponent(params.range)}`);
+  }
+  if (params?.month) {
+    parts.push(`month=${encodeURIComponent(params.month)}`);
+  }
+  return parts.length > 0 ? `/api/dashboard?${parts.join('&')}` : '/api/dashboard';
+}
+
+export function buildUnifiedFeedPath(params?: UnifiedFeedParams): string {
+  const parts: string[] = [];
+  if (params?.range) {
+    parts.push(`range=${encodeURIComponent(params.range)}`);
+  }
+  if (params?.source) {
+    parts.push(`source=${encodeURIComponent(params.source)}`);
+  }
+  if (params?.includeDuplicates) {
+    parts.push('includeDuplicates=true');
+  }
+  if (params?.from) {
+    parts.push(`from=${encodeURIComponent(params.from)}`);
+  }
+  if (params?.to) {
+    parts.push(`to=${encodeURIComponent(params.to)}`);
+  }
+  if (params?.limit !== undefined) {
+    parts.push(`limit=${encodeURIComponent(String(params.limit))}`);
+  }
+  return parts.length > 0
+    ? `/api/workouts-activities?${parts.join('&')}`
+    : '/api/workouts-activities';
+}
+
+export function buildPersonalRecordsPath(params?: PersonalRecordsParams): string {
+  const parts: string[] = [];
+  if (params?.range) {
+    parts.push(`range=${encodeURIComponent(params.range)}`);
+  }
+  if (params?.exercise) {
+    parts.push(`exercise=${encodeURIComponent(params.exercise)}`);
+  }
+  if (params?.limit !== undefined) {
+    parts.push(`limit=${encodeURIComponent(String(params.limit))}`);
+  }
+  return parts.length > 0 ? `/api/personal-records?${parts.join('&')}` : '/api/personal-records';
+}
+
+export function buildBiometricsPath(params?: BiometricsQueryParams): string {
+  if (params?.range) {
+    return `/api/biometrics?range=${encodeURIComponent(params.range)}`;
+  }
+  return '/api/biometrics';
+}
