@@ -881,6 +881,123 @@ describe('CI, Dependabot policy, and workflow hygiene (#64)', () => {
       ].join('\n'),
     });
     expect(getCheck(validateRepo(bothProdDevMajor), 'dependabot-config').status).toBe('pass');
+
+    const quotedPatchOnly = createCleanFixture();
+    writeFiles(quotedPatchOnly, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '    groups:',
+        '      "my-group":',
+        '        patterns: ["lodash"]',
+        '        update-types: ["patch"]',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    expect(getCheck(validateRepo(quotedPatchOnly), 'dependabot-config').status).toBe('fail');
+
+    const excludedAll = createCleanFixture();
+    writeFiles(excludedAll, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '    groups:',
+        '      major-dependencies:',
+        '        patterns: ["*"]',
+        '        exclude-patterns: ["*"]',
+        '        update-types: ["major"]',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    expect(getCheck(validateRepo(excludedAll), 'dependabot-config').status).toBe('fail');
+
+    const securityOnlyMajor = createCleanFixture();
+    writeFiles(securityOnlyMajor, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '    groups:',
+        '      major-dependencies:',
+        '        applies-to: "security-updates"',
+        '        patterns: ["*"]',
+        '        update-types: ["major"]',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    expect(getCheck(validateRepo(securityOnlyMajor), 'dependabot-config').status).toBe('fail');
+
+    const emptyDepTypeAndQuotedInt = createCleanFixture();
+    writeFiles(emptyDepTypeAndQuotedInt, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: "7"',
+        '    groups:',
+        '      major-dependencies:',
+        '        dependency-type: ""',
+        '        patterns: ["*"]',
+        '        update-types: ["major"]',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    const edgeCheck = getCheck(validateRepo(emptyDepTypeAndQuotedInt), 'dependabot-config');
+    expect(edgeCheck.status).toBe('fail');
+    expect(edgeCheck.errors.join('\n')).toContain('default-days');
+    expect(edgeCheck.errors.join('\n')).toContain('major');
+
+    const validQuotedGroup = createCleanFixture();
+    writeFiles(validQuotedGroup, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '    groups:',
+        '      "major-dependencies":',
+        '        applies-to: "version-updates"',
+        '        patterns: ["*"]',
+        '        update-types: ["major"]',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    expect(getCheck(validateRepo(validQuotedGroup), 'dependabot-config').status).toBe('pass');
   });
 
   it('supports --only <check-id> and fails closed on missing or unknown IDs', () => {
@@ -933,6 +1050,7 @@ describe('CI, Dependabot policy, and workflow hygiene (#64)', () => {
       path.join(REPO_ROOT, '.github/workflows/cleanup-dependabot-branch.yml'),
       'utf8',
     );
+    expect(cleanupWf).toContain('pull_request_target:');
     expect(cleanupWf).toContain('permissions: {}');
     expect(cleanupWf).toContain('github.event.pull_request.merged == false');
     expect(cleanupWf).toContain('github.event.pull_request.head.repo.full_name == github.repository');
@@ -967,6 +1085,7 @@ describe('CI, Dependabot policy, and workflow hygiene (#64)', () => {
     expect(gitleaks).toContain('useDefault = true');
     expect(gitleaks).toContain('wb2-google-client-secret-json');
     expect(gitleaks).toContain('wb2-committed-dotenv-secret');
+    expect(gitleaks).toContain('[ \\t]*=[ \\t]*');
   });
 
   it('classifies docs-only PRs and fails closed on code, config, renames, non-PR events, and diff bounds', () => {

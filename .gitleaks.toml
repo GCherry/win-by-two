@@ -14,7 +14,7 @@ keywords = ["client_secret"]
 id = "wb2-committed-dotenv-secret"
 description = "Committed .env file containing a populated OAuth or LLM API secret"
 path = '''(^|/)\.env$'''
-regex = '''(?m)^(?:GOOGLE_CLIENT_SECRET|GEMINI_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENAI_COMPATIBLE_API_KEY)\s*=\s*[^\s#]+'''
+regex = '''(?m)^(?:GOOGLE_CLIENT_SECRET|GEMINI_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENAI_COMPATIBLE_API_KEY)[ \t]*=[ \t]*[^\s#]+'''
 keywords = [
   "GOOGLE_CLIENT_SECRET",
   "GEMINI_API_KEY",

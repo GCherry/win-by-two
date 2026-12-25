@@ -761,6 +761,64 @@ function parseYamlFlowSequence(raw) {
   return items;
 }
 
+function parseYamlMappingLine(content) {
+  let key;
+  let rest;
+  if (content.startsWith('"')) {
+    let i = 1;
+    while (i < content.length) {
+      if (content[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (content[i] === '"') {
+        break;
+      }
+      i += 1;
+    }
+    if (i >= content.length || content[i] !== '"') {
+      return null;
+    }
+    const afterQuote = content.slice(i + 1);
+    const colonMatch = /^\s*:\s*(.*)$/.exec(afterQuote);
+    if (!colonMatch) {
+      return null;
+    }
+    key = unquoteYamlScalar(content.slice(0, i + 1));
+    rest = colonMatch[1];
+  } else if (content.startsWith("'")) {
+    let i = 1;
+    while (i < content.length) {
+      if (content[i] === "'") {
+        if (content[i + 1] === "'") {
+          i += 2;
+          continue;
+        }
+        break;
+      }
+      i += 1;
+    }
+    if (i >= content.length || content[i] !== "'") {
+      return null;
+    }
+    const afterQuote = content.slice(i + 1);
+    const colonMatch = /^\s*:\s*(.*)$/.exec(afterQuote);
+    if (!colonMatch) {
+      return null;
+    }
+    key = unquoteYamlScalar(content.slice(0, i + 1));
+    rest = colonMatch[1];
+  } else {
+    const match = /^([A-Za-z0-9_.*@/-]+)\s*:\s*(.*)$/.exec(content);
+    if (!match) {
+      return null;
+    }
+    key = match[1];
+    rest = match[2];
+  }
+  return { key, rest };
+}
+
 function parsePositiveInt(raw) {
   if (typeof raw !== 'string') {
     return null;
@@ -790,6 +848,7 @@ function parseDependabotYaml(text) {
 
   let version = null;
   const updates = [];
+  const parseErrors = [];
   let inUpdates = false;
   let updatesIndent = -1;
   let currentEntry = null;
@@ -803,12 +862,20 @@ function parseDependabotYaml(text) {
   let activeGroupListIndent = -1;
 
   const ensureGroup = (name) => {
-    const group = { name, dependencyType: null, patterns: undefined, updateTypes: undefined };
+    const group = {
+      name,
+      hasDependencyType: false,
+      dependencyType: null,
+      appliesTo: undefined,
+      patterns: undefined,
+      excludePatterns: undefined,
+      updateTypes: undefined,
+    };
     currentEntry.groups[name] = group;
     return group;
   };
 
-  for (const { indent, content } of lines) {
+  for (const { lineNo, indent, content } of lines) {
     if (indent === 0) {
       activeSection = null;
       currentGroup = null;
@@ -863,7 +930,7 @@ function parseDependabotYaml(text) {
         }
       }
 
-      // Block sequence item for patterns or update-types inside a group.
+      // Block sequence item for patterns, exclude-patterns, or update-types inside a group.
       if (activeSection === 'groups' && currentGroup && activeGroupListKey && indent >= groupFieldIndent) {
         const itemRaw = content.slice(1).trim();
         const itemVal = unquoteYamlScalar(itemRaw);
@@ -890,7 +957,10 @@ function parseDependabotYaml(text) {
     if (activeSection === 'cooldown' && indent > sectionIndent) {
       const match = YAML_KEY_RE.exec(content);
       if (match) {
-        currentEntry.cooldown[match[1]] = unquoteYamlScalar(match[2]);
+        // Keep raw trimmed scalar so quoted numbers like "7" fail integer validation.
+        currentEntry.cooldown[match[1]] = match[2].trim();
+      } else {
+        parseErrors.push(`line ${lineNo}: unparseable cooldown entry "${content}"`);
       }
       continue;
     }
@@ -904,13 +974,18 @@ function parseDependabotYaml(text) {
         groupFieldIndent = -1;
         activeGroupListKey = null;
       }
-      const match = YAML_KEY_RE.exec(content);
+      const match = parseYamlMappingLine(content);
       if (!match) {
+        parseErrors.push(`line ${lineNo}: unparseable groups entry "${content}"`);
         continue;
       }
-      const key = match[1];
-      const rawVal = match[2].trim();
+      const key = match.key;
+      const rawVal = match.rest.trim();
       if (!currentGroup) {
+        if (!key) {
+          parseErrors.push(`line ${lineNo}: empty group name in groups:`);
+          continue;
+        }
         groupIndent = indent;
         groupFieldIndent = -1;
         currentGroup = ensureGroup(key);
@@ -920,10 +995,19 @@ function parseDependabotYaml(text) {
         groupFieldIndent = indent;
       }
       if (key === 'dependency-type') {
+        currentGroup.hasDependencyType = true;
         currentGroup.dependencyType = unquoteYamlScalar(rawVal);
         activeGroupListKey = null;
-      } else if (key === 'patterns' || key === 'update-types') {
-        const targetKey = key === 'patterns' ? 'patterns' : 'updateTypes';
+      } else if (key === 'applies-to') {
+        currentGroup.appliesTo = unquoteYamlScalar(rawVal);
+        activeGroupListKey = null;
+      } else if (key === 'patterns' || key === 'exclude-patterns' || key === 'update-types') {
+        const targetKey =
+          key === 'patterns'
+            ? 'patterns'
+            : key === 'exclude-patterns'
+              ? 'excludePatterns'
+              : 'updateTypes';
         if (!rawVal) {
           currentGroup[targetKey] = [];
           activeGroupListKey = targetKey;
@@ -961,15 +1045,20 @@ function parseDependabotYaml(text) {
     }
   }
 
-  return { version, updates };
+  return { version, updates, parseErrors };
 }
 
 function groupCoversAllPatterns(group) {
-  return group.patterns === undefined || group.patterns.includes('*');
+  const includesAll = group.patterns === undefined || group.patterns.includes('*');
+  const hasExclusions = Array.isArray(group.excludePatterns) && group.excludePatterns.length > 0;
+  return includesAll && !hasExclusions;
 }
 
-function groupCoversMajorUpdates(group) {
-  return group.updateTypes === undefined || group.updateTypes.includes('major');
+function groupCoversMajorVersionUpdates(group) {
+  const appliesToVersionUpdates =
+    group.appliesTo === undefined || group.appliesTo === 'version-updates';
+  const coversMajor = group.updateTypes === undefined || group.updateTypes.includes('major');
+  return appliesToVersionUpdates && coversMajor;
 }
 
 export function checkDependabotConfig(rootDir) {
@@ -988,6 +1077,9 @@ export function checkDependabotConfig(rootDir) {
   }
 
   const parsed = parseDependabotYaml(text);
+  for (const parseError of parsed.parseErrors) {
+    errors.push(`${relPath}: ${parseError}`);
+  }
   if (parsed.version !== '2') {
     errors.push(`${relPath}: must declare version: 2 (found ${parsed.version ?? 'none'})`);
   }
@@ -1033,24 +1125,24 @@ export function checkDependabotConfig(rootDir) {
       }
 
       const hasCatchAllMajor = groups.some(
-        (g) => !g.dependencyType && groupCoversAllPatterns(g) && groupCoversMajorUpdates(g),
+        (g) => !g.hasDependencyType && groupCoversAllPatterns(g) && groupCoversMajorVersionUpdates(g),
       );
       const hasProdMajor = groups.some(
         (g) =>
           g.dependencyType === 'production' &&
           groupCoversAllPatterns(g) &&
-          groupCoversMajorUpdates(g),
+          groupCoversMajorVersionUpdates(g),
       );
       const hasDevMajor = groups.some(
         (g) =>
           g.dependencyType === 'development' &&
           groupCoversAllPatterns(g) &&
-          groupCoversMajorUpdates(g),
+          groupCoversMajorVersionUpdates(g),
       );
 
       if (!hasCatchAllMajor && !(hasProdMajor && hasDevMajor)) {
         errors.push(
-          `${relPath}: ecosystem "npm" groups must cover "major" updates for all dependencies (either an unrestricted group or both production and development groups)`,
+          `${relPath}: ecosystem "npm" groups must cover "major" version updates for all dependencies (unrestricted or both production and development, with no exclude-patterns and applies-to unset or "version-updates")`,
         );
       }
     }
