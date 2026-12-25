@@ -8,15 +8,15 @@ Adopt Tier 2 property-based testing with `fast-check` inside the existing Vitest
 
 The plan file is the source of truth — a chat summary is not a handoff. Last step of every agent, including subagents: mark checkboxes `- [x]`; set phase status; write **Phase Summary**; record **Verification Plan** results. When all phases are done, fill **Final Recap** and **Deployment Plan**, then archive this file per the real-work skill (Section 3).
 
-**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read [`AGENTS.md`](../AGENTS.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md), and [`docs/agents/project-profile.md`](../docs/agents/project-profile.md) before building or testing.
+**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read [`AGENTS.md`](../../AGENTS.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md), and [`docs/agents/project-profile.md`](../../docs/agents/project-profile.md) before building or testing.
 
-**Branch:** `test/pbt-fast-check` off `main@ea5705a`.
+**Branch:** `test/pbt-fast-check` off `main@ea5705a` (synced with `origin/main@59e8ff7` before PR).
 
 **Issue:** [#69](https://github.com/GCherry/win-by-two/issues/69) (paired candidate: [#73](https://github.com/GCherry/win-by-two/issues/73)).
 
-**Risk Tier:** `High` (Wave 1+ adds `fast-check` and updates `pnpm-lock.yaml` per [`docs/agents/project-profile.md`](../docs/agents/project-profile.md); Wave 0 planning is `Low`).
+**Risk Tier:** `High` (Wave 1+ adds `fast-check` and updates `pnpm-lock.yaml` per [`docs/agents/project-profile.md`](../../docs/agents/project-profile.md); Wave 0 planning is `Low`).
 
-**Domain docs:** [`docs/agents/domain.md`](../docs/agents/domain.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md) (§4 Domain formulas, units, validation, and determinism; §6 testing invariants). No `GLOSSARY.md` or `docs/adr/` yet (tracked by `#67`).
+**Domain docs:** [`docs/agents/domain.md`](../../docs/agents/domain.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md) (§4 Domain formulas, units, validation, and determinism; §6 testing invariants). No `GLOSSARY.md` or `docs/adr/` yet (tracked by `#67`).
 
 **Related skills:** `real-work`, `triage`, `tdd`, `code-review`, `coordinator`.
 
@@ -217,35 +217,50 @@ Implemented all 4 `*.pbt.test.ts` suites (`21` deterministic property tests acro
 
 ### Phase 3: Full Gate, Review, Acceptance Check & Draft/Ready PR
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Coordinator (Engineering) — Dec 25, 2026 10:25:18 AM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Release) — Dec 25, 2026 10:31:26 AM PST
 
 - [x] Run full `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`) and record exact exit codes, test counts, and measured PBT overhead (`393ms`, `< 2s`).
 - [x] Run `guard.py --check-probes` and confirm `0` debug probes and clean diff scoped strictly to approved files (`git diff main -- apps/server/src/shared/oauth-common.ts` empty).
-- [ ] Complete read-only two-axis `Reviewer` pass (`L2`, Standards + Spec) and resolve any blocking findings.
-- [ ] Complete read-only `Planner` `Acceptance Check` (`T4`) grading every phase checkbox and verification item.
-- [ ] Fill `## Final Recap` and `## Deployment Plan`, archive `plans/pbt-fast-check.md` → `plans/archive/pbt-fast-check.md` in `Release` (`pre-merge`), update `plans/README.md` + `plans/archive/README.md`, and open PR (`Closes #69`, `Closes #73`) stopping at human merge gate (`Auto-Merge: off`).
+- [x] Complete read-only two-axis `Reviewer` pass (`L2`, Standards + Spec) and resolve any blocking findings.
+- [x] Complete read-only `Planner` `Acceptance Check` (`T4`) grading every phase checkbox and verification item.
+- [x] Fill `## Final Recap` and `## Deployment Plan`, archive `plans/pbt-fast-check.md` → `plans/archive/pbt-fast-check.md` in `Release` (`pre-merge`), update `plans/README.md` + `plans/archive/README.md`, and open PR (`Closes #69`, `Closes #73`) stopping at human merge gate (`Auto-Merge: off`).
 
 #### Verification Plan
 
-- `pnpm verify` → **exit `0`**:
+- `pnpm verify` on `df76114` → **exit `0`**:
   - `eslint .`: `0 errors, 12 warnings` (all pre-existing `max-lines` > 500 warnings).
   - `pnpm -r typecheck`: exit `0`.
   - `pnpm build`: exit `0`.
   - `pnpm test`: `@wb2/core` `2 passed (2)` files / `28 passed (28)` tests (`core.pbt.test.ts` `90ms`); `@wb2/web` `5 passed (5)` files / `36 passed (36)` tests; `@wb2/server` `29 passed | 2 skipped (31)` files / `172 passed | 2 skipped (174)` tests (`dedup.pbt.test.ts` `112ms`, `parsers.pbt.test.ts` `90ms`, `security-guards.pbt.test.ts` `101ms`); total **`236 passed | 2 skipped (238)`** (`google.live.test.ts` and `fitbod.live.test.ts` skipped as opt-in).
   - `pnpm validate:repo`: exit `0` (7 `[PASS]`, 1 `[SKIP]` — `GLOSSARY.md` absent; 35 Markdown files checked, 0 broken relative links).
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --root /home/antigravity/GCherry/win-by-two --check-probes` → **exit `0`** (`[PASS] Zero [DEBUG-...] probes detected.`).
-- `git diff main -- apps/server/src/shared/oauth-common.ts | wc -l` → **`0`**.
-- `Reviewer` Standards + Spec verdicts, `Planner` `Acceptance Check`, and PR CI status → pending.
+- `git diff ea5705a..df76114 -- apps/server/src/shared/oauth-common.ts | wc -l` → **`0`**.
+- `Reviewer` (`L2`, Round 1, `df76114`): **Standards `clean`**, **Spec `clean`**, `0` blocking findings.
+- `Planner` `Acceptance Check` (`T4`, Run 1, `df76114`): **`all met`** (`0` gaps across Waves 0–2, Wave 3 Engineering items, `#69`, and `#73`).
+- Base sync: merged `origin/main@59e8ff7` (`#71` PR `#86` and README sync PR `#87`) cleanly with zero conflicts; post-archival `pnpm verify` + `guard.py --role release` + PR CI verified in Release `pre-merge`.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed `pnpm verify`, debug-probe scan, read-only two-axis `Reviewer` (`clean`/`clean`, Round 1), read-only `Planner` `Acceptance Check` (`all met`, Run 1), clean base sync with `origin/main@59e8ff7`, plan archival to `plans/archive/pbt-fast-check.md`, and PR preparation (`Closes #69`, `Closes #73`; stopped at human merge gate with `Auto-Merge: off`).
 
 ## Final Recap
 
-_(write when all phases complete)_
+Adopted Tier 2 property-based testing with `fast-check` (`^5.0.1`) across all 5 pure-logic clusters (`#69`) and resolved all 6 numeric/date/volume bugs tracked in `#73` plus adjacent parser/pace overflow guards discovered during Wave 0 audit:
+
+1. **Dependencies & Lockfile (`Q2`):** Added `fast-check: ^5.0.1` to `devDependencies` in both `packages/core/package.json` and `apps/server/package.json` (`pnpm-lock.yaml` updated; zero runtime imports in `@wb2/core`).
+2. **Pure Test Seams (`Q3`):** Extracted the DB-free deduplication kernel into `apps/server/src/dedup/core.ts` (zero Drizzle/SQLite imports; re-exported the 7 public/test symbols from `apps/server/src/dedup/engine.ts`, while internal helpers `compareUtf16`, `compareDefaultPrimary`, and `UnionFind` export from `core.ts`) and exported `isAllowedLoopbackOrigin` from `apps/server/src/app.ts`. Kept `apps/server/src/shared/oauth-common.ts` untouched during Engineering (`G1`), merging `#71` (`bc84430`) cleanly at Release base sync.
+3. **Bug Fixes (`Q1`, `#73`, `G3` — Red → Green):**
+   - `packages/core/src/domain/index.ts`: guarded `scaleWeeklyTarget` (non-finite / `<= 0` `windowDays` and scaling overflow), `computePercentileRange` / `interpolateSorted` (non-finite rejection, `[0, 1]` clamping, inverted-bound ordering, overflow-safe blending & rounding), and `shiftMonthIso` (non-finite `deltaMonths`, pure integer arithmetic bounded to `0000..9999`).
+   - `packages/core/src/format/index.ts`: guarded `formatPace` against non-finite `rawSec`/`totalSec` overflow.
+   - `apps/server/src/google/parsers.ts`: added `isValidCalendarDate` + `roundFinite`, fixed `extractIsoTimestamp` to return `null` on unparseable strings (eliminating `durationSec: NaN`), rejected negative/non-finite durations in `parseDurationSec`, and clamped computed & explicit sleep efficiency to `[0, 100]`.
+   - `apps/server/src/fitbod/parsers.ts`: ignored negative `weightKg` and guarded finite accumulation in `parseFitbodWorkoutDetails`, guarded `roundTo` and `extractDurationSec` against overflow, and added `safeAddSecondsIso` to avoid `RangeError: Invalid time value`.
+4. **Tier 2 Property-Based Test Suites (`G2`, `G4`, `G5` — `21` tests in `393ms`):**
+   - `packages/core/src/__tests__/core.pbt.test.ts` (8 tests, pure ES2022 constants, Clusters 2 & 3; sleep round-trip tolerance `<= 180s` / `0.05h`, stricter than `0.1h`).
+   - `apps/server/src/__tests__/dedup.pbt.test.ts` (3 tests, Cluster 1).
+   - `apps/server/src/__tests__/parsers.pbt.test.ts` (5 tests, Cluster 4 across all 10 Fitbod and 5 Google exported parsers plus structured adversarial shapes).
+   - `apps/server/src/__tests__/security-guards.pbt.test.ts` (5 tests, Cluster 5; excludes `[::1]` per `G1`).
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+Local single-user app; dev-only `fast-check` dependency (`pnpm install --frozen-lockfile` in CI), zero database migrations, zero workflow changes, and zero manual deployment steps required. Merging via PR (`Auto-Merge: off`) closes `#69` and `#73` cleanly.
