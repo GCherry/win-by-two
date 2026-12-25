@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   listRepoFiles,
+  readRegularFileSafe,
   scanRepoForDebugProbes,
   SHELL_TOOLS,
   WRITE_TOOLS,
@@ -144,7 +145,13 @@ function checkArchivedPlans(rootDir) {
 
       let isComplete = false;
       for (const { lineNo, text: line } of visibleLines) {
-        const cleaned = line.replace(HTML_COMMENT_RE, '').trim();
+        let stripped = line;
+        let prev;
+        do {
+          prev = stripped;
+          stripped = stripped.replace(HTML_COMMENT_RE, '');
+        } while (stripped !== prev);
+        const cleaned = stripped.trim();
         const statusMatch = STATUS_LINE_RE.exec(cleaned);
         if (statusMatch) {
           const statusValue = statusMatch[1].trim();
@@ -388,26 +395,24 @@ function checkMarkdownLinks(rootDir) {
 
   for (const relPath of mdFiles) {
     const absPath = path.join(rootDir, relPath);
-    let stats;
-    try {
-      stats = lstatSync(absPath);
-    } catch {
-      continue;
-    }
-    if (stats.isSymbolicLink()) {
+    const fileResult = readRegularFileSafe(absPath, realRoot);
+    if (fileResult.status === 'symlink') {
       errors.push(`${relPath}: symlink Markdown file rejected (refusing to follow symlinks)`);
       continue;
     }
-    if (!stats.isFile()) {
+    if (fileResult.status === 'outside') {
+      errors.push(`${relPath}: Markdown file resolves outside repository root`);
       continue;
     }
-    const text = readFileSync(absPath, 'utf8');
-    for (const { lineNo, raw, relTarget } of extractRelativeMarkdownTargets(text)) {
+    if (fileResult.status !== 'ok') {
+      continue;
+    }
+    for (const { lineNo, raw, relTarget } of extractRelativeMarkdownTargets(fileResult.text)) {
       let decoded = relTarget;
       try {
         decoded = decodeURIComponent(relTarget);
       } catch {
-        // Keep raw target if percent-encoding is malformed; existsSync will fail if missing.
+        // Keep raw target if percent-encoding is malformed; lstatSync will fail if missing.
       }
       const resolved = path.resolve(path.dirname(absPath), decoded);
       if (resolved !== resolvedRoot && !resolved.startsWith(`${resolvedRoot}${path.sep}`)) {

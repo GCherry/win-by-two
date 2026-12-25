@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -263,6 +272,34 @@ export function listRepoFiles(rootDir) {
   return listFilesViaWalk(rootDir).sort();
 }
 
+export function readRegularFileSafe(absPath, realRoot) {
+  let fd;
+  try {
+    fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'ELOOP') {
+      return { status: 'symlink' };
+    }
+    return { status: 'skip' };
+  }
+
+  try {
+    const fdStats = fstatSync(fd);
+    if (!fdStats.isFile()) {
+      return { status: 'skip' };
+    }
+    const realFile = realpathSync(absPath);
+    if (realFile !== realRoot && !realFile.startsWith(`${realRoot}${path.sep}`)) {
+      return { status: 'outside' };
+    }
+    return { status: 'ok', text: readFileSync(fd, 'utf8') };
+  } catch {
+    return { status: 'skip' };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function scanRepoForDebugProbes(rootDir) {
   const hits = [];
   const resolvedRoot = path.resolve(rootDir);
@@ -279,36 +316,19 @@ export function scanRepoForDebugProbes(rootDir) {
       continue;
     }
     const absPath = path.join(rootDir, relPath);
-    let stats;
-    try {
-      stats = lstatSync(absPath);
-    } catch {
-      continue;
-    }
-    if (stats.isSymbolicLink()) {
+    const result = readRegularFileSafe(absPath, realRoot);
+    if (result.status === 'symlink') {
       hits.push(`${relPath}: symlink target rejected (refusing to follow symlinks in probe scan)`);
       continue;
     }
-    if (!stats.isFile()) {
-      continue;
-    }
-    let realFile;
-    try {
-      realFile = realpathSync(absPath);
-    } catch {
-      continue;
-    }
-    if (realFile !== realRoot && !realFile.startsWith(`${realRoot}${path.sep}`)) {
+    if (result.status === 'outside') {
       hits.push(`${relPath}: path resolves outside repository root (refusing to read)`);
       continue;
     }
-    let text;
-    try {
-      text = readFileSync(absPath, 'utf8');
-    } catch {
+    if (result.status !== 'ok') {
       continue;
     }
-    hits.push(...findDebugProbesInText(text, relPath));
+    hits.push(...findDebugProbesInText(result.text, relPath));
   }
   return hits;
 }
