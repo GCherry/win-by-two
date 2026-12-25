@@ -160,6 +160,7 @@ export async function createFitbodMcpClient(
       currentAccessToken = await getValidFitbodAccessToken(db, config, {
         fetchFn: baseFetch,
         now: deps?.now,
+        sleep,
         forceRefresh: true,
         staleAccessToken: usedToken,
       });
@@ -212,6 +213,7 @@ export async function createFitbodMcpClient(
             currentAccessToken = await getValidFitbodAccessToken(db, config, {
               fetchFn: baseFetch,
               now: deps?.now,
+              sleep,
             });
             return client.listTools(cursor ? { cursor } : undefined);
           },
@@ -240,6 +242,7 @@ export async function createFitbodMcpClient(
           currentAccessToken = await getValidFitbodAccessToken(db, config, {
             fetchFn: baseFetch,
             now: deps?.now,
+            sleep,
           });
           const result = await client.callTool({
             name,

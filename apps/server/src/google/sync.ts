@@ -160,6 +160,7 @@ async function runGoogleHealthSync(
     const accessToken = await getValidGoogleAccessToken(db, config, {
       fetchFn: deps?.fetchFn,
       now: () => nowDate,
+      sleep: deps?.sleep,
     });
 
     const client = new GoogleHealthClient({

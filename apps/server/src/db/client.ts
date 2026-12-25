@@ -67,6 +67,7 @@ export function createDb(explicitPath?: string): Wb2DbHandle {
   const sqlite = new Database(dbPath);
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
+  sqlite.pragma('busy_timeout = 5000');
 
   const db = drizzle(sqlite, { schema });
   try {

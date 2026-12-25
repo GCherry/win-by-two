@@ -1,4 +1,5 @@
 import type { SyncErrorCode } from '@wb2/core/types';
+import { OAuthRefreshLockTimeoutError } from '../db/oauth.js';
 
 export const MAX_RETRY_AFTER_MS = 60_000;
 
@@ -45,8 +46,12 @@ export class FitbodSyncError extends Error {
     retryable: boolean;
     requiresReconnect: boolean;
     retryAfterMs?: number;
+    cause?: unknown;
   }) {
-    super(options.message ?? options.userMessage);
+    super(
+      options.message ?? options.userMessage,
+      options.cause !== undefined ? { cause: options.cause } : undefined,
+    );
     this.name = 'FitbodSyncError';
     this.code = options.code;
     this.userMessage = options.userMessage;
@@ -127,6 +132,17 @@ export function classifyFitbodHttpError(
 export function classifyFitbodError(err: unknown): FitbodSyncError {
   if (err instanceof FitbodSyncError) {
     return err;
+  }
+  // Check before the HTTP status regex below so numeric millisecond timeouts (e.g. 500ms) never misclassify.
+  if (err instanceof OAuthRefreshLockTimeoutError) {
+    return new FitbodSyncError({
+      code: 'upstream_error',
+      userMessage: 'Another sync is currently refreshing credentials — please retry in a moment',
+      message: err.message,
+      retryable: true,
+      requiresReconnect: false,
+      cause: err,
+    });
   }
 
   if (err && typeof err === 'object') {

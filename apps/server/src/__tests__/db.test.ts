@@ -1,15 +1,19 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDb } from '../db/client.js';
 import {
   deleteOAuthToken,
   getOAuthToken,
+  OAuthRefreshLockTimeoutError,
   upsertOAuthToken,
   withTokenRefreshLock,
 } from '../db/oauth.js';
-import { workouts, workoutSets } from '../db/schema.js';
+import { oauthRefreshLocks, workouts, workoutSets } from '../db/schema.js';
+
+const BASE_NOW_MS = Date.parse('2026-12-20T12:30:00.000Z');
 
 const tempDirs: string[] = [];
 
@@ -38,6 +42,9 @@ describe('SQLite DB initialization & migrations', () => {
       const fk = handle.sqlite.pragma('foreign_keys', { simple: true });
       expect(fk).toBe(1);
 
+      const busyTimeout = handle.sqlite.pragma('busy_timeout', { simple: true });
+      expect(busyTimeout).toBe(5000);
+
       const tables = handle.sqlite
         .prepare(
           "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__drizzle_%' ORDER BY name",
@@ -54,6 +61,7 @@ describe('SQLite DB initialization & migrations', () => {
         'dedup_overrides',
         'llm_settings',
         'muscle_balance_snapshots',
+        'oauth_refresh_locks',
         'oauth_tokens',
         'personal_records',
         'sleep_sessions',
@@ -142,19 +150,326 @@ describe('Atomic OAuth token storage', () => {
   });
 
   it('serializes concurrent refresh lock callers per source', async () => {
-    const order: string[] = [];
-    await Promise.all([
-      withTokenRefreshLock('fitbod', async () => {
-        order.push('start-1');
-        await new Promise((r) => setTimeout(r, 20));
-        order.push('end-1');
-      }),
-      withTokenRefreshLock('fitbod', async () => {
-        order.push('start-2');
-        order.push('end-2');
-      }),
-    ]);
+    const handle = createDb(makeTempDbPath());
+    try {
+      const order: string[] = [];
+      await Promise.all([
+        withTokenRefreshLock(
+          handle.db,
+          'fitbod',
+          async () => {
+            order.push('start-1');
+            await new Promise((r) => setTimeout(r, 20));
+            order.push('end-1');
+          },
+          { now: () => new Date(BASE_NOW_MS) },
+        ),
+        withTokenRefreshLock(
+          handle.db,
+          'fitbod',
+          async () => {
+            order.push('start-2');
+            order.push('end-2');
+          },
+          { now: () => new Date(BASE_NOW_MS) },
+        ),
+      ]);
 
-    expect(order).toEqual(['start-1', 'end-1', 'start-2', 'end-2']);
+      expect(order).toEqual(['start-1', 'end-1', 'start-2', 'end-2']);
+      expect(handle.db.select().from(oauthRefreshLocks).all()).toHaveLength(0);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it('rejects non-positive or non-finite lock options fail-closed', async () => {
+    const handle = createDb(makeTempDbPath());
+    try {
+      const invalidValues = [0, -1, Number.NaN, Number.POSITIVE_INFINITY];
+      for (const bad of invalidValues) {
+        await expect(
+          withTokenRefreshLock(handle.db, 'fitbod', async () => 'ok', { leaseTtlMs: bad }),
+        ).rejects.toThrow(RangeError);
+        await expect(
+          withTokenRefreshLock(handle.db, 'fitbod', async () => 'ok', { waitTimeoutMs: bad }),
+        ).rejects.toThrow(RangeError);
+        await expect(
+          withTokenRefreshLock(handle.db, 'fitbod', async () => 'ok', { pollIntervalMs: bad }),
+        ).rejects.toThrow(RangeError);
+      }
+
+      // Small valid positive bounds work cleanly
+      const result = await withTokenRefreshLock(handle.db, 'fitbod', async () => 'ok', {
+        leaseTtlMs: 1,
+        waitTimeoutMs: 1,
+        pollIntervalMs: 1,
+        now: () => new Date(BASE_NOW_MS),
+        sleep: async () => undefined,
+      });
+      expect(result).toBe('ok');
+    } finally {
+      handle.close();
+    }
+  });
+
+  it('serializes lock acquisition across two separate DB handles on the same SQLite file', async () => {
+    const dbPath = makeTempDbPath();
+    const handleA = createDb(dbPath);
+    const handleB = createDb(dbPath);
+    try {
+      const events: string[] = [];
+      let releaseA!: () => void;
+      const aHeld = new Promise<void>((resolve) => {
+        releaseA = resolve;
+      });
+      let aEntered!: () => void;
+      const aReady = new Promise<void>((resolve) => {
+        aEntered = resolve;
+      });
+
+      const taskA = withTokenRefreshLock(
+        handleA.db,
+        'fitbod',
+        async () => {
+          events.push('A-enter');
+          aEntered();
+          await aHeld;
+          events.push('A-exit');
+        },
+        { now: () => new Date(BASE_NOW_MS), pollIntervalMs: 10, waitTimeoutMs: 1000 },
+      );
+
+      await aReady;
+
+      const taskB = withTokenRefreshLock(
+        handleB.db,
+        'fitbod',
+        async () => {
+          events.push('B-enter');
+          events.push('B-exit');
+        },
+        { now: () => new Date(BASE_NOW_MS), pollIntervalMs: 10, waitTimeoutMs: 1000 },
+      );
+
+      // Give B several polling cycles while A holds the lease
+      await new Promise((r) => setTimeout(r, 35));
+      expect(events).toEqual(['A-enter']);
+
+      releaseA();
+      await Promise.all([taskA, taskB]);
+      expect(events).toEqual(['A-enter', 'A-exit', 'B-enter', 'B-exit']);
+      expect(handleA.db.select().from(oauthRefreshLocks).all()).toHaveLength(0);
+    } finally {
+      handleA.close();
+      handleB.close();
+    }
+  });
+
+  it('steals expired stale leases automatically once clock reaches expiresAtMs', async () => {
+    const dbPath = makeTempDbPath();
+    const handle = createDb(dbPath);
+    try {
+      let currentMs = BASE_NOW_MS;
+      handle.db
+        .insert(oauthRefreshLocks)
+        .values({
+          source: 'fitbod',
+          ownerId: 'crashed-process',
+          acquiredAtMs: BASE_NOW_MS - 10_000,
+          expiresAtMs: BASE_NOW_MS + 100,
+        })
+        .run();
+
+      const value = await withTokenRefreshLock(
+        handle.db,
+        'fitbod',
+        async () => {
+          const row = handle.db
+            .select()
+            .from(oauthRefreshLocks)
+            .where(eq(oauthRefreshLocks.source, 'fitbod'))
+            .get();
+          expect(row?.ownerId).not.toBe('crashed-process');
+          return 'recovered';
+        },
+        {
+          leaseTtlMs: 500,
+          waitTimeoutMs: 1000,
+          pollIntervalMs: 50,
+          now: () => new Date(currentMs),
+          sleep: async (ms) => {
+            currentMs += ms;
+          },
+        },
+      );
+
+      expect(value).toBe('recovered');
+      expect(handle.db.select().from(oauthRefreshLocks).all()).toHaveLength(0);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it('prevents an expired lease holder from deleting a successor owner row on release', async () => {
+    const dbPath = makeTempDbPath();
+    const handleA = createDb(dbPath);
+    const handleB = createDb(dbPath);
+    try {
+      let clockA = BASE_NOW_MS;
+      let releaseA!: () => void;
+      const aHold = new Promise<void>((resolve) => {
+        releaseA = resolve;
+      });
+      let aEntered!: () => void;
+      const aReady = new Promise<void>((resolve) => {
+        aEntered = resolve;
+      });
+
+      const taskA = withTokenRefreshLock(
+        handleA.db,
+        'fitbod',
+        async () => {
+          aEntered();
+          await aHold;
+        },
+        { leaseTtlMs: 100, waitTimeoutMs: 500, pollIntervalMs: 20, now: () => new Date(clockA) },
+      );
+
+      await aReady;
+
+      // Advance time past A's TTL so B steals the lease while A is still stalled.
+      const clockB = BASE_NOW_MS + 150;
+      let releaseB!: () => void;
+      const bHold = new Promise<void>((resolve) => {
+        releaseB = resolve;
+      });
+      let bEntered!: () => void;
+      const bReady = new Promise<void>((resolve) => {
+        bEntered = resolve;
+      });
+
+      const taskB = withTokenRefreshLock(
+        handleB.db,
+        'fitbod',
+        async () => {
+          bEntered();
+          await bHold;
+        },
+        { leaseTtlMs: 500, waitTimeoutMs: 500, pollIntervalMs: 20, now: () => new Date(clockB) },
+      );
+
+      await bReady;
+      const activeOwnerRow = handleB.db
+        .select()
+        .from(oauthRefreshLocks)
+        .where(eq(oauthRefreshLocks.source, 'fitbod'))
+        .get();
+      expect(activeOwnerRow).toBeDefined();
+
+      // A wakes up and releases inside finally; B's lease row must remain intact.
+      clockA = clockB;
+      releaseA();
+      await taskA;
+
+      const rowAfterA = handleB.db
+        .select()
+        .from(oauthRefreshLocks)
+        .where(eq(oauthRefreshLocks.source, 'fitbod'))
+        .get();
+      expect(rowAfterA?.ownerId).toBe(activeOwnerRow?.ownerId);
+
+      releaseB();
+      await taskB;
+      expect(handleB.db.select().from(oauthRefreshLocks).all()).toHaveLength(0);
+    } finally {
+      handleA.close();
+      handleB.close();
+    }
+  });
+
+  it('releases the lease when callback throws and times out fail-closed under a frozen clock', async () => {
+    const handle = createDb(makeTempDbPath());
+    try {
+      await expect(
+        withTokenRefreshLock(
+          handle.db,
+          'google-health',
+          async () => {
+            throw new Error('boom');
+          },
+          { now: () => new Date(BASE_NOW_MS) },
+        ),
+      ).rejects.toThrow('boom');
+      expect(handle.db.select().from(oauthRefreshLocks).all()).toHaveLength(0);
+
+      handle.db
+        .insert(oauthRefreshLocks)
+        .values({
+          source: 'google-health',
+          ownerId: 'active-other-process',
+          acquiredAtMs: BASE_NOW_MS,
+          expiresAtMs: BASE_NOW_MS + 30_000,
+        })
+        .run();
+
+      const slept: number[] = [];
+      let invoked = false;
+      await expect(
+        withTokenRefreshLock(
+          handle.db,
+          'google-health',
+          async () => {
+            invoked = true;
+          },
+          {
+            leaseTtlMs: 30_000,
+            waitTimeoutMs: 120,
+            pollIntervalMs: 50,
+            now: () => new Date(BASE_NOW_MS),
+            sleep: async (ms) => {
+              slept.push(ms);
+            },
+          },
+        ),
+      ).rejects.toBeInstanceOf(OAuthRefreshLockTimeoutError);
+
+      expect(invoked).toBe(false);
+      expect(slept).toEqual([50, 50, 20]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it('retries transient SQLITE_BUSY contention errors until the lease is acquired', async () => {
+    const handle = createDb(makeTempDbPath());
+    try {
+      const originalInsert = handle.db.insert.bind(handle.db);
+      let failOnce = true;
+      const insertSpy = vi.spyOn(handle.db, 'insert').mockImplementation(((table: never) => {
+        if (failOnce) {
+          failOnce = false;
+          throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+        }
+        return originalInsert(table);
+      }) as typeof handle.db.insert);
+
+      const slept: number[] = [];
+      const result = await withTokenRefreshLock(handle.db, 'fitbod', async () => 'acquired', {
+        waitTimeoutMs: 200,
+        pollIntervalMs: 25,
+        now: () => new Date(BASE_NOW_MS),
+        sleep: async (ms) => {
+          slept.push(ms);
+        },
+      });
+
+      expect(result).toBe('acquired');
+      expect(slept).toEqual([25]);
+      expect(insertSpy).toHaveBeenCalledTimes(2);
+      expect(handle.db.select().from(oauthRefreshLocks).all()).toHaveLength(0);
+    } finally {
+      vi.restoreAllMocks();
+      handle.close();
+    }
   });
 });

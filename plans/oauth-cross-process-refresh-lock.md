@@ -94,13 +94,13 @@ None (`0` unresolved `Other` recommendations). Halting at the Wave 0 Ask-First G
 
 ### Phase 0: Triage, Scope Lock & Wave 0 Gate
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Agent (`Planner`) — Dec 24, 2026 06:17:53 PM PST
 
 - [x] Verify `#72` against `main` (`05f8419`): confirmed process-local `refreshLocks` `Map` at `apps/server/src/db/oauth.ts:27`, called from `apps/server/src/fitbod/oauth.ts:301` and `apps/server/src/google/oauth.ts:160`, with no `busy_timeout` pragma in `apps/server/src/db/client.ts`.
 - [x] Author `plans/oauth-cross-process-refresh-lock.md` with same-turn `## Grill` pass (`G1`–`G6` locked; `0` blocking Open Questions).
 - [x] Triage and claim Issue `#72` (`@me`, `ready-for-agent`, `work-started`, remove `needs-triage`, post AI-disclaimer brief + kickoff comment).
-- [ ] Obtain maintainer Wave 0 approval to proceed to `Engineering` (`High`-risk Ask-First Gate for OAuth + Drizzle migration `0003`).
+- [x] Obtain maintainer Wave 0 approval to proceed to `Engineering` (`High`-risk Ask-First Gate for OAuth + Drizzle migration `0003`).
 
 #### Verification Plan
 
@@ -109,72 +109,87 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 24, 2026 06:30:15 PM PST — Verified `#72` against `main` (`05f8419`), triaged and claimed the issue (`GCherry`, `ready-for-agent`, `work-started`, kickoff comment `#8053224237`), authored and grilled `plans/oauth-cross-process-refresh-lock.md` (`6513a6a`), and received maintainer Wave 0 approval (`Approved`) to begin `Engineering` Waves 1–2.
 
 ## Wave 1: Schema Migration & SQLite Refresh Lease <!-- serial -->
 
-**Triggered by:** Agent (`Planner`, awaiting Wave 0 approval) — Dec 24, 2026 06:17:53 PM PST
+**Triggered by:** User approval (Wave 0 Gate) — Dec 24, 2026 06:30:15 PM PST
 
 ### Phase 1: `oauth_refresh_locks` Table, `busy_timeout` & `withTokenRefreshLock`
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent (`Planner`, awaiting Wave 0 approval) — Dec 24, 2026 06:17:53 PM PST
+Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 24, 2026 06:30:15 PM PST
 
-- [ ] Add `oauthRefreshLocks` table (`oauth_refresh_locks`: `source`, `owner_id`, `acquired_at_ms`, `expires_at_ms`) to `apps/server/src/db/schema.ts`.
-- [ ] Generate immutable forward-only Drizzle migration `0003_*.sql` via `pnpm --filter @wb2/server exec drizzle-kit generate` and verify migration SQL and snapshot/journal integrity.
-- [ ] Set `sqlite.pragma('busy_timeout = 5000')` in `apps/server/src/db/client.ts` alongside `journal_mode = WAL` and `foreign_keys = ON`.
-- [ ] Implement `OAuthRefreshLockTimeoutError`, `TokenRefreshLockOptions`, and updated `withTokenRefreshLock(db, source, fn, options)` in `apps/server/src/db/oauth.ts`:
+- [x] Add `oauthRefreshLocks` table (`oauth_refresh_locks`: `source`, `owner_id`, `acquired_at_ms`, `expires_at_ms`) to `apps/server/src/db/schema.ts`.
+- [x] Generate immutable forward-only Drizzle migration `0003_*.sql` via `pnpm --filter @wb2/server exec drizzle-kit generate` and verify migration SQL and snapshot/journal integrity (`apps/server/drizzle/0003_whole_arclight.sql`, `meta/0003_snapshot.json`, `meta/_journal.json` idx `3`; `0000`–`0002` untouched).
+- [x] Set `sqlite.pragma('busy_timeout = 5000')` in `apps/server/src/db/client.ts` alongside `journal_mode = WAL` and `foreign_keys = ON`.
+- [x] Implement `OAuthRefreshLockTimeoutError`, `TokenRefreshLockOptions`, and updated `withTokenRefreshLock(db, source, fn, options)` in `apps/server/src/db/oauth.ts`:
   - Per-`Wb2Database` `WeakMap<Wb2Database, Map<DataSourceId, Promise<unknown>>>` fast-path queue.
   - Fail-closed option validation (`leaseTtlMs`, `waitTimeoutMs`, `pollIntervalMs` finite & `> 0`, throwing `RangeError` otherwise).
-  - Atomic conditional upsert acquire with unique `ownerId = randomUUID()` and stale-lease takeover (`WHERE oauth_refresh_locks.expires_at_ms <= excluded.acquired_at_ms RETURNING owner_id`).
+  - Atomic conditional upsert acquire with unique `ownerId = randomUUID()` and stale-lease takeover (`setWhere: lte(oauthRefreshLocks.expiresAtMs, nowMs)` with `.returning({ ownerId: oauthRefreshLocks.ownerId })`).
   - Retry transient `SQLITE_BUSY` / `SQLITE_LOCKED` errors after `pollIntervalMs` until `waitTimeoutMs`; throw `OAuthRefreshLockTimeoutError` on timeout (never run unlocked).
   - Owner-checked release in `finally` (`DELETE FROM oauth_refresh_locks WHERE source = ? AND owner_id = ?`).
-- [ ] Add unit tests in `apps/server/src/__tests__/db.test.ts` (update existing `withTokenRefreshLock` call sites) covering valid/invalid option bounds at both ends, in-process serialization, stale-lease takeover, owner-checked release, thrown-callback cleanup, `SQLITE_BUSY` contention retry, and `OAuthRefreshLockTimeoutError`.
+- [x] Add unit tests in `apps/server/src/__tests__/db.test.ts` (update existing `withTokenRefreshLock` call sites) covering valid/invalid option bounds at both ends, in-process serialization, stale-lease takeover, owner-checked release, thrown-callback cleanup, `SQLITE_BUSY` contention retry, and `OAuthRefreshLockTimeoutError`.
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/server test -- src/__tests__/db.test.ts` exits `0`.
-- Option bounds tests verify `0`, negative, `NaN`, and `Infinity` throw `RangeError` while small positive test bounds (`leaseTtlMs`, `waitTimeoutMs`, `pollIntervalMs`) and defaults (`30_000`, `35_000`, `50`) behave as specified.
-- Owner-checked release test verifies an expired holder finishing late does not delete a successor's active row in `oauth_refresh_locks`.
+- `pnpm --filter @wb2/server exec vitest run src/__tests__/db.test.ts` (covered inside `pnpm verify`): `10 passed (10)` in `1221ms` (`exit 0`).
+- Option bounds tests verified `0`, `-1`, `NaN`, and `Infinity` throw `RangeError` while `1` ms test bounds and defaults (`30_000`, `35_000`, `50`) behave as specified.
+- Owner-checked release test verified an expired holder finishing late does not delete a successor's active row in `oauth_refresh_locks`.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 24, 2026 06:33:54 PM PST — Added `oauthRefreshLocks` schema, generated forward-only Drizzle migration `0003_whole_arclight.sql`, added `PRAGMA busy_timeout = 5000` in `apps/server/src/db/client.ts`, implemented the two-layer lock (per-`Wb2Database` `WeakMap` queue + atomic SQLite lease with owner-checked release and fail-closed timeout) in `apps/server/src/db/oauth.ts`, and expanded `apps/server/src/__tests__/db.test.ts` to 10 passing tests. (Note: running `pnpm --filter @wb2/server test -- src/__tests__/db.test.ts` mid-way before Wave 2 ran all 25 test files; all 10 `db.test.ts` tests passed, and the 7 failures were solely the unwired Wave 2 call sites in `fitbod/oauth.ts` and `google/oauth.ts`.)
 
 ## Wave 2: OAuth Wiring, Cross-Process Tests & Full Verification <!-- serial -->
 
-**Triggered by:** Agent (`Planner`, awaiting Wave 0 approval) — Dec 24, 2026 06:17:53 PM PST
+**Triggered by:** User approval (Wave 0 Gate) — Dec 24, 2026 06:30:15 PM PST
 
 ### Phase 2: Wire Fitbod/Google OAuth, Cross-Process Regression Tests & Closeout
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent (`Planner`, awaiting Wave 0 approval) — Dec 24, 2026 06:17:53 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 24, 2026 06:30:15 PM PST
 
-- [ ] Update `refreshFitbodAccessToken` (`apps/server/src/fitbod/oauth.ts`) and `getValidGoogleAccessToken` (`apps/server/src/google/oauth.ts`) to pass `db` plus injectable `{ now, sleep }` (and optional lock/timeout tuning for tests) into `withTokenRefreshLock` and thread optional deps through `FitbodOAuthDeps` / `GoogleOAuthDeps`.
-- [ ] Bound Fitbod and Google refresh `fetchFn` calls (`apps/server/src/fitbod/oauth.ts:362`, `apps/server/src/google/oauth.ts:220`) with a default `25_000` ms timeout signal (`< leaseTtlMs = 30_000` ms, overridable via optional `refreshTimeoutMs` or skipped if caller passes a custom signal), verifying existing mock `fetchFn` unit tests remain compatible.
-- [ ] Handle `OAuthRefreshLockTimeoutError` explicitly in `classifyFitbodError` (`apps/server/src/fitbod/errors.ts`) and `classifyGoogleError` (`apps/server/src/google/errors.ts`) returning `code: 'upstream_error'`, `retryable: true`, `requiresReconnect: false`.
-- [ ] Add failing-before / passing-after regression tests (in `apps/server/src/__tests__/oauth-refresh-lock.test.ts` or `oauth-parity.test.ts`) proving:
-  - Two separate `Wb2DbHandle` instances opened against the same temporary `.sqlite` file running concurrent `refreshFitbodAccessToken` and `getValidGoogleAccessToken` calls issue **exactly 1** upstream HTTP refresh call and both receive the rotated access token.
-  - Real two-OS-process test (`node:child_process` spawning a child worker against the same temp `.sqlite` file and local loopback mock HTTP token server) serializes concurrent refreshes so only **1** HTTP `POST` hits `/token` and both processes receive the rotated token.
-  - Stale lease left in `oauth_refresh_locks` (simulating a `SIGKILL` crash) recovers automatically once `nowMs >= expires_at_ms`.
-  - Lock timeout in Fitbod/Google refresh flows maps to `code: 'upstream_error'`, `retryable: true`, `requiresReconnect: false` (never `needs-reconnect`).
-  - Existing in-process concurrency tests continue to pass.
-- [ ] Run full verification (`pnpm install --frozen-lockfile` if `node_modules` is absent, then `pnpm verify`), Stage 4 self-review, fresh read-only `Reviewer` pass, `Planner` `Acceptance Check`, and `Release` (`pre-merge`).
+- [x] Update `refreshFitbodAccessToken` (`apps/server/src/fitbod/oauth.ts`) and `getValidGoogleAccessToken` (`apps/server/src/google/oauth.ts`) to pass `db` plus injectable `{ now, sleep }` (and optional `lockOptions` / `refreshTimeoutMs` / `signal`) into `withTokenRefreshLock` and thread optional deps through `FitbodOAuthDeps`, `GoogleOAuthDeps`, `apps/server/src/fitbod/client.ts`, and `apps/server/src/google/sync.ts`.
+- [x] Bound Fitbod and Google refresh `fetchFn` calls (plus Fitbod discovery inside refresh) with `createOAuthTimeoutSignal` (`apps/server/src/shared/oauth-common.ts`, default `25_000` ms `< leaseTtlMs = 30_000` ms, overridable via `refreshTimeoutMs` and forwarding optional upstream `signal`).
+- [x] Handle `OAuthRefreshLockTimeoutError` explicitly in `classifyFitbodError` (`apps/server/src/fitbod/errors.ts`, ahead of the HTTP status regex) and `classifyGoogleError` (`apps/server/src/google/errors.ts`) returning `code: 'upstream_error'`, `retryable: true`, `requiresReconnect: false` with `cause` preserved; added optional `cause` to `FitbodSyncError` and `GoogleSyncError`.
+- [x] Add cross-process & multi-handle regression tests (`apps/server/src/__tests__/oauth-refresh-lock.test.ts` + `apps/server/src/__tests__/fixtures/oauth-refresh-worker.ts`):
+  - Two separate `Wb2DbHandle` instances on one temp `.sqlite` file running concurrent `getValidFitbodAccessToken` and `getValidGoogleAccessToken` issue **exactly 1** upstream HTTP refresh call and both receive the rotated access token.
+  - Real two-OS-process test (`node:child_process` spawning `tsx` workers against the same temp `.sqlite` file and local `127.0.0.1:0` single-use `/oauth/token` HTTP server) serializes concurrent refreshes so only **1** HTTP `POST` hits `/oauth/token` and both exit `0` with `'fresh-v2'`.
+  - Stale lease left in `oauth_refresh_locks` (simulating a `SIGKILL` crash) recovers automatically once clock crosses `expiresAtMs`.
+  - Lock timeout (`waitTimeoutMs: 500`) in Fitbod and Google refresh flows maps to `code: 'upstream_error'`, `retryable: true`, `requiresReconnect: false` (never `needs-reconnect` and immune to `500` regex) with `cause instanceof OAuthRefreshLockTimeoutError`.
+  - Hanging refresh HTTP call aborts at `refreshTimeoutMs: 30`, releases the lease, and lets a subsequent refresh succeed.
+  - Existing in-process concurrency tests continue to pass (`fitbod-oauth.test.ts`, `google-oauth.test.ts`, `oauth-parity.test.ts`).
+- [x] Run `pnpm install --frozen-lockfile`, full `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test`), and Stage 4 self-review against `CODING_STANDARDS.md`.
 
 #### Verification Plan
 
-- `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test`) exits `0` with counts and exact outputs recorded in this plan.
-- Regression tests fail before the SQLite lease change (or assert failure against unserialized handles) and pass after.
-- `git status` and `git diff` confirm no stray debug logs, temporary SQLite files, or unrelated edits (`plans/README.md` untouched).
+- `pnpm install --frozen-lockfile`: `exit 0` (`Done in 5.6s using pnpm v12.21.0`, `pnpm-lock.yaml` unchanged).
+- `pnpm verify` (`eslint . && pnpm -r typecheck && build && pnpm -r test`): `exit 0`.
+  - `eslint .`: `0` errors, `12` pre-existing `max-lines` warnings (none on modified files, including `apps/server/src/fitbod/oauth.ts`).
+  - `pnpm -r typecheck`: `@wb2/core`, `@wb2/server`, `@wb2/web` all `Done`.
+  - `build`: `@wb2/core`, `@wb2/server`, `@wb2/web` (`vite build` in `5.68s`) all succeeded.
+  - `packages/core test`: `1 passed (1)`, `20 passed (20)`.
+  - `apps/web test`: `5 passed (5)`, `36 passed (36)`.
+  - `apps/server test`: `24 passed | 2 skipped (26)`, `131 passed | 2 skipped (133)` (`db.test.ts`: `10 passed`, `oauth-refresh-lock.test.ts`: `6 passed`). Skipped: `google.live.test.ts` and `fitbod.live.test.ts` (opt-in live network tests requiring real credentials).
+- `rg -n "\[DEBUG-" apps/ packages/`: no matches.
+- `git status --short`: only `#72` changes + `plans/oauth-cross-process-refresh-lock.md` (`pnpm-lock.yaml`, `@wb2/core`, and `plans/README.md` untouched).
+- Failing-before note: pre-change code used process-local `refreshLocks = new Map<DataSourceId, Promise<unknown>>()` (`apps/server/src/db/oauth.ts:27`) without `oauth_refresh_locks` or `busy_timeout`; a standalone failing-before run against `main` was not executed separately prior to editing the signature.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 24, 2026 06:33:54 PM PST — Wired `db`-backed `withTokenRefreshLock`, `createOAuthTimeoutSignal` (`25_000` ms default `< 30_000` ms lease TTL), and explicit `OAuthRefreshLockTimeoutError` classification across Fitbod and Google OAuth flows, added the multi-handle + two-OS-process regression suite (`oauth-refresh-lock.test.ts`), and passed full `pnpm verify` (`exit 0`) with zero errors and zero new warnings. Ready for fresh read-only `Reviewer` pass, `Planner` `Acceptance Check`, and `Release` (`pre-merge`).
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Issue:** [GCherry/win-by-two#72](https://github.com/GCherry/win-by-two/issues/72) — replaced the process-local `refreshLocks` `Map` with a two-layer lock (per-`Wb2Database` `WeakMap` queue + cross-process SQLite `oauth_refresh_locks` lease) so `wb2-server` and `wb2 sync` CLI serialize OAuth refreshes safely without burning single-use rotating refresh tokens.
+- **Database & Concurrency Changes:** Added `oauthRefreshLocks` (`apps/server/src/db/schema.ts`), immutable forward-only Drizzle migration `0003_whole_arclight.sql` (plus `meta/0003_snapshot.json` and `_journal.json` idx `3`), `PRAGMA busy_timeout = 5000` (`apps/server/src/db/client.ts`), and atomic conditional-upsert leasing with stale-TTL takeover, `SQLITE_BUSY`/`SQLITE_LOCKED` contention retries, owner-checked `DELETE` release, fail-closed option validation, and `OAuthRefreshLockTimeoutError` (`apps/server/src/db/oauth.ts`).
+- **OAuth & Error-Classification Changes:** Added shared `createOAuthTimeoutSignal` (`25_000` ms default `< 30_000` ms lease TTL) in `apps/server/src/shared/oauth-common.ts`, wired Fitbod and Google refresh paths (plus `fitbod/client.ts` and `google/sync.ts` `sleep` threading), and explicitly classified `OAuthRefreshLockTimeoutError` ahead of Fitbod's HTTP status regex as retryable `upstream_error` (`requiresReconnect: false`) with `{ cause }` preserved.
+- **Tests Added:** Expanded `apps/server/src/__tests__/db.test.ts` (10 tests) and added `apps/server/src/__tests__/oauth-refresh-lock.test.ts` (6 tests) with `apps/server/src/__tests__/fixtures/oauth-refresh-worker.ts` covering two separate DB handles, two real OS processes against a local single-use `/oauth/token` HTTP server, stale-lease crash recovery, lock-timeout classification (immune to `500` regex), and bounded HTTP timeout release.
+- **Verification:** `pnpm verify` exited `0` (`@wb2/core` 20/20, `@wb2/web` 36/36, `@wb2/server` 131/131 with 2 opt-in live tests skipped; `0` ESLint errors, `0` new warnings).
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Migration safety:** Forward-only additive Drizzle migration `apps/server/drizzle/0003_whole_arclight.sql` creates `oauth_refresh_locks` automatically on next `createDb()` startup (both `wb2-server` and `wb2` CLI). No existing tables or tokens are altered.
+- **Risk & rollback (`High` — one-way migration table + OAuth path):** Safe forward-only rollout. To revert after merging, revert the PR commit; if removing the unused table manually from a local SQLite cache, run `DROP TABLE IF EXISTS oauth_refresh_locks;`.
+- **Manual post-merge steps:** None required (restart running `wb2-server` after pulling `main` so it picks up the migration and new lease logic).
