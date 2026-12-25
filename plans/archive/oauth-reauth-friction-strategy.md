@@ -2,7 +2,7 @@
 
 **Origin:** Dec 25, 2026 — [Issue #47](https://github.com/GCherry/win-by-two/issues/47)
 
-Reduce weekly OAuth re-authentication friction across both **Sync Sources** (`google-health` and `fitbod`) and prepare a clean multi-token Google boundary (`OAuthTokenSource`) for future Google Drive/Sheets export ([#22](https://github.com/GCherry/win-by-two/issues/22)) without violating strict Google Health API `v4` scope separation ([ADR-0002](../docs/adr/0002-google-health-v4-strict-scope-separation.md)) or touching the live **CIMD** branch (`gh-pages`).
+Reduce weekly OAuth re-authentication friction across both **Sync Sources** (`google-health` and `fitbod`) and prepare a clean multi-token Google boundary (`OAuthTokenSource`) for future Google Drive/Sheets export ([#22](https://github.com/GCherry/win-by-two/issues/22)) without violating strict Google Health API `v4` scope separation ([ADR-0002](../../docs/adr/0002-google-health-v4-strict-scope-separation.md)) or touching the live **CIMD** branch (`gh-pages`).
 
 ## For Future Agents
 
@@ -12,11 +12,11 @@ status; write **Phase Summary**; record **Verification Plan** results. When all
 phases are done, fill **Final Recap** and **Deployment Plan**, then archive this
 file per the real-work skill (Section 3).
 
-**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read [`AGENTS.md`](../AGENTS.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md), and [`docs/agents/project-profile.md`](../docs/agents/project-profile.md) before building or testing.
+**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read [`AGENTS.md`](../../AGENTS.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md), and [`docs/agents/project-profile.md`](../../docs/agents/project-profile.md) before building or testing.
 
 **Branch:** `feature/oauth-reauth-friction-strategy` off `main` (`a40dcb2`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`docs/adr/0002-google-health-v4-strict-scope-separation.md`](../docs/adr/0002-google-health-v4-strict-scope-separation.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md), [`docs/integrations/google-health-api.md`](../docs/integrations/google-health-api.md), [`docs/integrations/fitbod-mcp.md`](../docs/integrations/fitbod-mcp.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`docs/adr/0002-google-health-v4-strict-scope-separation.md`](../../docs/adr/0002-google-health-v4-strict-scope-separation.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md), [`docs/integrations/google-health-api.md`](../../docs/integrations/google-health-api.md), [`docs/integrations/fitbod-mcp.md`](../../docs/integrations/fitbod-mcp.md).
 
 **Related skills:** `tdd`, `wb2-react`, `code-review`, `real-work`.
 
