@@ -170,7 +170,12 @@ export function scaleWeeklyTarget(
   weeklyTarget: number | null,
   windowDays: number,
 ): number | null {
-  if (weeklyTarget === null || !Number.isFinite(weeklyTarget)) {
+  if (
+    weeklyTarget === null ||
+    !Number.isFinite(weeklyTarget) ||
+    !Number.isFinite(windowDays) ||
+    windowDays <= 0
+  ) {
     return null;
   }
   if (weeklyTarget <= 0) {
@@ -179,7 +184,11 @@ export function scaleWeeklyTarget(
   if (windowDays <= 7) {
     return weeklyTarget;
   }
-  return Math.max(1, Math.round(weeklyTarget * (windowDays / 7)));
+  const scaled = weeklyTarget * (windowDays / 7);
+  if (!Number.isFinite(scaled)) {
+    return null;
+  }
+  return Math.max(1, Math.round(scaled));
 }
 
 function interpolateSorted(sorted: readonly number[], percentile: number): number {
@@ -194,7 +203,13 @@ function interpolateSorted(sorted: readonly number[], percentile: number): numbe
     return sorted[lowIdx]!;
   }
   const weight = idx - lowIdx;
-  return sorted[lowIdx]! + (sorted[highIdx]! - sorted[lowIdx]!) * weight;
+  // Blend weights separately so opposite-sign extremes (e.g. -1e308, 1e308) do not overflow on subtraction.
+  return sorted[lowIdx]! * (1 - weight) + sorted[highIdx]! * weight;
+}
+
+function roundTenthsSafe(value: number): number {
+  const scaled = value * 10;
+  return Number.isFinite(scaled) ? Math.round(scaled) / 10 : value;
 }
 
 export function computePercentileRange(
@@ -202,14 +217,21 @@ export function computePercentileRange(
   lowPercentile = 0.1,
   highPercentile = 0.9,
 ): { min: number; max: number } | null {
+  if (!Number.isFinite(lowPercentile) || !Number.isFinite(highPercentile)) {
+    return null;
+  }
   const finite = values.filter((v) => Number.isFinite(v));
   if (finite.length === 0) {
     return null;
   }
+  const clampedLow = Math.min(1, Math.max(0, lowPercentile));
+  const clampedHigh = Math.min(1, Math.max(0, highPercentile));
+  const low = Math.min(clampedLow, clampedHigh);
+  const high = Math.max(clampedLow, clampedHigh);
   const sorted = [...finite].sort((a, b) => a - b);
-  const min = Math.round(interpolateSorted(sorted, lowPercentile) * 10) / 10;
-  const max = Math.round(interpolateSorted(sorted, highPercentile) * 10) / 10;
-  return { min, max };
+  const min = roundTenthsSafe(interpolateSorted(sorted, low));
+  const max = roundTenthsSafe(interpolateSorted(sorted, high));
+  return min <= max ? { min, max } : { min: max, max: min };
 }
 
 export function evaluateBaselineStatus(
@@ -297,13 +319,21 @@ export function getCurrentMonthIso(date = new Date()): string {
 
 export function shiftMonthIso(monthIso: string, deltaMonths: number): string {
   const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthIso);
-  if (!match) {
+  if (!match || !Number.isFinite(deltaMonths)) {
     return monthIso;
   }
   const year = Number(match[1]);
   const monthIndex = Number(match[2]) - 1;
-  const shifted = new Date(Date.UTC(year, monthIndex + deltaMonths, 1));
-  return getCurrentMonthIso(shifted);
+  const totalMonths = year * 12 + monthIndex + Math.trunc(deltaMonths);
+  if (!Number.isSafeInteger(totalMonths)) {
+    return monthIso;
+  }
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (((totalMonths % 12) + 12) % 12) + 1;
+  if (targetYear < 0 || targetYear > 9999) {
+    return monthIso;
+  }
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}`;
 }
 
 export const CONVERSATION_CONTEXT_WINDOW_SIZE = 10;
