@@ -118,26 +118,37 @@ export function assertSafeOAuthEndpoint(
   );
 }
 
+export const DEFAULT_OAUTH_REVOKE_TIMEOUT_MS = 5_000;
+
 export async function revokeOAuthTokenBestEffort(
   fetchFn: ServerFetch,
   params: {
     revocationEndpoint: string;
     token: string;
     clientId?: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
   },
 ): Promise<void> {
   const body = new URLSearchParams({ token: params.token });
   if (params.clientId) {
     body.set('client_id', params.clientId);
   }
+  const { signal, cleanup } = createOAuthTimeoutSignal(
+    params.timeoutMs ?? DEFAULT_OAUTH_REVOKE_TIMEOUT_MS,
+    params.signal,
+  );
   try {
     await fetchFn(params.revocationEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
+      signal,
     });
   } catch {
     // Best-effort revocation; local disconnect always succeeds.
+  } finally {
+    cleanup();
   }
 }
 

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getDefaultAppSettings } from '@wb2/core/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../app/AppShell.js';
@@ -635,10 +635,18 @@ describe('AppShell', () => {
     const genericBanner = await screen.findByTestId('oauth-feedback-banner');
     expect(genericBanner).toHaveTextContent(/Connection failed/i);
     expect(genericBanner).not.toHaveTextContent(/script/i);
+
+    for (const protoKey of ['__proto__', 'constructor', 'toString']) {
+      cleanup();
+      window.history.replaceState({}, '', `/?oauth=fitbod&status=error&reason=${protoKey}`);
+      renderShell([]);
+      const protoBanner = await screen.findByTestId('oauth-feedback-banner');
+      expect(protoBanner).toHaveTextContent('Connection failed — please try reconnecting.');
+    }
     window.history.replaceState({}, '', '/');
   });
 
-  it('shows post-reconnect syncing feedback, polls /api/health until settled, and stops polling on unmount', async () => {
+  it('shows post-reconnect syncing feedback and polls /api/health until settled', async () => {
     vi.useFakeTimers();
     try {
       window.history.replaceState({}, '', '/?oauth=google-health&status=connected');
@@ -700,6 +708,95 @@ describe('AppShell', () => {
       expect(healthCalls).toBe(callsAtSettle);
 
       unmount();
+    } finally {
+      vi.useRealTimers();
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
+  it('cancels active /api/health polling on unmount and transitions honestly at the 20s timeout cap', async () => {
+    vi.useFakeTimers();
+    try {
+      const makeSyncingFetch = () => {
+        let calls = 0;
+        const fn = vi.fn(async (input: string) => {
+          if (input === '/api/settings') {
+            return new Response(
+              JSON.stringify(getDefaultAppSettings(DEFAULT_TEST_NOW_ISO)),
+              { status: 200 },
+            );
+          }
+          if (input === '/api/health') {
+            calls += 1;
+            return new Response(
+              JSON.stringify({
+                status: 'ok',
+                service: 'wb2-server',
+                version: '0.1.0',
+                timestamp: DEFAULT_TEST_NOW_ISO,
+                sources: [
+                  {
+                    source: 'google-health',
+                    label: 'Google Health',
+                    state: 'syncing',
+                    lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+                    detail: 'Syncing…',
+                  },
+                ],
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({ error: 'Not mocked' }), { status: 404 });
+        });
+        return { fn, getCalls: () => calls };
+      };
+
+      // Case 1: unmount while polling is still active stops further /api/health calls
+      window.history.replaceState({}, '', '/?oauth=google-health&status=connected');
+      const unmountFetch = makeSyncingFetch();
+      vi.stubGlobal('fetch', unmountFetch.fn);
+      const unmountRender = render(
+        <AppProviders queryClient={createTestQueryClient()}>
+          <AppShell />
+        </AppProviders>,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_600);
+      });
+      const callsBeforeUnmount = unmountFetch.getCalls();
+      expect(callsBeforeUnmount).toBeGreaterThanOrEqual(1);
+      unmountRender.unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      expect(unmountFetch.getCalls()).toBe(callsBeforeUnmount);
+
+      // Case 2: reaching 20s cap stops polling and updates copy honestly
+      window.history.replaceState({}, '', '/?oauth=google-health&status=connected');
+      const timeoutFetch = makeSyncingFetch();
+      vi.stubGlobal('fetch', timeoutFetch.fn);
+      const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+      const timeoutRender = render(
+        <AppProviders queryClient={createTestQueryClient()}>
+          <AppShell />
+        </AppProviders>,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_500);
+      });
+      expect(screen.getByTestId('oauth-feedback-banner')).toHaveTextContent(
+        'Connected — initial sync is continuing in the background.',
+      );
+      expect(clearIntervalSpy).toHaveBeenCalled();
+      const callsAtTimeout = timeoutFetch.getCalls();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      // healthQueryOptions keeps its own 2s refetchInterval while any source is syncing (3 calls/6s);
+      // verifying delta === 3 confirms the 1.5s OAuth callback interval stopped at the 20s cap.
+      expect(timeoutFetch.getCalls() - callsAtTimeout).toBe(3);
+      timeoutRender.unmount();
     } finally {
       vi.useRealTimers();
       window.history.replaceState({}, '', '/');

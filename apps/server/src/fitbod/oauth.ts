@@ -300,35 +300,38 @@ export async function refreshFitbodAccessToken(
                 ? null
                 : current.refreshTokenExpiresAt;
 
-          const updated = upsertOAuthToken(db, {
-            source: 'fitbod',
-            accessToken: payload.access_token,
-            refreshToken: payload.refresh_token ?? current.refreshToken,
-            tokenType: payload.token_type ?? current.tokenType ?? 'Bearer',
-            scope: payload.scope ?? current.scope,
-            expiresAt,
-            refreshTokenExpiresAt,
-          });
-
-          const existingState = db
-            .select({
-              status: syncState.status,
-              lastErrorCode: syncState.lastErrorCode,
-            })
-            .from(syncState)
-            .where(eq(syncState.source, 'fitbod'))
-            .get();
-          if (
-            existingState?.status === 'needs-reconnect' &&
-            existingState.lastErrorCode === 'token_expired'
-          ) {
-            recordSyncState(db, 'fitbod', {
-              status: 'connected',
-              lastErrorCode: null,
-              lastErrorMessage: null,
-              updatedAt: nowIso,
+          const updated = db.transaction((tx) => {
+            const saved = upsertOAuthToken(tx, {
+              source: 'fitbod',
+              accessToken: payload.access_token,
+              refreshToken: payload.refresh_token ?? current.refreshToken,
+              tokenType: payload.token_type ?? current.tokenType ?? 'Bearer',
+              scope: payload.scope ?? current.scope,
+              expiresAt,
+              refreshTokenExpiresAt,
             });
-          }
+
+            const existingState = tx
+              .select({
+                status: syncState.status,
+                lastErrorCode: syncState.lastErrorCode,
+              })
+              .from(syncState)
+              .where(eq(syncState.source, 'fitbod'))
+              .get();
+            if (
+              existingState?.status === 'needs-reconnect' &&
+              existingState.lastErrorCode === 'token_expired'
+            ) {
+              recordSyncState(tx, 'fitbod', {
+                status: 'connected',
+                lastErrorCode: null,
+                lastErrorMessage: null,
+                updatedAt: nowIso,
+              });
+            }
+            return saved;
+          });
 
           return updated;
         } finally {

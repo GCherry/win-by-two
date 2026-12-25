@@ -615,6 +615,18 @@ describe('Fitbod OAuth 2.1 + PKCE S256 + RFC 8707 + CIMD (unit)', () => {
     );
     expect(tokenCalls).toBe(0);
 
+    // 2b. Duplicate iss rejected per RFC 9207 §2.4
+    const start2b = await app.request('/auth/fitbod/start?returnTo=/settings');
+    const state2b = new URL(start2b.headers.get('location')!).searchParams.get('state')!;
+    const dupIssRes = await app.request(
+      `/auth/fitbod/callback?code=c2b&state=${state2b}&iss=${encodeURIComponent('https://auth.fitbod.me')}&iss=${encodeURIComponent('https://evil.example')}`,
+    );
+    expect(dupIssRes.status).toBe(302);
+    expect(dupIssRes.headers.get('location')).toBe(
+      'http://127.0.0.1:5173/settings?oauth=fitbod&status=error&reason=invalid_issuer',
+    );
+    expect(tokenCalls).toBe(0);
+
     // 3. Exact matching iss succeeds
     const start3 = await app.request('/auth/fitbod/start?returnTo=/settings');
     const state3 = new URL(start3.headers.get('location')!).searchParams.get('state')!;

@@ -8,19 +8,20 @@ import type { OAuthCallbackFeedback } from './OAuthFeedbackBanner.js';
 export const OAUTH_HEALTH_POLL_INTERVAL_MS = 1_500;
 export const OAUTH_HEALTH_POLL_MAX_MS = 20_000;
 
-// Map callback error codes strictly through an allowlist so untrusted query strings never render.
-const OAUTH_ERROR_REASON_MESSAGES: Readonly<Record<string, string>> = {
-  access_denied: 'Authorization was cancelled — reconnect when ready.',
-  invalid_state: 'OAuth session expired or invalid — please try reconnecting.',
-  invalid_issuer: 'OAuth issuer verification failed — please try reconnecting.',
-};
+// Map callback error codes through a Map allowlist so untrusted query strings
+// (including __proto__, constructor, toString) never resolve or render.
+const OAUTH_ERROR_REASON_MESSAGES: ReadonlyMap<string, string> = new Map([
+  ['access_denied', 'Authorization was cancelled — reconnect when ready.'],
+  ['invalid_state', 'OAuth session expired or invalid — please try reconnecting.'],
+  ['invalid_issuer', 'OAuth issuer verification failed — please try reconnecting.'],
+]);
 
 function sanitizeOAuthErrorReason(reason: string | null): string {
   if (!reason) {
     return 'Connection failed — please try reconnecting.';
   }
   return (
-    OAUTH_ERROR_REASON_MESSAGES[reason] ?? 'Connection failed — please try reconnecting.'
+    OAUTH_ERROR_REASON_MESSAGES.get(reason) ?? 'Connection failed — please try reconnecting.'
   );
 }
 

@@ -53,10 +53,17 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
       );
     }
 
-    // Refuse automatic revocation on cross-site or non-navigation fetches (CSRF DoS defense).
+    // Refuse automatic revocation on cross-site, embedded, or non-navigation fetches (CSRF DoS defense).
     const secFetchSite = c.req.header('sec-fetch-site')?.trim().toLowerCase();
     const secFetchMode = c.req.header('sec-fetch-mode')?.trim().toLowerCase();
-    if (secFetchSite !== 'cross-site' && (secFetchMode === undefined || secFetchMode === 'navigate')) {
+    const secFetchDest = c.req.header('sec-fetch-dest')?.trim().toLowerCase();
+    const isEmbeddedDest =
+      secFetchDest === 'iframe' || secFetchDest === 'object' || secFetchDest === 'embed';
+    if (
+      secFetchSite !== 'cross-site' &&
+      !isEmbeddedDest &&
+      (secFetchMode === undefined || secFetchMode === 'navigate')
+    ) {
       await revokePoisonedGoogleHealthTokenIfNeeded(dbHandle.db, googleConfig, {
         fetchFn: options?.fetchFn,
         now: getNow,
@@ -250,11 +257,13 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
       );
     }
 
-    // RFC 9207 §2.4: reject mismatched or missing required issuer before exchanging the code.
-    const callbackIss = c.req.query('iss');
+    // RFC 9207 §2.4: reject duplicate, mismatched, or missing required issuer before exchanging the code.
+    const issValues = c.req.queries('iss') ?? [];
+    const callbackIss = issValues[0];
     if (
       pending.expectedIssuer !== undefined &&
-      ((pending.requireIssuerParam && !callbackIss) ||
+      (issValues.length > 1 ||
+        (pending.requireIssuerParam && !callbackIss) ||
         (callbackIss !== undefined && callbackIss !== pending.expectedIssuer))
     ) {
       const nowIso = getNow().toISOString();

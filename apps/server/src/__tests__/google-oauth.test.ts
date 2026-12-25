@@ -473,7 +473,7 @@ describe('Google OAuth config, loopback flow, refresh, expiry, and disconnect', 
     expect(revokeSpy).not.toHaveBeenCalled();
     expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.bad');
 
-    // 2. Non-navigate request (e.g. img/fetch no-cors) must NOT revoke
+    // 2. Non-navigate or embedded iframe request must NOT revoke
     const nonNavRes = await app.request('/auth/google/start', {
       headers: { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'no-cors' },
     });
@@ -481,12 +481,25 @@ describe('Google OAuth config, loopback flow, refresh, expiry, and disconnect', 
     expect(revokeSpy).not.toHaveBeenCalled();
     expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.bad');
 
-    // 3. Same-origin navigate with DISALLOWED_OAUTH_SCOPES auto-revokes and deletes token
+    const iframeRes = await app.request('/auth/google/start', {
+      headers: {
+        'Sec-Fetch-Site': 'same-origin',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'iframe',
+      },
+    });
+    expect(iframeRes.status).toBe(302);
+    expect(revokeSpy).not.toHaveBeenCalled();
+    expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.bad');
+
+    // 3. Same-origin navigate with DISALLOWED_OAUTH_SCOPES auto-revokes (with bounded timeout signal) and deletes token
     const navRes = await app.request('/auth/google/start', {
       headers: { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'navigate' },
     });
     expect(navRes.status).toBe(302);
     expect(revokeSpy).toHaveBeenCalledTimes(1);
+    const revokeInit = (revokeSpy.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(revokeInit?.signal).toBeInstanceOf(AbortSignal);
     expect(getOAuthToken(dbHandle.db, 'google-health')).toBeNull();
 
     // 4. Healthy state ignores ?reset=1 (no unauthenticated revocation)
