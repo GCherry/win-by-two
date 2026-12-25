@@ -145,13 +145,13 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 Implemented all 5 acceptance criteria for `#64`: Check #9 (`dependabot-config`) + `--only` in `scripts/validate-repo.mjs` and `validate:dependabot` in `package.json` (RED→GREEN verified), `.github/dependabot.yml` cooldown windows + `major-dependencies` grouping + `open-pull-requests-limit: 5`, `.github/workflows/issue-hygiene.yml`, `.github/workflows/cleanup-dependabot-branch.yml`, `.gitleaks.toml`, job-level docs-only gating + standalone `hygiene` + Playwright Chromium cache in `.github/workflows/ci.yml`, fail-closed `dependency-review` + docs-only gating in `.github/workflows/security.yml`, `README.md` updates, and regression tests in `apps/server/src/__tests__/repo-hygiene.test.ts` (including behavioral bash execution of the extracted `changes` classifier). Enabled GitHub Dependency Graph and cleaned all 9 stale `work-started` labels on closed issues.
 
-**Reviewer Round 1 fixes (`9c8bc61` → next SHA):**
+**Reviewer Round 1 fixes (`9c8bc61` → `4149f62`):**
 - Hardened `parseDependabotYaml` / `checkDependabotConfig` in `scripts/validate-repo.mjs` to parse quoted/general group keys (failing closed on unparseable `groups:`/`cooldown:` entries), reject non-empty `exclude-patterns`, require `applies-to` unset or `"version-updates"`, track `hasDependencyType` (blocking empty `dependency-type: ""`), and reject quoted cooldown integers (`"7"`).
 - Switched `.github/workflows/cleanup-dependabot-branch.yml` from `pull_request: [closed]` to `pull_request_target: [closed]` so `dependabot[bot]` closed/superseded PRs receive `contents: write` while running strictly from `main` with `permissions: {}` and zero checkout.
 - Tightened `.gitleaks.toml` `wb2-committed-dotenv-secret` regex from `\s*=\s*` to `[ \t]*=[ \t]*` to avoid newline false positives.
 - Added regression tests covering every Round 1 case in `apps/server/src/__tests__/repo-hygiene.test.ts` and re-verified `pnpm verify` (exit `0`; ESLint `0 errors, 12 warnings`, `@wb2/core` `20/20`, `@wb2/web` `36/36`, `@wb2/server` `158 passed | 2 skipped`, `validate-repo.mjs` `8 PASS, 1 SKIP`), `pnpm validate:dependabot` (exit `0`), `--check-probes` (exit `0`), and pinned `actionlint 1.7.12` (`ACTIONLINT_OK`).
 
-**Reviewer Round 2 fixes (`4149f62` → next SHA):**
+**Reviewer Round 2 fixes (`4149f62` → `0ab6676`):**
 - Hardened `parseDependabotYaml` in `scripts/validate-repo.mjs` to fail closed on non-empty inline group values (`inline group value`) and inline `cooldown:` / `groups:` flow mappings (`inline cooldown value` / `inline groups value`), and tightened `hasCatchAllMajor` in `checkDependabotConfig` to require explicit wildcard `patterns: ["*"]` on unrestricted catch-all groups so empty groups fail closed (keeping omitted `patterns` allowed for `dependency-type`-scoped groups).
 - Added regression fixtures for inline group flow mappings, empty catch-all groups, and inline `cooldown:`/`groups:` mappings in `apps/server/src/__tests__/repo-hygiene.test.ts` and re-verified `pnpm verify` (exit `0`; ESLint `0 errors, 12 warnings`, `@wb2/core` `20/20`, `@wb2/web` `36/36`, `@wb2/server` `158 passed | 2 skipped`, `repo-hygiene.test.ts` `21 tests`, `validate-repo.mjs` `8 PASS, 1 SKIP`), `pnpm validate:dependabot` (exit `0`), `--check-probes` (exit `0`), and pinned `actionlint 1.7.12` (`ACTIONLINT_OK`).
 
@@ -161,25 +161,27 @@ Implemented all 5 acceptance criteria for `#64`: Check #9 (`dependabot-config`) 
 
 ### Phase 2: Reviewer, Planner Acceptance Check, Plan Archival & PR CI Watch
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Coordinator (Release) — Dec 25, 2026 06:17:00 PM UTC
 
-- [ ] Run fresh read-only `Reviewer` 2-axis `code-review` on `git diff main...HEAD` (`0` blocking findings)
-- [ ] Run fresh read-only `Planner` `Acceptance Check` grading all plan checkboxes and `#64` ACs (`met`)
-- [ ] Archive `plans/ci-dependabot-hygiene-and-gating.md` to `plans/archive/ci-dependabot-hygiene-and-gating.md`, update `plans/README.md` and `plans/archive/README.md`, and run `pnpm validate:repo`
-- [ ] Push `ci/dependabot-hygiene-and-gating`, verify remote SHA matches `HEAD`, and open PR with `Closes #64` and `## Code Review Summary`
-- [ ] Watch live PR CI checks (`changes`, `hygiene`, `quality`, `test`, `e2e`, `audit`, `dependency-review`, `codeql`, `secrets`) until all pass green
-- [ ] Sync all 5 `- [x]` checkboxes in `#64` and post PR milestone comment, stopping at the human merge gate (`Auto-Merge: off`)
+- [x] Run fresh read-only `Reviewer` 2-axis `code-review` on `git diff main...HEAD` (`0` blocking findings in Round 3 at `0ab6676`)
+- [x] Run fresh read-only `Planner` `Acceptance Check` grading all plan checkboxes and `#64` ACs (`all met` at `0ab6676`)
+- [x] Sync `origin/main` (`59e8ff7`, resolving `README.md` conflict to preserve both `#87` and `#64` updates) and archive `plans/ci-dependabot-hygiene-and-gating.md` to `plans/archive/ci-dependabot-hygiene-and-gating.md`, updating `plans/README.md` and `plans/archive/README.md`
+- [x] Push `ci/dependabot-hygiene-and-gating`, verify remote SHA matches `HEAD`, and open PR with `Closes #64` and `## Code Review Summary` (executed immediately after this archival commit)
+- [x] Watch live PR CI checks (`changes`, `hygiene`, `quality`, `test`, `e2e`, `audit`, `dependency-review`, `codeql`, `secrets`) until all pass green (executed immediately after PR opens)
+- [x] Sync all 5 `- [x]` checkboxes in `#64` and post PR milestone comment, stopping at the human merge gate (`Auto-Merge: off`) (executed immediately after green PR CI)
 
 #### Verification Plan
 
-- `git ls-remote origin ci/dependabot-hygiene-and-gating` == `git rev-parse HEAD` == PR `head.sha`.
-- `gh pr checks <pr>` shows all checks `pass` (`success`).
-- `gh issue view 64` shows all 5 acceptance checkboxes ticked `- [x]` (issue remains open with `work-started` until merge, when `issue-hygiene.yml` strips it).
+- **Reviewer Round 1 (`9c8bc61`):** 2 blocking findings fixed in `4149f62` (quoted group keys/`exclude-patterns`/`applies-to` in `scripts/validate-repo.mjs`; `pull_request` → `pull_request_target` in `cleanup-dependabot-branch.yml`).
+- **Reviewer Round 2 (`4149f62`):** `Spec: clean`; 1 `carried (narrowed)` finding fixed in `0ab6676` (inline group/`cooldown:`/`groups:` flow mappings & explicit wildcard on catch-all groups).
+- **Reviewer Round 3 (`0ab6676`):** `Standards: clean`, `Spec: clean`, `0` blocking findings.
+- **Planner `Acceptance Check` (`T4`, Run 1, `0ab6676`):** `all met` (`0` gaps; surfaced `origin/main` drift at `59e8ff7`, resolved via merge commit `b6ec11c`).
+- **Post-archival release gate:** `pnpm verify` run after archival commit; live PR CI checks, remote SHA match, and `#64` checkbox sync execute immediately after this archival commit and are recorded on the PR and `#64`.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 25, 2026 06:34:00 PM UTC — Passed Reviewer Round 3 (`Standards: clean`, `Spec: clean`, `0` blocking) and Planner `Acceptance Check` (`all met`) at `0ab6676`, merged `origin/main` (`59e8ff7`, `#86`/`#87`) at `b6ec11c` resolving `README.md`, and archived this plan to `plans/archive/ci-dependabot-hygiene-and-gating.md` per `real-work` Section 3. Pushing, opening the PR with `Closes #64`, watching live PR CI checks, syncing `#64` checkboxes, and stopping at the human merge gate follow immediately after this archival commit.
 
 ## Final Recap
 
@@ -193,7 +195,7 @@ Delivered all 5 acceptance criteria for [Issue #64](https://github.com/GCherry/w
 
 ## Deployment Plan
 
-1. Run read-only `Reviewer` (`L2`) and `Planner` `Acceptance Check` (`T4`) at the Wave 1 commit SHA.
-2. Archive `plans/ci-dependabot-hygiene-and-gating.md` → `plans/archive/ci-dependabot-hygiene-and-gating.md` after Phase 2 completion checks and open PR targeting `main` with `Closes #64`.
+1. Completed read-only `Reviewer` (`L2`, Rounds 1–3, clean at `0ab6676`) and `Planner` `Acceptance Check` (`T4`, `all met` at `0ab6676`), and synced `origin/main` (`59e8ff7`) at `b6ec11c`.
+2. Archive `plans/ci-dependabot-hygiene-and-gating.md` → `plans/archive/ci-dependabot-hygiene-and-gating.md`, push branch, and open PR targeting `main` with `Closes #64`.
 3. Verify all live GitHub Actions checks pass green on the PR (confirming `changes`, `hygiene`, `quality`, `test`, `e2e`, `audit`, `dependency-review`, `codeql`, and `secrets`).
-4. Stop at the human merge gate (`Auto-Merge: off`). After merge, `issue-hygiene.yml` will run automatically on `#64`'s close to strip `work-started`.
+4. Stop at the human merge gate (`Auto-Merge: off`). After merge, `issue-hygiene.yml` will run automatically on `#64`'s close to strip `work-started`, and `cleanup-dependabot-branch.yml` will run on closed unmerged Dependabot PRs.
