@@ -23,6 +23,12 @@ export const GOOGLE_HEALTH_SCOPES = [
   'https://www.googleapis.com/auth/googlehealth.settings.readonly',
 ] as const;
 
+// Non-Health scopes must never be bundled into GOOGLE_HEALTH_SCOPES (ADR-0002).
+// Future Drive/Sheets export (#22) uses these scopes under OAuthTokenSource = 'google-drive'.
+export const GOOGLE_DRIVE_SCOPES = [
+  'https://www.googleapis.com/auth/drive.file',
+] as const;
+
 export const DEFAULT_GOOGLE_AUTH_URI = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const DEFAULT_GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';
 export const DEFAULT_GOOGLE_REVOKE_URI = 'https://oauth2.googleapis.com/revoke';

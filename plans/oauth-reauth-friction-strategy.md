@@ -111,7 +111,7 @@ None (`0` unresolved `Other` recommendations). Halting at the Wave 0 Ask-First G
 
 ### Phase 0: Triage, Scope Lock, `#22` Spec Sync & Wave 0 Gate
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Agent (`Planner`) — Dec 25, 2026 02:22:38 PM PST
 
 - [x] Verify `#47` against `main` (`a40dcb2`) and lock `Q1`–`Q4` decisions with maintainer.
@@ -119,7 +119,7 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 - [x] Author `plans/oauth-reauth-friction-strategy.md` with same-turn `## Grill` pass (`G1`–`G6` locked; `0` blocking Open Questions) and register in `plans/README.md`.
 - [x] Triage and claim Issue `#47` (`@me`, `ready-for-agent`, `work-started`, remove `needs-triage`, post AI-disclaimer `## Agent Brief` + Wave 0 kickoff comment).
 - [x] Sync Issue `#22` body to remove superseded bundled-scope references in favor of the separate `google-drive` OAuth flow (`ADR-0002`, `#47`).
-- [ ] Obtain maintainer Wave 0 approval to proceed to `Engineering` (`High`-risk Ask-First Gate for OAuth).
+- [x] Obtain maintainer Wave 0 approval to proceed to `Engineering` (`High`-risk Ask-First Gate for OAuth).
 
 #### Verification Plan
 
@@ -130,108 +130,115 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-_(complete once maintainer approves Wave 0 Gate)_
+Completed Dec 25, 2026 02:32:50 PM PST — Verified `#47` against `main` (`a40dcb2`), committed `plans/oauth-reauth-friction-strategy.md` (`df7ddf0`), claimed `#47` (`GCherry`, `ready-for-agent`, `work-started`, comment `#8077858910`), synced `#22` (`#8077864937`), passed `node scripts/validate-repo.mjs` (all 9 checks), and received maintainer Wave 0 approval (`approved`) to begin `Engineering` Waves 1–2.
 
 ## Wave 1: Server Multi-Token Boundary, Auto-Revoke & Fitbod Hardening <!-- serial -->
 
-**Triggered by:** Pending Wave 0 approval
+**Triggered by:** Maintainer Wave 0 approval — Dec 25, 2026 02:32:50 PM PST
 
 ### Phase 1A: Multi-Token `OAuthTokenSource`, Parameterized Google OAuth & CSRF-Safe Auto-Revoke
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Pending Wave 0 approval
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 25, 2026 02:32:50 PM PST
 
-- [ ] Add `export type OAuthTokenSource = DataSourceId | 'google-drive';` in `packages/core/src/types/core.ts` (keep `DataSourceId` strictly `'fitbod' | 'google-health'`).
-- [ ] Widen `apps/server/src/db/oauth.ts` (`OAuthRefreshLockTimeoutError`, `OAuthTokenRecord`, `UpsertOAuthTokenInput`, `refreshQueuesByDb`, `getOAuthToken`, `upsertOAuthToken`, `deleteOAuthToken`, `withTokenRefreshLock`, helpers) from `DataSourceId` to `OAuthTokenSource` with zero SQLite migration.
-- [ ] Export `GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const` in `apps/server/src/google/config.ts` (strictly isolated from `GOOGLE_HEALTH_SCOPES`).
-- [ ] Parameterize `apps/server/src/google/oauth.ts` (`buildGoogleAuthUrl`, `exchangeGoogleAuthCode`, `getValidGoogleAccessToken`, `disconnectGoogleToken`, preserving `disconnectGoogleHealth` wrapper) by `source: OAuthTokenSource`, `scopes: readonly string[]`, and `redirectUri`; omit `include_granted_scopes` unconditionally; guard `recordSyncState` strictly to `source === 'google-health'`; set `google-health` `status: 'syncing'` in `exchangeGoogleAuthCode` before background auto-sync starts.
-- [ ] Add `isDisallowedOAuthScopesSyncState(row)` helper (checks `status === 'needs-reconnect' && lastErrorCode === 'auth_revoked' && (lastErrorMessage ?? '').includes('DISALLOWED_OAUTH_SCOPES')`).
-- [ ] Update `GET /auth/google/start` in `apps/server/src/routes/auth-sync.ts` (no `?reset=1` param) to best-effort revoke (`revokeOAuthTokenBestEffort`) and delete the poisoned `google-health` token before redirecting only when `isDisallowedOAuthScopesSyncState` is true, `Sec-Fetch-Site !== 'cross-site'`, and `Sec-Fetch-Mode` (if present) is `'navigate'`.
-- [ ] Add unit/integration tests in `apps/server/src/__tests__/db.test.ts` and `apps/server/src/__tests__/google-oauth.test.ts` covering `'google-drive'` token storage & lock isolation (no `sync_state` pollution), `google-health` `'syncing'` post-callback state, `DISALLOWED_OAUTH_SCOPES` auto-revoke happy path, cross-site `Sec-Fetch-Site: cross-site` refusal, non-navigate `Sec-Fetch-Mode` refusal, and unchanged `401 invalid_grant` behavior (no auto-revoke).
+- [x] Add `export type OAuthTokenSource = DataSourceId | 'google-drive';` in `packages/core/src/types/core.ts` (keep `DataSourceId` strictly `'fitbod' | 'google-health'`).
+- [x] Widen `apps/server/src/db/oauth.ts` (`OAuthRefreshLockTimeoutError`, `OAuthTokenRecord`, `UpsertOAuthTokenInput`, `refreshQueuesByDb`, `getOAuthToken`, `upsertOAuthToken`, `deleteOAuthToken`, `withTokenRefreshLock`, helpers) from `DataSourceId` to `OAuthTokenSource` with zero SQLite migration.
+- [x] Export `GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const` in `apps/server/src/google/config.ts` (strictly isolated from `GOOGLE_HEALTH_SCOPES`).
+- [x] Parameterize `apps/server/src/google/oauth.ts` (`buildGoogleAuthUrl`, `exchangeGoogleAuthCode`, `getValidGoogleAccessToken`, `disconnectGoogleToken`, preserving `disconnectGoogleHealth` wrapper) by `source: OAuthTokenSource`, `scopes: readonly string[]`, and `redirectUri`; omit `include_granted_scopes` unconditionally; guard `recordSyncState` strictly to `source === 'google-health'`; set `google-health` `status: 'syncing'` in `exchangeGoogleAuthCode` before background auto-sync starts.
+- [x] Add `isDisallowedOAuthScopesSyncState(row)` helper (checks `status === 'needs-reconnect' && lastErrorCode === 'auth_revoked' && (lastErrorMessage ?? '').includes('DISALLOWED_OAUTH_SCOPES')`).
+- [x] Update `GET /auth/google/start` in `apps/server/src/routes/auth-sync.ts` (no `?reset=1` param) to best-effort revoke (`revokeOAuthTokenBestEffort`) and delete the poisoned `google-health` token before redirecting only when `isDisallowedOAuthScopesSyncState` is true, `Sec-Fetch-Site !== 'cross-site'`, and `Sec-Fetch-Mode` (if present) is `'navigate'`.
+- [x] Add unit/integration tests in `apps/server/src/__tests__/db.test.ts` and `apps/server/src/__tests__/google-oauth.test.ts` covering `'google-drive'` token storage & lock isolation (no `sync_state` pollution), `google-health` `'syncing'` post-callback state, `DISALLOWED_OAUTH_SCOPES` auto-revoke happy path, cross-site `Sec-Fetch-Site: cross-site` refusal, non-navigate `Sec-Fetch-Mode` refusal, and unchanged `401 invalid_grant` behavior (no auto-revoke).
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/server exec vitest run src/__tests__/db.test.ts src/__tests__/google-oauth.test.ts src/__tests__/google-sync.test.ts src/__tests__/contract-invariants.test.ts` exits `0`.
-- `pnpm --filter @wb2/server exec eslint src/db/oauth.ts src/google/config.ts src/google/oauth.ts src/routes/auth-sync.ts` exits `0` with `0` warnings.
+- `pnpm --filter @wb2/core build` exited `0`.
+- `pnpm --filter @wb2/server exec vitest run src/__tests__/db.test.ts src/__tests__/google-oauth.test.ts src/__tests__/google-sync.test.ts src/__tests__/contract-invariants.test.ts` exited `0` (`4 passed (4)`, `26 passed (26)`).
+- `pnpm --filter @wb2/server exec eslint --max-warnings=0 src/db/oauth.ts src/google/config.ts src/google/oauth.ts src/routes/auth-sync.ts` exited `0` (`0` warnings; `google/oauth.ts` `431` lines, `routes/auth-sync.ts` `434` lines).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Phase 1A — Added `OAuthTokenSource = DataSourceId | 'google-drive'` without altering `DataSourceId` or SQLite migrations, widened `db/oauth.ts` helpers, exported isolated `GOOGLE_DRIVE_SCOPES`, parameterized `google/oauth.ts` with `sync_state` restricted to `'google-health'` and `'syncing'` set on exchange, and added CSRF-safe `DISALLOWED_OAUTH_SCOPES` auto-revoke in `GET /auth/google/start`. Verified TDD red-to-green across all 26 tests with zero ESLint warnings.
 
 ### Phase 1B: Fitbod Discovery Cache, Refresh Lifecycle & RFC 9207 `iss` Validation
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Pending Phase 1A completion
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 25, 2026 02:34:25 PM PST
 
-- [ ] Add optional `expectedIssuer?: string` and `requireIssuerParam?: boolean` fields to `PendingAuthEntry` in `apps/server/src/shared/oauth-common.ts`.
-- [ ] Extract `apps/server/src/fitbod/discovery.ts` (re-exported from `apps/server/src/fitbod/oauth.ts`) capturing `issuer` and `authorization_response_iss_parameter_supported` from RFC 8414 metadata, with `WeakMap<ServerFetch, Map<string, CachedDiscovery>>` cache (1h TTL via injected `now`), error invalidation (`invalidateFitbodOAuthMetadataCache`), and `clearFitbodOAuthMetadataCache` for tests.
-- [ ] Update `apps/server/src/fitbod/oauth.ts`:
+- [x] Add optional `expectedIssuer?: string` and `requireIssuerParam?: boolean` fields to `PendingAuthEntry` in `apps/server/src/shared/oauth-common.ts`.
+- [x] Extract `apps/server/src/fitbod/discovery.ts` (re-exported from `apps/server/src/fitbod/oauth.ts`) capturing `issuer` and `authorization_response_iss_parameter_supported` from RFC 8414 metadata, with `WeakMap<ServerFetch, Map<string, CachedDiscovery>>` cache (1h TTL via injected `now`), error invalidation (`invalidateFitbodOAuthMetadataCache`), and `clearFitbodOAuthMetadataCache` for tests.
+- [x] Update `apps/server/src/fitbod/oauth.ts`:
   - `buildFitbodAuthUrl` persists `expectedIssuer` and `requireIssuerParam` in `PendingAuthEntry`.
   - `exchangeFitbodAuthCode` stores `refreshTokenExpiresAt: null` when `payload.refresh_token_expires_in` is omitted (parity with `google/oauth.ts`).
   - `refreshFitbodAccessToken` resets `refreshTokenExpiresAt` to `null` when `payload.refresh_token` rotates without returning `refresh_token_expires_in`, invalidates the discovery cache on auth/token errors, and clears stale `token_expired` error state in `sync_state` on refresh success.
   - `refreshFitbodAccessToken` and `getValidFitbodAccessToken` always attempt a real refresh when `current.refreshToken` is present even if local `refreshTokenExpiresAt` has elapsed; enter `needs-reconnect` only on upstream rejection (`400 invalid_grant` / `401`) or missing `refreshToken`.
-- [ ] Validate RFC 9207 §2.4 `iss` fail-closed in `/auth/fitbod/callback` (`apps/server/src/routes/auth-sync.ts`) before calling `exchangeFitbodAuthCode`, redirecting with `status=error&reason=invalid_issuer` on mismatch or missing required `iss`.
-- [ ] Add unit/integration tests in `apps/server/src/__tests__/fitbod-oauth.test.ts` and `apps/server/src/__tests__/oauth-parity.test.ts` covering discovery cache hit/TTL expiry/invalidation, distinct `fetchMock` isolation, omitted `refresh_token_expires_in` → `null`, rotation clearing stale expiry, refresh attempt past local `refreshTokenExpiresAt` (succeeds when upstream accepts; enters `needs-reconnect` on `400 invalid_grant`), clearing stale `token_expired` error state, and RFC 9207 `iss` match/mismatch/missing-required cases.
+- [x] Validate RFC 9207 §2.4 `iss` fail-closed in `/auth/fitbod/callback` (`apps/server/src/routes/auth-sync.ts`) before calling `exchangeFitbodAuthCode`, redirecting with `status=error&reason=invalid_issuer` on mismatch or missing required `iss`.
+- [x] Add unit/integration tests in `apps/server/src/__tests__/fitbod-oauth.test.ts` covering discovery cache hit/TTL expiry/invalidation, distinct `fetchMock` isolation, omitted `refresh_token_expires_in` → `null`, rotation clearing stale expiry, refresh attempt past local `refreshTokenExpiresAt` (succeeds when upstream accepts; enters `needs-reconnect` on `400 invalid_grant`), clearing stale `token_expired` error state, and RFC 9207 `iss` match/mismatch/missing-required cases.
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/server exec vitest run src/__tests__/fitbod-oauth.test.ts src/__tests__/oauth-parity.test.ts src/__tests__/oauth-refresh-lock.test.ts` exits `0`.
-- `wc -l apps/server/src/fitbod/oauth.ts apps/server/src/fitbod/discovery.ts apps/server/src/routes/auth-sync.ts` shows each file below `500` lines; ESLint exits `0` with `0` warnings.
+- `pnpm --filter @wb2/server exec vitest run src/__tests__/fitbod-oauth.test.ts src/__tests__/oauth-parity.test.ts src/__tests__/oauth-refresh-lock.test.ts` exited `0` (`3 passed (3)`, `23 passed (23)`).
+- `wc -l apps/server/src/fitbod/oauth.ts apps/server/src/fitbod/discovery.ts apps/server/src/routes/auth-sync.ts` → `420`, `211`, `459` (each `< 500` lines); `eslint --max-warnings=0` exited `0`.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Phase 1B — Extracted `apps/server/src/fitbod/discovery.ts` with per-`fetchFn` `WeakMap` 1h TTL caching and exact RFC 9207 `issuer` validation, removed premature local `refreshTokenExpiresAt` lockouts, stored `null` when omitted or reset on rotation without a new TTL, invalidated discovery cache on token errors, recovered stale `token_expired` `sync_state` on refresh success, and added fail-closed RFC 9207 §2.4 `iss` verification in `/auth/fitbod/callback`. Verified TDD red-to-green across all 23 tests with zero ESLint warnings.
 
 ## Wave 2: Reconnect UX & Documentation Runbook <!-- parallel: up to 2 tracks -->
 
-**Triggered by:** Pending Wave 1 completion
+**Triggered by:** Wave 1 completion — Dec 25, 2026 02:35:42 PM PST
 
 ### Phase 2A: Web Reconnect UX, `returnTo` Preservation, `expiringSoon` Banner & Post-Reconnect Feedback
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Pending Wave 1 completion
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 25, 2026 02:35:42 PM PST
 
-- [ ] Add `apps/web/src/features/sync/oauth-links.ts` exporting `buildOAuthStartHref(source, activeNav)` (`returnTo=/` on default `dashboard`; `returnTo=${encodeURIComponent(\`/?nav=${activeNav}\`)}` on non-dashboard views) and allowlist helper for `?nav=` query values matching `NavDestination`.
-- [ ] Initialize `activeNav` in `apps/web/src/app/providers.tsx` from the allowlisted `?nav=` query parameter.
-- [ ] Update `SourceStatusPills.tsx`, `ReconnectBanner.tsx`, and `DataSourcesPanel.tsx` to use `buildOAuthStartHref(source, activeNav)`.
-- [ ] Extend `ReconnectBanner.tsx` to render a dismissible non-blocking warning banner for `expiringSoon` (`<= 24h`) sources using a distinct CTA label (`Reconnect <label>` / `Renew <label>`, preserving `SourceStatusPills`'s unique `Expires ≤ 24h` accessible name).
-- [ ] Extract `apps/web/src/features/sync/useOAuthCallbackFeedback.ts` and `apps/web/src/features/sync/OAuthFeedbackBanner.tsx`, wire them into `apps/web/src/app/AppShell.tsx` (stripping `oauth`, `status`, `reason`, and `nav` from the URL):
+- [x] Add `apps/web/src/features/sync/oauth-links.ts` exporting `buildOAuthStartHref(source, activeNav)` (`returnTo=/` on default `dashboard`; `returnTo=${encodeURIComponent("/?nav=<activeNav>")}` on non-dashboard views) and allowlist helper for `?nav=` query values matching `NavDestination`.
+- [x] Initialize `activeNav` in `apps/web/src/app/providers.tsx` from the allowlisted `?nav=` query parameter.
+- [x] Update `SourceStatusPills.tsx`, `ReconnectBanner.tsx`, and `DataSourcesPanel.tsx` to use `buildOAuthStartHref(source, activeNav)`.
+- [x] Extend `ReconnectBanner.tsx` to render a dismissible non-blocking warning banner for `expiringSoon` (`<= 24h`) sources using a distinct CTA label (`Renew <label>`, preserving `SourceStatusPills`'s unique `Expires ≤ 24h` accessible name).
+- [x] Extract `apps/web/src/features/sync/useOAuthCallbackFeedback.ts` and `apps/web/src/features/sync/OAuthFeedbackBanner.tsx`, wire them into `apps/web/src/app/AppShell.tsx` (stripping `oauth`, `status`, `reason`, and `nav` from the URL):
   - Show dismissible feedback for `connected` / syncing / `error` (sanitized reason mapping, never echoing raw untrusted query strings).
-  - Poll `/api/health` boundedly (every `1500ms`, max `20_000ms`), stopping immediately when the source leaves `'syncing'` or on unmount, and invalidating synced TanStack Query keys when sync settles.
-- [ ] Add tests in `apps/web/src/__tests__/AppShell.test.tsx` and `apps/web/src/__tests__/SettingsView.test.tsx` covering `returnTo` on `dashboard` vs. `settings`/`workouts-biometrics`, `?nav=` restoration, dismissible `expiringSoon` banner (distinct accessible CTA label), callback feedback states (`connected`, `syncing`, `error`/`invalid_state`/`invalid_issuer`), bounded polling stop + cleanup, and full `AppShell` navigation usability.
+  - Poll `/api/health` boundedly (every `1500ms`, max `20_000ms`), stopping immediately when the source leaves `'syncing'`, on dismiss, on 20s timeout (updating honestly to `'Connected — initial sync is continuing in the background.'`), or on unmount, and invalidating synced TanStack Query keys when sync settles.
+- [x] Add tests in `apps/web/src/__tests__/AppShell.test.tsx` and update `apps/web/src/__tests__/SettingsView.test.tsx` covering `returnTo` on `dashboard` vs. `settings`/`workouts-biometrics`, `?nav=` restoration, dismissible `expiringSoon` banner (distinct accessible CTA label), callback feedback states (`connected`, `syncing`, `error`/`invalid_issuer`/sanitized unknown reason), bounded polling stop + cleanup, and full `AppShell` navigation usability.
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/web exec vitest run src/__tests__/AppShell.test.tsx src/__tests__/SettingsView.test.tsx` exits `0`.
-- `pnpm verify` exits `0` (lint with `0` warnings, typecheck, build, all unit/integration tests, and `pnpm validate:repo`).
-- `wc -l apps/web/src/app/AppShell.tsx` stays below `500` lines.
+- `pnpm verify` exited `0` (`eslint .` with `0` warnings; `tsc --noEmit` clean across all 3 packages; builds clean for `@wb2/core`, `@wb2/server`, `@wb2/web`; `@wb2/core` `2 passed (2)` / `28 passed (28)`; `@wb2/web` `5 passed (5)` / `40 passed (40)`; `@wb2/server` `29 passed | 2 skipped (31)` / `185 passed | 2 skipped (187)` — live smoke tests skipped hermetically; `pnpm validate:repo` 9/9 `[PASS]`).
+- `wc -l apps/web/src/app/AppShell.tsx` → `435` lines (`< 500`).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Phase 2A — Added `oauth-links.ts`, `OAuthFeedbackBanner.tsx`, and `useOAuthCallbackFeedback.ts`; initialized `activeNav` from allowlisted `?nav=`; updated `SourceStatusPills`, `ReconnectBanner`, and `DataSourcesPanel` to preserve view across reconnects; added dismissible `expiringSoon` warning banners with distinct `Renew <label>` CTA; and wired sanitized callback feedback with stable ref-backed bounded `/api/health` polling (`1500ms` interval, `20_000ms` cap with honest timeout transition). Verified with `pnpm verify` exiting `0`.
 
 ### Phase 2B: OAuth Production Runbook, Integration Docs & ADR-0002 Clarification
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Pending Wave 1 completion
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 25, 2026 02:35:42 PM PST
 
-- [ ] Update `docs/integrations/google-health-api.md` with a concise step-by-step optional runbook for switching a single-user personal Google Cloud OAuth app from `Testing` (7-day refresh token, zero-infra default) to `In production` (Unverified, `<100` users, CASA-exempt), plus the new `GOOGLE_DRIVE_SCOPES` / `OAuthTokenSource` separation note and CSRF-safe `DISALLOWED_OAUTH_SCOPES` auto-revoke behavior.
-- [ ] Update `docs/integrations/fitbod-mcp.md` to document the `WeakMap<ServerFetch, ...>` discovery cache (`fitbod/discovery.ts`), real-refresh-first behavior when `refresh_token_expires_in` is omitted or rotated, and RFC 9207 `iss` validation.
-- [ ] Add a one-line clarification to `docs/adr/0002-google-health-v4-strict-scope-separation.md` noting that `google-drive` lives under `OAuthTokenSource` rather than **Sync Source** (`DataSourceId`).
+- [x] Update `docs/integrations/google-health-api.md` with a concise step-by-step optional runbook for switching a single-user personal Google Cloud OAuth app from `Testing` (7-day refresh token, zero-infra default) to `In production` (Unverified, `<100` users, CASA-exempt), plus the new `GOOGLE_DRIVE_SCOPES` / `OAuthTokenSource` separation note and CSRF-safe `DISALLOWED_OAUTH_SCOPES` auto-revoke behavior.
+- [x] Update `docs/integrations/fitbod-mcp.md` to document the `WeakMap<ServerFetch, ...>` discovery cache (`fitbod/discovery.ts`), real-refresh-first behavior when `refresh_token_expires_in` is omitted or rotated, and RFC 9207 `iss` callback validation.
+- [x] Add a one-line clarification to `docs/adr/0002-google-health-v4-strict-scope-separation.md` noting that `google-drive` lives under `OAuthTokenSource` rather than **Sync Source** (`DataSourceId`).
 
 #### Verification Plan
 
-- `node scripts/validate-repo.mjs` exits `0` (relative links, plan indexes, and glossary `_Avoid_` scan all pass).
-- Verify `git diff` touches zero files on `gh-pages` and leaves `oauth-client.json` untouched.
+- `pnpm validate:repo` (inside `pnpm verify`) exited `0` (all 9 checks `[PASS]`, including `Relative Markdown Links` across 45 files, `Plan Indexes`, and `Hooks & Glossary _Avoid_ Scan` across 18 `_Avoid_` terms).
+- `git diff --name-only main` confirms zero changes to `gh-pages`, `oauth-client.json`, `apps/server/drizzle/`, `apps/server/src/db/schema.ts`, or `pnpm-lock.yaml`.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Phase 2B — Updated Google Health integration docs with the optional personal-use `In production` (Unverified, `<100` users, CASA-exempt) runbook and auto-revoke / `OAuthTokenSource` notes, updated Fitbod MCP docs for discovery caching, refresh lifecycle, and RFC 9207 `iss`, and clarified `OAuthTokenSource` vs. **Sync Source** in ADR-0002.
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Scope delivered for [#47](https://github.com/GCherry/win-by-two/issues/47):**
+  - Widened token/lock persistence to `OAuthTokenSource = DataSourceId | 'google-drive'` with zero SQLite migrations while keeping `DataSourceId` strictly `'fitbod' | 'google-health'`.
+  - Exported isolated `GOOGLE_DRIVE_SCOPES` and parameterized `google/oauth.ts` (`sync_state` strictly restricted to `'google-health'`, set to `'syncing'` immediately on exchange).
+  - Added CSRF-safe `DISALLOWED_OAUTH_SCOPES` auto-revoke in `GET /auth/google/start` (no `?reset=1`; gated by `Sec-Fetch-Site !== 'cross-site'` and navigation `Sec-Fetch-Mode`).
+  - Extracted `apps/server/src/fitbod/discovery.ts` (`WeakMap<ServerFetch, ...>` 1h TTL cache + exact RFC 9207 `issuer` capture + error invalidation), removed premature Day-7 Fitbod lockouts, stored/reset `refreshTokenExpiresAt` to `null` when omitted or rotated without a new TTL, cleared stale `token_expired` on refresh success, and enforced fail-closed RFC 9207 §2.4 `iss` checks in `/auth/fitbod/callback`.
+  - Shipped `returnTo`/`?nav=` route preservation, dismissible `expiringSoon` banners (`Renew <label>`), sanitized post-reconnect callback feedback, and bounded `/api/health` polling (`1500ms`, max `20_000ms` with honest timeout transition), plus updated integration docs and ADR-0002.
+- **Verification summary:** `pnpm verify` exited `0` (ESLint `0` warnings, typecheck clean, all 3 package builds clean, `28` core + `40` web + `185` server tests passing, `2` live smoke tests skipped hermetically, `validate:repo` 9/9 `[PASS]`). All modified production files remain `< 500` lines (`AppShell.tsx` `435`, `fitbod/oauth.ts` `420`, `fitbod/discovery.ts` `211`, `google/oauth.ts` `431`, `routes/auth-sync.ts` `459`).
+- **Scope exclusions preserved:** `gh-pages` and `oauth-client.json` untouched, zero SQLite migrations, no `/auth/google-drive/*` routes or Export modal UI (owned by `#22`, whose spec was synced in Wave 0), no `wb2 auth` CLI browser launcher, `#79` and `#46` untouched.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+Two-way door change with zero SQLite migrations and zero changes to `gh-pages` (`oauth-client.json`), environment variables, or external infrastructure. Roll out by merging the PR to `main` after human review and CI checks pass (`Auto-Merge: off`). Roll back cleanly via PR revert if needed. No manual post-merge steps are required unless the maintainer optionally follows the new personal-use Google OAuth `In production` runbook in `docs/integrations/google-health-api.md`.

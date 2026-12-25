@@ -11,12 +11,12 @@ import {
 } from '@wb2/core/hooks';
 import type { DataSourceId, SyncSourceStatus } from '@wb2/core/types';
 import { Clock, History, Link2, RefreshCw, Unlink } from 'lucide-react';
-import { wb2Client } from '../../app/providers.js';
+import { useShellPreferences, wb2Client } from '../../app/providers.js';
+import { buildOAuthStartHref } from '../sync/oauth-links.js';
 
 interface SourceCardMeta {
   source: DataSourceId;
   label: string;
-  connectHref: string;
   connectLabel: string;
   description: string;
   supportsFullBackfill?: boolean;
@@ -26,7 +26,6 @@ const SOURCE_CARDS: readonly SourceCardMeta[] = [
   {
     source: 'fitbod',
     label: 'Fitbod MCP',
-    connectHref: '/auth/fitbod/start?returnTo=/',
     connectLabel: 'Connect Fitbod MCP',
     description:
       'OAuth 2.1 + PKCE + CIMD over Streamable HTTP (365d initial backfill, 7-day rolling incremental sync, optional full-history backfill).',
@@ -35,7 +34,6 @@ const SOURCE_CARDS: readonly SourceCardMeta[] = [
   {
     source: 'google-health',
     label: 'Google Health',
-    connectHref: '/auth/google/start?returnTo=/',
     connectLabel: 'Connect Google Health',
     description:
       'Local loopback OAuth (365d initial backfill, 7-day rolling incremental sync via dailyRollUp & reconcile).',
@@ -69,6 +67,7 @@ function statusBadgeMeta(status: SyncSourceStatus): { label: string; className: 
 }
 
 export function DataSourcesPanel() {
+  const { activeNav } = useShellPreferences();
   const queryClient = useQueryClient();
   const healthQuery = useQuery(healthQueryOptions(wb2Client));
 
@@ -137,6 +136,7 @@ export function DataSourcesPanel() {
           const isDisconnecting =
             disconnectMutation.isPending && disconnectMutation.variables === meta.source;
           const isConfigured = status.oauthConfigured !== false;
+          const connectHref = buildOAuthStartHref(meta.source, activeNav);
 
           return (
             <div
@@ -180,7 +180,7 @@ export function DataSourcesPanel() {
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {!isConnectedOrErrored ? (
                   <a
-                    href={isConfigured ? meta.connectHref : undefined}
+                    href={isConfigured ? connectHref : undefined}
                     aria-disabled={!isConfigured}
                     tabIndex={isConfigured ? undefined : -1}
                     className={`min-h-9 px-3.5 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90 ${
@@ -221,7 +221,7 @@ export function DataSourcesPanel() {
 
                     {(status.state === 'needs-reconnect' || status.expiringSoon) && (
                       <a
-                        href={meta.connectHref}
+                        href={connectHref}
                         className="min-h-9 px-3 py-1.5 rounded-xl bg-accent-2 text-accent-2-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90"
                       >
                         <Link2 className="w-3.5 h-3.5" aria-hidden="true" />

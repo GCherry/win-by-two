@@ -3,14 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { createDb, type Wb2DbHandle } from '../db/client.js';
 import { getOAuthToken, upsertOAuthToken } from '../db/oauth.js';
-import { workouts } from '../db/schema.js';
+import { syncState, workouts } from '../db/schema.js';
 import { assertSafeOAuthEndpoint, loadFitbodOAuthConfig } from '../fitbod/config.js';
 import {
   buildFitbodAuthUrl,
   discoverFitbodOAuthMetadata,
+  exchangeFitbodAuthCode,
   getValidFitbodAccessToken,
+  refreshFitbodAccessToken,
 } from '../fitbod/oauth.js';
 import { PendingOAuthStateStore } from '../shared/oauth-common.js';
+import { recordSyncState } from '../shared/sync-state.js';
 
 const handles: Wb2DbHandle[] = [];
 
@@ -322,5 +325,306 @@ describe('Fitbod OAuth 2.1 + PKCE S256 + RFC 8707 + CIMD (unit)', () => {
       headers: { Origin: 'http://127.0.0.1:5173' },
     });
     expect(allowedOrigin.status).toBe(200);
+  });
+
+  it('caches RFC 9728 / RFC 8414 discovery metadata per fetchFn for 1h TTL and isolates distinct fetch mocks', async () => {
+    const config = loadFitbodOAuthConfig();
+    let nowMs = Date.parse('2026-12-18T12:00:00.000Z');
+    const makeFetch = (authBase: string) =>
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/.well-known/oauth-protected-resource')) {
+          return new Response(JSON.stringify({ authorization_servers: [authBase] }), {
+            status: 200,
+          });
+        }
+        if (url.includes('/.well-known/oauth-authorization-server')) {
+          return new Response(
+            JSON.stringify({
+              issuer: authBase,
+              authorization_endpoint: `${authBase}/oauth/authorize`,
+              token_endpoint: `${authBase}/oauth/token`,
+              authorization_response_iss_parameter_supported: true,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('Not found', { status: 404 });
+      });
+
+    const fetchA = makeFetch('https://auth-a.fitbod.me');
+    const fetchB = makeFetch('https://auth-b.fitbod.me');
+
+    const firstA = await discoverFitbodOAuthMetadata(config, {
+      fetchFn: fetchA,
+      now: () => new Date(nowMs),
+    });
+    expect(firstA.issuer).toBe('https://auth-a.fitbod.me');
+    expect(firstA.authorizationResponseIssParameterSupported).toBe(true);
+    expect(fetchA).toHaveBeenCalledTimes(2);
+
+    // Cache hit within 1h TTL
+    nowMs += 30 * 60 * 1000;
+    const secondA = await discoverFitbodOAuthMetadata(config, {
+      fetchFn: fetchA,
+      now: () => new Date(nowMs),
+    });
+    expect(secondA.authorizationEndpoint).toBe('https://auth-a.fitbod.me/oauth/authorize');
+    expect(fetchA).toHaveBeenCalledTimes(2);
+
+    // Distinct fetchFn reference must NOT share cached entry
+    const firstB = await discoverFitbodOAuthMetadata(config, {
+      fetchFn: fetchB,
+      now: () => new Date(nowMs),
+    });
+    expect(firstB.issuer).toBe('https://auth-b.fitbod.me');
+    expect(fetchB).toHaveBeenCalledTimes(2);
+
+    // After 1h TTL expires, re-discovers
+    nowMs += 31 * 60 * 1000;
+    await discoverFitbodOAuthMetadata(config, {
+      fetchFn: fetchA,
+      now: () => new Date(nowMs),
+    });
+    expect(fetchA).toHaveBeenCalledTimes(4);
+  });
+
+  it('stores null refreshTokenExpiresAt when omitted, clears stale expiry on rotation, and invalidates discovery cache on token error', async () => {
+    const handle = createTestDb();
+    const nowMs = Date.parse('2026-12-18T12:00:00.000Z');
+    const config = loadFitbodOAuthConfig();
+
+    let discoveryCalls = 0;
+    let shouldFailRefresh = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/.well-known/oauth-protected-resource')) {
+        discoveryCalls += 1;
+        return new Response(JSON.stringify({ authorization_servers: ['https://auth.fitbod.me'] }), {
+          status: 200,
+        });
+      }
+      if (url.includes('/.well-known/oauth-authorization-server')) {
+        return new Response(
+          JSON.stringify({
+            issuer: 'https://auth.fitbod.me',
+            authorization_endpoint: 'https://auth.fitbod.me/oauth/authorize',
+            token_endpoint: 'https://auth.fitbod.me/oauth/token',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://auth.fitbod.me/oauth/token') {
+        if (shouldFailRefresh) {
+          return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 });
+        }
+        return new Response(
+          JSON.stringify({
+            access_token: 'acc-no-refresh-exp',
+            refresh_token: 'ref-no-refresh-exp',
+            expires_in: 300,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const metadata = await discoverFitbodOAuthMetadata(config, {
+      fetchFn: fetchMock,
+      now: () => new Date(nowMs),
+    });
+    expect(discoveryCalls).toBe(1);
+
+    const store = new PendingOAuthStateStore();
+    const { state } = buildFitbodAuthUrl(config, metadata, store, { nowMs });
+    const pending = store.consume(state, nowMs)!;
+
+    await exchangeFitbodAuthCode(
+      handle.db,
+      config,
+      metadata,
+      { code: 'code-1', pending },
+      { fetchFn: fetchMock, now: () => new Date(nowMs) },
+    );
+    expect(getOAuthToken(handle.db, 'fitbod')?.refreshTokenExpiresAt).toBeNull();
+
+    // Seed stale refreshTokenExpiresAt and rotate refresh token without refresh_token_expires_in
+    upsertOAuthToken(handle.db, {
+      source: 'fitbod',
+      accessToken: 'acc-old',
+      refreshToken: 'ref-old',
+      expiresAt: new Date(nowMs - 10_000).toISOString(),
+      refreshTokenExpiresAt: new Date(nowMs + 24 * 60 * 60 * 1000).toISOString(),
+    });
+    const rotated = await refreshFitbodAccessToken(handle.db, config, {
+      fetchFn: fetchMock,
+      now: () => new Date(nowMs),
+      force: true,
+    });
+    expect(rotated.refreshToken).toBe('ref-no-refresh-exp');
+    expect(rotated.refreshTokenExpiresAt).toBeNull();
+    expect(discoveryCalls).toBe(1); // Reused cached discovery metadata
+
+    // Token error invalidates cached discovery metadata
+    shouldFailRefresh = true;
+    await expect(
+      refreshFitbodAccessToken(handle.db, config, {
+        fetchFn: fetchMock,
+        now: () => new Date(nowMs),
+        force: true,
+      }),
+    ).rejects.toMatchObject({ code: 'auth_revoked', requiresReconnect: true });
+
+    await discoverFitbodOAuthMetadata(config, {
+      fetchFn: fetchMock,
+      now: () => new Date(nowMs),
+    });
+    expect(discoveryCalls).toBe(2);
+  });
+
+  it('attempts real refresh even past local refreshTokenExpiresAt and clears stale token_expired on success', async () => {
+    const handle = createTestDb();
+    const nowMs = Date.parse('2026-12-25T12:00:00.000Z');
+    const config = loadFitbodOAuthConfig({
+      explicitConfig: {
+        authUri: 'https://auth.fitbod.me/oauth/authorize',
+        tokenUri: 'https://auth.fitbod.me/oauth/token',
+      },
+    });
+
+    upsertOAuthToken(handle.db, {
+      source: 'fitbod',
+      accessToken: 'acc-stale',
+      refreshToken: 'ref-still-valid-upstream',
+      expiresAt: new Date(nowMs - 60_000).toISOString(),
+      refreshTokenExpiresAt: new Date(nowMs - 3_600_000).toISOString(),
+    });
+    recordSyncState(handle.db, 'fitbod', {
+      status: 'needs-reconnect',
+      lastErrorCode: 'token_expired',
+      lastErrorMessage: 'Token expired — Reconnect required',
+      updatedAt: new Date(nowMs - 60_000).toISOString(),
+    });
+
+    const okFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'acc-recovered',
+          refresh_token: 'ref-rotated-2',
+          expires_in: 300,
+        }),
+        { status: 200 },
+      ),
+    );
+    const recovered = await getValidFitbodAccessToken(handle.db, config, {
+      fetchFn: okFetch,
+      now: () => new Date(nowMs),
+    });
+    expect(recovered).toBe('acc-recovered');
+    expect(okFetch).toHaveBeenCalledTimes(1);
+    const stateAfterOk = handle.db.select().from(syncState).all()[0]!;
+    expect(stateAfterOk.status).toBe('connected');
+    expect(stateAfterOk.lastErrorCode).toBeNull();
+    expect(stateAfterOk.lastErrorMessage).toBeNull();
+
+    // When upstream actually rejects refresh, transitions cleanly to needs-reconnect
+    upsertOAuthToken(handle.db, {
+      source: 'fitbod',
+      accessToken: 'acc-stale-2',
+      refreshToken: 'ref-dead',
+      expiresAt: new Date(nowMs - 60_000).toISOString(),
+      refreshTokenExpiresAt: new Date(nowMs - 3_600_000).toISOString(),
+    });
+    const deadFetch = vi.fn(async () =>
+      new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }),
+    );
+    await expect(
+      getValidFitbodAccessToken(handle.db, config, {
+        fetchFn: deadFetch,
+        now: () => new Date(nowMs),
+      }),
+    ).rejects.toMatchObject({ code: 'auth_revoked', requiresReconnect: true });
+    expect(handle.db.select().from(syncState).all()[0]?.status).toBe('needs-reconnect');
+  });
+
+  it('validates RFC 9207 iss fail-closed on /auth/fitbod/callback before exchanging the auth code', async () => {
+    const handle = createTestDb();
+    const nowMs = Date.parse('2026-12-18T12:00:00.000Z');
+    let tokenCalls = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/.well-known/oauth-protected-resource')) {
+        return new Response(JSON.stringify({ authorization_servers: ['https://auth.fitbod.me'] }), {
+          status: 200,
+        });
+      }
+      if (url.includes('/.well-known/oauth-authorization-server')) {
+        return new Response(
+          JSON.stringify({
+            issuer: 'https://auth.fitbod.me',
+            authorization_endpoint: 'https://auth.fitbod.me/oauth/authorize',
+            token_endpoint: 'https://auth.fitbod.me/oauth/token',
+            authorization_response_iss_parameter_supported: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://auth.fitbod.me/oauth/token') {
+        tokenCalls += 1;
+        return new Response(
+          JSON.stringify({ access_token: 'fitbod-ok', refresh_token: 'fitbod-ref', expires_in: 300 }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const app = createApp({
+      dbHandle: handle,
+      fetchFn: fetchMock,
+      now: () => new Date(nowMs),
+      onAutoSyncScheduled: () => undefined,
+      fitbodMcpClientFactory: async () => ({
+        listTools: async () => [],
+        callTool: async () => ({ data: [], meta: {} }),
+        close: async () => undefined,
+      }),
+    });
+
+    // 1. Mismatched iss rejected before code exchange
+    const start1 = await app.request('/auth/fitbod/start?returnTo=/settings');
+    const state1 = new URL(start1.headers.get('location')!).searchParams.get('state')!;
+    const badIssRes = await app.request(
+      `/auth/fitbod/callback?code=c1&state=${state1}&iss=${encodeURIComponent('https://evil.example')}`,
+    );
+    expect(badIssRes.status).toBe(302);
+    expect(badIssRes.headers.get('location')).toBe(
+      'http://127.0.0.1:5173/settings?oauth=fitbod&status=error&reason=invalid_issuer',
+    );
+    expect(tokenCalls).toBe(0);
+
+    // 2. Missing iss rejected when server advertises authorization_response_iss_parameter_supported
+    const start2 = await app.request('/auth/fitbod/start?returnTo=/settings');
+    const state2 = new URL(start2.headers.get('location')!).searchParams.get('state')!;
+    const missingIssRes = await app.request(`/auth/fitbod/callback?code=c2&state=${state2}`);
+    expect(missingIssRes.status).toBe(302);
+    expect(missingIssRes.headers.get('location')).toBe(
+      'http://127.0.0.1:5173/settings?oauth=fitbod&status=error&reason=invalid_issuer',
+    );
+    expect(tokenCalls).toBe(0);
+
+    // 3. Exact matching iss succeeds
+    const start3 = await app.request('/auth/fitbod/start?returnTo=/settings');
+    const state3 = new URL(start3.headers.get('location')!).searchParams.get('state')!;
+    const goodIssRes = await app.request(
+      `/auth/fitbod/callback?code=c3&state=${state3}&iss=${encodeURIComponent('https://auth.fitbod.me')}`,
+    );
+    expect(goodIssRes.status).toBe(302);
+    expect(goodIssRes.headers.get('location')).toBe(
+      'http://127.0.0.1:5173/settings?oauth=fitbod&status=connected',
+    );
+    expect(tokenCalls).toBe(1);
   });
 });

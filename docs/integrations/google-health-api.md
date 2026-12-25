@@ -22,9 +22,9 @@ WB2 integrates with the **Google Health API (`v4`)** (`https://health.googleapis
 - `https://www.googleapis.com/auth/googlehealth.profile.readonly`
 - `https://www.googleapis.com/auth/googlehealth.settings.readonly`
 
-> **Strict scope separation (PR #48):** Google Health API `v4` rejects access tokens carrying non-Health scopes with `403 DISALLOWED_OAUTH_SCOPES` (for example, `drive.file`). Never add Drive/Sheets scopes to `GOOGLE_HEALTH_SCOPES`; future Google Sheets export (#22) must use a separate OAuth flow and stored token.
+> **Strict scope separation (PR #48, #47):** Google Health API `v4` rejects access tokens carrying non-Health scopes with `403 DISALLOWED_OAUTH_SCOPES` (for example, `drive.file`). Never add Drive/Sheets scopes to `GOOGLE_HEALTH_SCOPES`; future Google Sheets export (#22) uses the separate `GOOGLE_DRIVE_SCOPES` constant and a dedicated `OAuthTokenSource = 'google-drive'` token entry (without extending **Sync Source** `DataSourceId` or polluting `sync_state`).
 
-[errors.ts](../../apps/server/src/google/errors.ts) surfaces `DISALLOWED_OAUTH_SCOPES` explicitly as a reconnect-required error (`Disallowed OAuth scope (403/DISALLOWED_OAUTH_SCOPES) — Disconnect & Reconnect required`).
+[errors.ts](../../apps/server/src/google/errors.ts) surfaces `DISALLOWED_OAUTH_SCOPES` explicitly as a reconnect-required error (`Disallowed OAuth scope (403/DISALLOWED_OAUTH_SCOPES) — Disconnect & Reconnect required`). When the user clicks Reconnect (`GET /auth/google/start`), [oauth.ts](../../apps/server/src/google/oauth.ts) (`revokePoisonedGoogleHealthTokenIfNeeded`) best-effort revokes and deletes the poisoned `google-health` token before redirecting—only when stored `sync_state` matches `needs-reconnect` + `auth_revoked` + `DISALLOWED_OAUTH_SCOPES` and fetch metadata confirms a non-cross-site navigation (`Sec-Fetch-Site !== 'cross-site'`, and `Sec-Fetch-Mode`, if present, is `'navigate'`), with no unauthenticated `?reset=1` parameter.
 
 ## Endpoints & Synced Data Types
 
@@ -78,12 +78,22 @@ Default quotas ([Quotas and Rate Limits](https://developers.google.com/health/ra
 - **Per user:** `300` req/min (`5` QPS standard; unverified apps capped at `100` users, `~2.5` QPS/user).
 - **Access tokens:** Always expire after **1 hour** (`3599s`); refresh tokens are required for ongoing sync.
 
-Most Google Health scopes are **Restricted**. For a single-user personal app (also tracked in open issue #47):
+Most Google Health scopes are **Restricted**. For a single-user personal app (`#47`):
 
 | Option | Refresh Token Lifetime | Verification / CASA | Branding / Domain |
 |---|---|---|---|
 | **`Testing` mode** (External, own email in Test Users) | **7 days** (`604,800s`), then `invalid_grant` | None (≤100 test users) | None — simplest zero-infra local setup (current WB2 default) |
 | **`In production` (Unverified, <100 users)** | Long-lived (until revoked or ~6 months unused) | Exempt under Google's Personal-Use (<100 users) exemption | Required — OAuth Branding page with homepage + privacy policy on an owned domain + unverified-app warning click-through |
+
+### Optional: Switch to Production (Unverified Personal Use)
+
+Stay on **`Testing` mode** (WB2 default) if you want zero domain/branding setup and don't mind a weekly one-click reconnect. To avoid the 7-day cap for your own personal account without undergoing CASA verification:
+
+1. **Publish minimal Branding pages on a domain you own:** Host a public homepage and a brief privacy policy describing local-only personal access (keep them completely separate from the `gh-pages` branch, which serves Fitbod's live **CIMD** at `oauth-client.json`).
+2. **Configure Google Auth Platform → Branding:** Set the App Name, support email, homepage URL, privacy policy URL, and authorized domain in your Google Cloud project.
+3. **Keep scopes minimal and isolated:** Ensure the OAuth consent screen lists only the 5 `googlehealth.*.readonly` scopes above (no `drive.file`).
+4. **Publish to `In production` (do not submit for verification):** Under Google Auth Platform → Audience, switch publishing status from **Testing** to **In production**. As a personal-use app under the `<100` user cap, leave verification unsubmitted (CASA-exempt).
+5. **Reconnect once in WB2:** Click **Reconnect Google Health**, accept the "Google hasn't verified this app" warning (**Advanced → Go to <app> (unsafe)**), and confirm `refreshTokenExpiresAt` is no longer capped at 7 days.
 
 **Confirmed dead ends:**
 - **OAuth `Internal` audience:** Requires Google Workspace, and Google Health does not support Google Workspace accounts.

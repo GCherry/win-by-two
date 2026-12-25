@@ -4,4 +4,4 @@ Durable execution plans produced with `real-work`. Completed and abandoned plans
 
 | Plan | Issue | Branch | Status |
 |------|-------|--------|--------|
-| [`oauth-reauth-friction-strategy.md`](oauth-reauth-friction-strategy.md) | [#47](https://github.com/GCherry/win-by-two/issues/47) | `feature/oauth-reauth-friction-strategy` | Wave 0 (Awaiting Approval) |
+| [`oauth-reauth-friction-strategy.md`](oauth-reauth-friction-strategy.md) | [#47](https://github.com/GCherry/win-by-two/issues/47) | `feature/oauth-reauth-friction-strategy` | Complete (Pending Review & Archive) |

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, lte } from 'drizzle-orm';
-import type { DataSourceId } from '@wb2/core/types';
+import type { OAuthTokenSource } from '@wb2/core/types';
 import { defaultSleep } from '../shared/sleep.js';
 import type { Wb2Database } from './client.js';
 import { oauthRefreshLocks, oauthTokens } from './schema.js';
@@ -18,10 +18,10 @@ export interface TokenRefreshLockOptions {
 }
 
 export class OAuthRefreshLockTimeoutError extends Error {
-  readonly source: DataSourceId;
+  readonly source: OAuthTokenSource;
   readonly waitTimeoutMs: number;
 
-  constructor(source: DataSourceId, waitTimeoutMs: number) {
+  constructor(source: OAuthTokenSource, waitTimeoutMs: number) {
     super(`Timed out waiting for ${source} OAuth refresh lock after ${waitTimeoutMs}ms`);
     this.name = 'OAuthRefreshLockTimeoutError';
     this.source = source;
@@ -30,7 +30,7 @@ export class OAuthRefreshLockTimeoutError extends Error {
 }
 
 export interface OAuthTokenRecord {
-  source: DataSourceId;
+  source: OAuthTokenSource;
   accessToken: string;
   refreshToken: string | null;
   tokenType: string;
@@ -41,7 +41,7 @@ export interface OAuthTokenRecord {
 }
 
 export interface UpsertOAuthTokenInput {
-  source: DataSourceId;
+  source: OAuthTokenSource;
   accessToken: string;
   refreshToken?: string | null;
   tokenType?: string;
@@ -50,11 +50,11 @@ export interface UpsertOAuthTokenInput {
   refreshTokenExpiresAt?: string | null;
 }
 
-const refreshQueuesByDb = new WeakMap<Wb2Database, Map<DataSourceId, Promise<unknown>>>();
+const refreshQueuesByDb = new WeakMap<Wb2Database, Map<OAuthTokenSource, Promise<unknown>>>();
 
 export function getOAuthToken(
   db: Wb2Database,
-  source: DataSourceId,
+  source: OAuthTokenSource,
 ): OAuthTokenRecord | null {
   const row = db
     .select()
@@ -67,7 +67,7 @@ export function getOAuthToken(
   }
 
   return {
-    source: row.source as DataSourceId,
+    source: row.source as OAuthTokenSource,
     accessToken: row.accessToken,
     refreshToken: row.refreshToken,
     tokenType: row.tokenType,
@@ -124,7 +124,7 @@ export function upsertOAuthToken(
     }
 
     return {
-      source: updated.source as DataSourceId,
+      source: updated.source as OAuthTokenSource,
       accessToken: updated.accessToken,
       refreshToken: updated.refreshToken,
       tokenType: updated.tokenType,
@@ -136,7 +136,7 @@ export function upsertOAuthToken(
   });
 }
 
-export function deleteOAuthToken(db: Wb2Database, source: DataSourceId): void {
+export function deleteOAuthToken(db: Wb2Database, source: OAuthTokenSource): void {
   db.delete(oauthTokens).where(eq(oauthTokens.source, source)).run();
 }
 
@@ -163,7 +163,7 @@ function isSqliteBusyError(err: unknown): boolean {
 
 function tryAcquireRefreshLease(
   db: Wb2Database,
-  source: DataSourceId,
+  source: OAuthTokenSource,
   ownerId: string,
   nowMs: number,
   leaseTtlMs: number,
@@ -199,7 +199,7 @@ function tryAcquireRefreshLease(
   }
 }
 
-function releaseRefreshLease(db: Wb2Database, source: DataSourceId, ownerId: string): void {
+function releaseRefreshLease(db: Wb2Database, source: OAuthTokenSource, ownerId: string): void {
   try {
     db.delete(oauthRefreshLocks)
       .where(and(eq(oauthRefreshLocks.source, source), eq(oauthRefreshLocks.ownerId, ownerId)))
@@ -212,7 +212,7 @@ function releaseRefreshLease(db: Wb2Database, source: DataSourceId, ownerId: str
 
 async function acquireRefreshLease(
   db: Wb2Database,
-  source: DataSourceId,
+  source: OAuthTokenSource,
   ownerId: string,
   options: {
     leaseTtlMs: number;
@@ -245,7 +245,7 @@ async function acquireRefreshLease(
 
 export async function withTokenRefreshLock<T>(
   db: Wb2Database,
-  source: DataSourceId,
+  source: OAuthTokenSource,
   fn: () => Promise<T>,
   options?: TokenRefreshLockOptions,
 ): Promise<T> {
@@ -266,7 +266,7 @@ export async function withTokenRefreshLock<T>(
 
   let perDbQueues = refreshQueuesByDb.get(db);
   if (!perDbQueues) {
-    perDbQueues = new Map<DataSourceId, Promise<unknown>>();
+    perDbQueues = new Map<OAuthTokenSource, Promise<unknown>>();
     refreshQueuesByDb.set(db, perDbQueues);
   }
 

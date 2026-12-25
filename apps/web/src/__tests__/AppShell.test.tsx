@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { getDefaultAppSettings } from '@wb2/core/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../app/AppShell.js';
 import { AppProviders, createTestQueryClient } from '../app/providers.js';
@@ -550,5 +551,158 @@ describe('AppShell', () => {
       'href',
       '/auth/fitbod/start?returnTo=/',
     );
+  });
+
+  it('restores allowlisted ?nav=, strips query params, ignores invalid nav, and preserves non-dashboard returnTo', async () => {
+    window.history.replaceState({}, '', '/?nav=settings');
+    const soonIso = new Date(DEFAULT_TEST_NOW_MS + 10 * 60 * 60 * 1000).toISOString();
+    renderShell([
+      {
+        source: 'google-health',
+        label: 'Google Health',
+        state: 'connected',
+        lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+        refreshTokenExpiresAt: soonIso,
+        expiringSoon: true,
+        detail: 'Synced',
+      },
+    ]);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+
+    // Navigate to Workouts & Biometrics and verify returnTo preserves the active view
+    fireEvent.click(screen.getByRole('button', { name: 'Workouts & Biometrics' }));
+    expect(await screen.findByRole('link', { name: /Expires ≤ 24h/i })).toHaveAttribute(
+      'href',
+      '/auth/google/start?returnTo=%2F%3Fnav%3Dworkouts-biometrics',
+    );
+    expect(screen.getByRole('link', { name: /Renew Google Health/i })).toHaveAttribute(
+      'href',
+      '/auth/google/start?returnTo=%2F%3Fnav%3Dworkouts-biometrics',
+    );
+
+    // Invalid ?nav= falls back safely to Dashboard
+    cleanup();
+    window.history.replaceState({}, '', '/?nav=https://evil.example');
+    renderShell([]);
+    expect(await screen.findByRole('heading', { level: 1, name: /Dashboard/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+  });
+
+  it('renders dismissible expiringSoon banner while preserving SourceStatusPills link', async () => {
+    const soonIso = new Date(DEFAULT_TEST_NOW_MS + 9 * 60 * 60 * 1000).toISOString();
+    renderShell([
+      {
+        source: 'google-health',
+        label: 'Google Health',
+        state: 'connected',
+        lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+        refreshTokenExpiresAt: soonIso,
+        expiringSoon: true,
+        detail: 'Synced',
+      },
+    ]);
+
+    expect(await screen.findByTestId('expiring-banner-google-health')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Expires ≤ 24h/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Renew Google Health/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Google Health expiry reminder' }));
+    expect(screen.queryByTestId('expiring-banner-google-health')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Expires ≤ 24h/i })).toBeInTheDocument();
+  });
+
+  it('sanitizes OAuth callback error reasons and never echoes raw untrusted query text', async () => {
+    window.history.replaceState({}, '', '/?oauth=fitbod&status=error&reason=invalid_issuer');
+    renderShell([]);
+
+    const banner = await screen.findByTestId('oauth-feedback-banner');
+    expect(banner).toHaveTextContent(/issuer verification failed/i);
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss connection notice' }));
+    expect(screen.queryByTestId('oauth-feedback-banner')).not.toBeInTheDocument();
+
+    cleanup();
+    window.history.replaceState({}, '', '/?oauth=fitbod&status=error&reason=%3Cscript%3Ealert(1)%3C%2Fscript%3E');
+    renderShell([]);
+    const genericBanner = await screen.findByTestId('oauth-feedback-banner');
+    expect(genericBanner).toHaveTextContent(/Connection failed/i);
+    expect(genericBanner).not.toHaveTextContent(/script/i);
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('shows post-reconnect syncing feedback, polls /api/health until settled, and stops polling on unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      window.history.replaceState({}, '', '/?oauth=google-health&status=connected');
+      let healthCalls = 0;
+      const fetchMock = vi.fn(async (input: string) => {
+        if (input === '/api/settings') {
+          return new Response(
+            JSON.stringify(getDefaultAppSettings(DEFAULT_TEST_NOW_ISO)),
+            { status: 200 },
+          );
+        }
+        if (input === '/api/health') {
+          healthCalls += 1;
+          const state = healthCalls >= 3 ? 'connected' : 'syncing';
+          return new Response(
+            JSON.stringify({
+              status: 'ok',
+              service: 'wb2-server',
+              version: '0.1.0',
+              timestamp: DEFAULT_TEST_NOW_ISO,
+              sources: [
+                {
+                  source: 'google-health',
+                  label: 'Google Health',
+                  state,
+                  lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+                  detail: state === 'connected' ? 'Synced' : 'Syncing…',
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: 'Not mocked' }), { status: 404 });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const queryClient = createTestQueryClient();
+      const { unmount } = render(
+        <AppProviders queryClient={queryClient}>
+          <AppShell />
+        </AppProviders>,
+      );
+
+      expect(screen.getByTestId('oauth-feedback-banner')).toHaveTextContent(
+        /syncing latest data/i,
+      );
+      expect(window.location.search).toBe('');
+
+      await vi.advanceTimersByTimeAsync(1_600);
+      await vi.advanceTimersByTimeAsync(1_600);
+      await vi.advanceTimersByTimeAsync(1_600);
+      expect(screen.getByTestId('oauth-feedback-banner')).toHaveTextContent(
+        /Connected and synced/i,
+      );
+
+      const callsAtSettle = healthCalls;
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(healthCalls).toBe(callsAtSettle);
+
+      unmount();
+    } finally {
+      vi.useRealTimers();
+      window.history.replaceState({}, '', '/');
+    }
   });
 });

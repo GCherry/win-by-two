@@ -7,6 +7,8 @@ export interface PendingAuthEntry {
   redirectUri: string;
   returnPath: string;
   expiresAtMs: number;
+  expectedIssuer?: string;
+  requireIssuerParam?: boolean;
 }
 
 const STATE_TTL_MS = 10 * 60 * 1000;

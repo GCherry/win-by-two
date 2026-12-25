@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { isRefreshTokenExpired } from '@wb2/core/domain';
 import type { SyncSourceStatus } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
@@ -10,6 +11,7 @@ import {
   type OAuthTokenRecord,
   type TokenRefreshLockOptions,
 } from '../db/oauth.js';
+import { syncState } from '../db/schema.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
 import {
   createOAuthTimeoutSignal,
@@ -21,8 +23,12 @@ import {
   type PendingAuthEntry,
   type ServerFetch,
 } from '../shared/oauth-common.js';
-import { recordSyncState } from '../shared/sync-state.js';
-import { GOOGLE_HEALTH_SCOPES, type GoogleOAuthConfig } from './config.js';
+import { recordSyncState, type SyncStatePatch } from '../shared/sync-state.js';
+import {
+  GOOGLE_DRIVE_SCOPES,
+  GOOGLE_HEALTH_SCOPES,
+  type GoogleOAuthConfig,
+} from './config.js';
 import {
   classifyGoogleError,
   classifyGoogleHttpError,
@@ -30,7 +36,11 @@ import {
   GoogleSyncError,
 } from './errors.js';
 
+export type GoogleOAuthTokenSource = 'google-health' | 'google-drive';
+
 export interface GoogleOAuthDeps {
+  source?: GoogleOAuthTokenSource;
+  scopes?: readonly string[];
   fetchFn?: ServerFetch;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -41,15 +51,84 @@ export interface GoogleOAuthDeps {
 
 const ACCESS_TOKEN_REFRESH_BUFFER_MS = 60 * 1000;
 
+function defaultScopesForSource(source: GoogleOAuthTokenSource): readonly string[] {
+  return source === 'google-drive' ? GOOGLE_DRIVE_SCOPES : GOOGLE_HEALTH_SCOPES;
+}
+
+// Only 'google-health' is a Sync Source in sync_state; export-only tokens such as 'google-drive'
+// live strictly in oauth_tokens / oauth_refresh_locks so they never leak into /api/health.
+function recordGoogleSyncStateIfApplicable(
+  db: Wb2Database,
+  source: GoogleOAuthTokenSource,
+  patch: SyncStatePatch,
+): void {
+  if (source === 'google-health') {
+    recordSyncState(db, 'google-health', patch);
+  }
+}
+
+export function isDisallowedOAuthScopesSyncState(
+  row:
+    | {
+        status?: string | null;
+        lastErrorCode?: string | null;
+        lastErrorMessage?: string | null;
+      }
+    | null
+    | undefined,
+): boolean {
+  return Boolean(
+    row &&
+      row.status === 'needs-reconnect' &&
+      row.lastErrorCode === 'auth_revoked' &&
+      (row.lastErrorMessage ?? '').includes('DISALLOWED_OAUTH_SCOPES'),
+  );
+}
+
+export async function revokePoisonedGoogleHealthTokenIfNeeded(
+  db: Wb2Database,
+  config: GoogleOAuthConfig,
+  deps?: Pick<GoogleOAuthDeps, 'fetchFn' | 'now'>,
+): Promise<boolean> {
+  const row = db
+    .select({
+      status: syncState.status,
+      lastErrorCode: syncState.lastErrorCode,
+      lastErrorMessage: syncState.lastErrorMessage,
+    })
+    .from(syncState)
+    .where(eq(syncState.source, 'google-health'))
+    .get();
+
+  if (!isDisallowedOAuthScopesSyncState(row)) {
+    return false;
+  }
+
+  const existingToken = getOAuthToken(db, 'google-health');
+  if (existingToken) {
+    const tokenToRevoke = existingToken.refreshToken ?? existingToken.accessToken;
+    const fetchFn = deps?.fetchFn ?? fetch;
+    await revokeOAuthTokenBestEffort(fetchFn, {
+      revocationEndpoint: config.revokeUri,
+      token: tokenToRevoke,
+    });
+    deleteOAuthToken(db, 'google-health');
+  }
+
+  return true;
+}
+
 export function buildGoogleAuthUrl(
   config: GoogleOAuthConfig,
   stateStore: PendingOAuthStateStore,
   options?: {
+    scopes?: readonly string[];
     redirectUri?: string;
     returnPath?: string;
     nowMs?: number;
   },
 ): { url: string; state: string } {
+  const scopes = options?.scopes ?? GOOGLE_HEALTH_SCOPES;
   const redirectUri = options?.redirectUri ?? config.redirectUri;
   const returnPath = sanitizeReturnPath(options?.returnPath);
   const { codeVerifier, codeChallenge } = generatePkcePair();
@@ -58,11 +137,13 @@ export function buildGoogleAuthUrl(
     options?.nowMs ?? Date.now(),
   );
 
+  // Never set include_granted_scopes=true: Google would re-attach non-Health scopes and trigger
+  // 403 DISALLOWED_OAUTH_SCOPES on Google Health API v4 (ADR-0002).
   const authUrl = new URL(config.authUri);
   authUrl.searchParams.set('client_id', config.clientId);
   authUrl.searchParams.set('redirect_uri', redirectUri);
   authUrl.searchParams.set('response_type', 'code');
-  authUrl.searchParams.set('scope', GOOGLE_HEALTH_SCOPES.join(' '));
+  authUrl.searchParams.set('scope', scopes.join(' '));
   authUrl.searchParams.set('access_type', 'offline');
   authUrl.searchParams.set('prompt', 'consent');
   authUrl.searchParams.set('state', state);
@@ -87,6 +168,8 @@ export async function exchangeGoogleAuthCode(
   params: { code: string; pending: PendingAuthEntry },
   deps?: GoogleOAuthDeps,
 ): Promise<{ token: OAuthTokenRecord; returnPath: string }> {
+  const source: GoogleOAuthTokenSource = deps?.source ?? 'google-health';
+  const defaultScopes = deps?.scopes ?? defaultScopesForSource(source);
   const nowDate = deps?.now ? deps.now() : new Date();
   const nowMs = nowDate.getTime();
   const nowIso = nowDate.toISOString();
@@ -140,17 +223,18 @@ export async function exchangeGoogleAuthCode(
       : null;
 
   const token = upsertOAuthToken(db, {
-    source: 'google-health',
+    source,
     accessToken: payload.access_token,
     refreshToken: payload.refresh_token,
     tokenType: payload.token_type ?? 'Bearer',
-    scope: payload.scope ?? GOOGLE_HEALTH_SCOPES.join(' '),
+    scope: payload.scope ?? defaultScopes.join(' '),
     expiresAt,
     refreshTokenExpiresAt,
   });
 
-  recordSyncState(db, 'google-health', {
-    status: 'connected',
+  // Match Fitbod's callback transition so UI immediately reflects the background auto-sync run.
+  recordGoogleSyncStateIfApplicable(db, source, {
+    status: 'syncing',
     lastAttemptAt: nowIso,
     lastErrorCode: null,
     lastErrorMessage: null,
@@ -165,19 +249,20 @@ export async function getValidGoogleAccessToken(
   config: GoogleOAuthConfig,
   deps?: GoogleOAuthDeps,
 ): Promise<string> {
+  const source: GoogleOAuthTokenSource = deps?.source ?? 'google-health';
   try {
     return await withTokenRefreshLock(
       db,
-      'google-health',
+      source,
       async () => {
         const nowDate = deps?.now ? deps.now() : new Date();
         const nowMs = nowDate.getTime();
         const nowIso = nowDate.toISOString();
 
-        const token = getOAuthToken(db, 'google-health');
+        const token = getOAuthToken(db, source);
         if (!token) {
           const err = createTokenExpiredError();
-          recordSyncState(db, 'google-health', {
+          recordGoogleSyncStateIfApplicable(db, source, {
             status: 'needs-reconnect',
             lastAttemptAt: nowIso,
             lastErrorCode: err.code,
@@ -189,7 +274,7 @@ export async function getValidGoogleAccessToken(
 
         if (isRefreshTokenExpired(token.refreshTokenExpiresAt, nowMs)) {
           const err = createTokenExpiredError();
-          recordSyncState(db, 'google-health', {
+          recordGoogleSyncStateIfApplicable(db, source, {
             status: 'needs-reconnect',
             lastAttemptAt: nowIso,
             lastErrorCode: err.code,
@@ -209,7 +294,7 @@ export async function getValidGoogleAccessToken(
 
         if (!token.refreshToken) {
           const err = createTokenExpiredError();
-          recordSyncState(db, 'google-health', {
+          recordGoogleSyncStateIfApplicable(db, source, {
             status: 'needs-reconnect',
             lastAttemptAt: nowIso,
             lastErrorCode: err.code,
@@ -242,7 +327,7 @@ export async function getValidGoogleAccessToken(
             });
           } catch (err) {
             const classified = classifyGoogleError(err);
-            recordSyncState(db, 'google-health', {
+            recordGoogleSyncStateIfApplicable(db, source, {
               status: 'error',
               lastAttemptAt: nowIso,
               lastErrorCode: classified.code,
@@ -255,7 +340,7 @@ export async function getValidGoogleAccessToken(
           if (!response.ok) {
             const errorText = await response.text().catch(() => '');
             const classified = classifyGoogleHttpError(response.status, errorText);
-            recordSyncState(db, 'google-health', {
+            recordGoogleSyncStateIfApplicable(db, source, {
               status: classified.requiresReconnect ? 'needs-reconnect' : 'error',
               lastAttemptAt: nowIso,
               lastErrorCode: classified.code,
@@ -277,7 +362,7 @@ export async function getValidGoogleAccessToken(
               : token.refreshTokenExpiresAt;
 
           const updated = upsertOAuthToken(db, {
-            source: 'google-health',
+            source,
             accessToken: payload.access_token,
             refreshToken: payload.refresh_token ?? token.refreshToken,
             tokenType: payload.token_type ?? token.tokenType,
@@ -301,14 +386,15 @@ export async function getValidGoogleAccessToken(
   }
 }
 
-export async function disconnectGoogleHealth(
+export async function disconnectGoogleToken(
   db: Wb2Database,
   config: GoogleOAuthConfig | null,
   deps?: GoogleOAuthDeps,
-): Promise<SyncSourceStatus> {
+): Promise<void> {
+  const source: GoogleOAuthTokenSource = deps?.source ?? 'google-health';
   const nowDate = deps?.now ? deps.now() : new Date();
   const nowIso = nowDate.toISOString();
-  const existingToken = getOAuthToken(db, 'google-health');
+  const existingToken = getOAuthToken(db, source);
 
   if (existingToken && config) {
     const tokenToRevoke = existingToken.refreshToken ?? existingToken.accessToken;
@@ -319,14 +405,23 @@ export async function disconnectGoogleHealth(
     });
   }
 
-  deleteOAuthToken(db, 'google-health');
-  recordSyncState(db, 'google-health', {
+  deleteOAuthToken(db, source);
+  recordGoogleSyncStateIfApplicable(db, source, {
     status: 'disconnected',
     syncCursor: null,
     lastErrorCode: null,
     lastErrorMessage: null,
     updatedAt: nowIso,
   });
+}
+
+export async function disconnectGoogleHealth(
+  db: Wb2Database,
+  config: GoogleOAuthConfig | null,
+  deps?: GoogleOAuthDeps,
+): Promise<SyncSourceStatus> {
+  const nowDate = deps?.now ? deps.now() : new Date();
+  await disconnectGoogleToken(db, config, { ...deps, source: 'google-health' });
 
   const statuses = getSyncSourceStatuses(db, {
     nowMs: nowDate.getTime(),

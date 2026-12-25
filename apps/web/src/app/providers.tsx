@@ -23,6 +23,7 @@ import type {
   UpdateAppSettingsInput,
 } from '@wb2/core/types';
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from 'react';
+import { parseNavDestinationParam } from '../features/sync/oauth-links.js';
 
 export type WorkoutsTab = 'feed' | 'prs' | 'biometrics';
 
@@ -130,7 +131,12 @@ function mergeSettings(
 
 function ShellStateProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [activeNav, setActiveNavState] = useState<NavDestination>('dashboard');
+  const [activeNav, setActiveNavState] = useState<NavDestination>(() => {
+    if (typeof window === 'undefined') {
+      return 'dashboard';
+    }
+    return parseNavDestinationParam(new URLSearchParams(window.location.search).get('nav')) ?? 'dashboard';
+  });
   const [workoutsTab, setWorkoutsTab] = useState<WorkoutsTab>('feed');
   const [isAskDrawerOpen, setIsAskDrawerOpen] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);

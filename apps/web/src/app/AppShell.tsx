@@ -28,8 +28,10 @@ import { AskWb2View } from '../features/ask-wb2/AskWb2View.js';
 import { AskWb2Drawer } from '../features/ask-wb2/components/AskWb2Drawer.js';
 import { DashboardView } from '../features/dashboard/DashboardView.js';
 import { SettingsView } from '../features/settings/SettingsView.js';
+import { OAuthFeedbackBanner } from '../features/sync/OAuthFeedbackBanner.js';
 import { ReconnectBanner } from '../features/sync/ReconnectBanner.js';
 import { SourceStatusPills } from '../features/sync/SourceStatusPills.js';
+import { useOAuthCallbackFeedback } from '../features/sync/useOAuthCallbackFeedback.js';
 import { WorkoutsBiometricsView } from '../features/workouts/WorkoutsBiometricsView.js';
 import { useShellPreferences, wb2Client } from './providers.js';
 
@@ -140,25 +142,8 @@ export function AppShell() {
     (s) => s.state === 'connected' && isSourceStale(s.lastSyncedAt),
   );
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const oauthSource = params.get('oauth');
-    if (oauthSource === 'google-health' || oauthSource === 'fitbod') {
-      params.delete('oauth');
-      params.delete('status');
-      params.delete('reason');
-      const nextSearch = params.toString();
-      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-      window.history.replaceState({}, '', nextUrl);
-      void queryClient.invalidateQueries({ queryKey: wb2Keys.health() });
-      void queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() });
-      void queryClient.invalidateQueries({ queryKey: wb2Keys.feeds() });
-      void queryClient.invalidateQueries({ queryKey: wb2Keys.workoutDetails() });
-      void queryClient.invalidateQueries({ queryKey: wb2Keys.activityDetails() });
-      void queryClient.invalidateQueries({ queryKey: wb2Keys.personalRecordsAll() });
-      void queryClient.invalidateQueries({ queryKey: wb2Keys.biometricsAll() });
-    }
-  }, [queryClient]);
+  const { feedback: oauthFeedback, dismiss: dismissOAuthFeedback } =
+    useOAuthCallbackFeedback(invalidateSyncedData);
 
   useEffect(() => {
     if (!autoSyncTriggeredRef.current && healthQuery.isSuccess) {
@@ -363,7 +348,7 @@ export function AppShell() {
             </div>
 
             {/* Per-Source Sync Status Slots */}
-            <SourceStatusPills sources={sources} />
+            <SourceStatusPills sources={sources} activeNav={activeNav} />
 
             {/* Parallel Sync Now Button */}
             <button
@@ -391,9 +376,13 @@ export function AppShell() {
           </div>
         </header>
 
-        {/* Non-blocking Reconnect & Sync Error Banner */}
+        {/* Dismissible Post-Reconnect OAuth Feedback Banner */}
+        <OAuthFeedbackBanner feedback={oauthFeedback} onDismiss={dismissOAuthFeedback} />
+
+        {/* Non-blocking Reconnect, Expiry & Sync Error Banner */}
         <ReconnectBanner
           sources={sources}
+          activeNav={activeNav}
           isSyncingSource={isSyncingSource}
           onRetrySync={(source) => syncMutation.mutate(source)}
         />
