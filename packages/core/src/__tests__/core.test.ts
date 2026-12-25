@@ -438,10 +438,29 @@ describe('@wb2/core dashboard formatters and domain math', () => {
     expect(scaleWeeklyTarget(4, 90)).toBe(51);
     expect(scaleWeeklyTarget(null, 30)).toBeNull();
     expect(scaleWeeklyTarget(0, 30)).toBe(0);
+    // #73 regression guards: non-finite / non-positive windowDays and overflow
+    expect(scaleWeeklyTarget(4, Number.NaN)).toBeNull();
+    expect(scaleWeeklyTarget(4, Number.POSITIVE_INFINITY)).toBeNull();
+    expect(scaleWeeklyTarget(4, Number.NEGATIVE_INFINITY)).toBeNull();
+    expect(scaleWeeklyTarget(4, 0)).toBeNull();
+    expect(scaleWeeklyTarget(4, -7)).toBeNull();
+    expect(scaleWeeklyTarget(1e308, 30)).toBeNull();
 
     expect(computePercentileRange([])).toBeNull();
     expect(computePercentileRange([60])).toEqual({ min: 60, max: 60 });
     expect(computePercentileRange([50, 55, 60, 65, 70, 75, 80])).toEqual({ min: 53, max: 77 });
+    // #73 regression guards: inverted/non-finite percentiles and opposite-sign extremes
+    expect(computePercentileRange([50, 55, 60, 65, 70, 75, 80], 0.9, 0.1)).toEqual({
+      min: 53,
+      max: 77,
+    });
+    expect(computePercentileRange([50, 60, 70], Number.NaN, 0.9)).toBeNull();
+    expect(computePercentileRange([50, 60, 70], 0.1, Number.POSITIVE_INFINITY)).toBeNull();
+    const extremeRange = computePercentileRange([-1e308, 1e308]);
+    expect(extremeRange).not.toBeNull();
+    expect(Number.isFinite(extremeRange!.min)).toBe(true);
+    expect(Number.isFinite(extremeRange!.max)).toBe(true);
+    expect(extremeRange!.min).toBeLessThanOrEqual(extremeRange!.max);
 
     expect(evaluateBaselineStatus(null, 50, 70, 10)).toBe('no-data');
     expect(evaluateBaselineStatus(60, null, null, 3, BASELINE_MIN_SAMPLES)).toBe('building');
@@ -501,6 +520,12 @@ describe('@wb2/core dashboard formatters and domain math', () => {
     expect(shiftMonthIso('2026-12', 1)).toBe('2027-01');
     expect(shiftMonthIso('2026-01', -1)).toBe('2025-12');
     expect(shiftMonthIso('bad', 1)).toBe('bad');
+    // #73 regression guards: non-finite / out-of-range deltaMonths and year < 100
+    expect(shiftMonthIso('2026-12', Number.NaN)).toBe('2026-12');
+    expect(shiftMonthIso('2026-12', Number.POSITIVE_INFINITY)).toBe('2026-12');
+    expect(shiftMonthIso('2026-12', Number.NEGATIVE_INFINITY)).toBe('2026-12');
+    expect(shiftMonthIso('2026-12', 1_000_000)).toBe('2026-12');
+    expect(shiftMonthIso('0001-01', 1)).toBe('0001-02');
   });
 
   it('provides 6 benchmark questions, 10-message context window slicing, and Markdown export', () => {
@@ -640,10 +665,11 @@ describe('@wb2/core workouts & biometrics formatters, API client, and hooks', ()
     expect(formatPace(307, 1000, 'metric')).toBe('5:07 /km');
     // Rounds 59.6s properly to 1:00
     expect(formatPace(59.6, 1000, 'metric')).toBe('1:00 /km');
-    // Zero / negative / non-finite edge cases
+    // Zero / negative / non-finite / overflow edge cases
     expect(formatPace(0, 1000, 'metric')).toBeNull();
     expect(formatPace(300, 0, 'imperial')).toBeNull();
     expect(formatPace(Number.NaN, 1000, 'metric')).toBeNull();
+    expect(formatPace(1e308, 1e-308, 'metric')).toBeNull();
 
     expect(
       formatSetPrescription(

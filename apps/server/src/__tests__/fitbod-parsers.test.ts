@@ -260,4 +260,69 @@ describe('Fitbod MCP parsers & defensive SI normalization (unit)', () => {
     expect(strength!.overallScore).toBe(87.44);
     expect(JSON.parse(strength!.muscleScoresJson)).toEqual({ Triceps: 89.82 });
   });
+
+  it('ignores negative weightKg when summing computedVolumeKg in parseFitbodWorkoutDetails (#73)', () => {
+    const nowIso = '2026-12-25T12:00:00.000Z';
+    const summary = {
+      externalId: 'fb-neg-1',
+      startedAt: '2026-12-25T10:00:00.000Z',
+      endedAt: '2026-12-25T10:30:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 0,
+      muscleGroups: ['Chest'],
+      raw: {},
+    };
+    const { workout } = parseFitbodWorkoutDetails(
+      {
+        id: 'fb-neg-1',
+        started_at: '2026-12-25T10:00:00.000Z',
+        ended_at: '2026-12-25T10:30:00.000Z',
+        exercises: [
+          {
+            name: 'Bench Press',
+            muscle_group: 'Chest',
+            sets: [
+              { id: 's1', reps: 10, weight_kg: 60 },
+              { id: 's2', reps: 10, weight_kg: -50 },
+            ],
+          },
+        ],
+      },
+      summary,
+      nowIso,
+    );
+    expect(workout.totalVolumeKg).toBe(600);
+  });
+
+  it('handles huge duration values without throwing RangeError on Date.toISOString', () => {
+    const nowIso = '2026-12-25T12:00:00.000Z';
+    const { summaries } = parseFitbodWorkoutList(
+      {
+        data: [
+          {
+            workout_id: 'fb-huge-1',
+            date_performed: '2026-12-25T10:00:00.000Z',
+            duration: 1e20,
+          },
+        ],
+      },
+      nowIso,
+    );
+    expect(summaries).toHaveLength(1);
+    expect(Number.isFinite(summaries[0]!.durationSec)).toBe(true);
+    expect(Number.isFinite(Date.parse(summaries[0]!.endedAt))).toBe(true);
+
+    const { workout } = parseFitbodWorkoutDetails(
+      {
+        id: 'fb-huge-1',
+        started_at: '2026-12-25T10:00:00.000Z',
+        duration: 1e20,
+        exercises: [],
+      },
+      summaries[0]!,
+      nowIso,
+    );
+    expect(Number.isFinite(workout.durationSec)).toBe(true);
+    expect(Number.isFinite(Date.parse(workout.endedAt))).toBe(true);
+  });
 });

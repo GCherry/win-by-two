@@ -22,24 +22,27 @@ The plan file is the source of truth — a chat summary is not a handoff. Last s
 
 ## Open Questions
 
-| # | Question | Owner | Resolve by | Blocking? |
-|---|----------|-------|------------|-----------|
-| Q1 | Bundle `#73`'s 6 confirmed pure-module bugs (`scaleWeeklyTarget`, `computePercentileRange`, `shiftMonthIso`, `extractCivilDateString`, `parseSleepDataPoint`, `parseFitbodWorkoutDetails`) plus `extractIsoTimestamp` `NaN` duration and `formatPace` overflow guards in Wave 1 (`Closes #69`, `Closes #73`), or keep `#73` in a separate PR and bound/defer those invariants in `#69` with `// Blocked on #73` notes? *(Recommended: bundle `#73` as Wave 1 so all 5 PBT clusters assert unweakened invariants immediately.)* | User | Wave 0 Gate | Yes |
-| Q2 | Approve adding `fast-check` as a `devDependency` (modifying `pnpm-lock.yaml` — `Risk: High` lockfile gate in [`docs/agents/project-profile.md`](../docs/agents/project-profile.md)) and confirm placement: per-workspace `devDependencies` in `packages/core/package.json` and `apps/server/package.json` *(Recommended — matches existing `vitest`/`typescript` per-workspace declarations and strict pnpm isolation)* vs. root `package.json` only? | User | Wave 0 Gate | Yes |
-| Q3 | Approve test-seam extraction: extract pure dedup kernel (`computeDedupState`, `DedupInputRecord`, `ComputedDedupState`, `isCrossSourceOverlap`, `isInSourceCardioDuplicate`, `buildDedupOverrideId`, `buildDedupGroupId`, `compareUtf16`, `compareDefaultPrimary`, `UnionFind`) into `apps/server/src/dedup/core.ts` (zero Drizzle/SQLite imports, re-exported from `apps/server/src/dedup/engine.ts`) AND export `isAllowedLoopbackOrigin` from `apps/server/src/app.ts` *(Recommended)* vs. exporting `computeDedupState` directly from `engine.ts` without splitting `core.ts`? | User | Wave 0 Gate | Yes |
+None.
 
 ### Resolved
 
-_(Move resolved rows here with timestamp and context.)_
+| # | Question | Resolution |
+|---|----------|------------|
+| Q1 | Bundle `#73`'s 6 confirmed pure-module bugs + `extractIsoTimestamp` `NaN` duration and `formatPace` overflow guards in Wave 1 vs. defer to separate PR. | **Resolved Dec 25, 2026 10:20:00 AM PST** — User approved bundling `#73` (plus `extractIsoTimestamp` `NaN` duration, `formatPace` overflow, and Fitbod `Date`/rounding overflow guards) in Wave 1 (`Closes #69`, `Closes #73`). |
+| Q2 | Approve adding `fast-check` (`pnpm-lock.yaml` `Risk: High`) and per-workspace vs. root placement. | **Resolved Dec 25, 2026 10:20:00 AM PST** — User approved adding `fast-check` as a `devDependency` in both `packages/core/package.json` and `apps/server/package.json` (matching `nodeLinker: isolated`). |
+| Q3 | Approve `apps/server/src/dedup/core.ts` pure-kernel extraction and exporting `isAllowedLoopbackOrigin` from `apps/server/src/app.ts`. | **Resolved Dec 25, 2026 10:20:00 AM PST** — User approved extracting the pure dedup kernel to `apps/server/src/dedup/core.ts` (re-exported by `engine.ts`) and exporting `isAllowedLoopbackOrigin` from `apps/server/src/app.ts`. |
 
 ## Decisions (confirmed)
 
 | Topic | Decision |
 |-------|----------|
+| Q1 — Bundle `#73` + parser/pace guards | Fix all 6 `#73` bugs (`scaleWeeklyTarget`, `computePercentileRange`, `shiftMonthIso`, `extractCivilDateString`, `parseSleepDataPoint`, `parseFitbodWorkoutDetails`) plus `extractIsoTimestamp` `NaN` duration, `formatPace` overflow, and Fitbod `Date`/rounding overflow guards in Wave 1 via Red → Green (`Closes #69`, `Closes #73`). |
+| Q2 — `fast-check` lockfile & placement | Add `fast-check` to `devDependencies` in both `packages/core/package.json` and `apps/server/package.json` (updating `pnpm-lock.yaml`, honoring `nodeLinker: isolated`). |
+| Q3 — Pure test seams | Extract pure dedup kernel (`computeDedupState`, `DedupInputRecord`, `ComputedDedupState`, `isCrossSourceOverlap`, `isInSourceCardioDuplicate`, `buildDedupOverrideId`, `buildDedupGroupId`, `compareUtf16`, `compareDefaultPrimary`, `UnionFind`) into `apps/server/src/dedup/core.ts` (zero Drizzle/SQLite imports, re-exported by `engine.ts`) and export `isAllowedLoopbackOrigin` from `apps/server/src/app.ts`. |
 | G1 — `#71` collision avoidance (`Critical`) | Do not modify `apps/server/src/shared/oauth-common.ts` and exclude bracketed IPv6 `'[::1]'` assertions from `#69`'s `assertSafeOAuthEndpoint` properties while `#71` (`fix/oauth-ipv6-loopback`) is `work-started`. Test HTTPS acceptance, embedded-credential rejection, non-HTTP(S) scheme rejection, remote `http://` rejection, and `127.0.0.1`/`localhost` opt-in gating only. |
-| G2 — ESLint & Expo boundaries (`Critical`) | Pin all clocks explicitly (pass `nowMs` into `parseRetryAfterMs` and pinned ISO timestamps into parsers/dedup; never call `new Date()`/`Date.now()` in `*.test.ts` per `eslint.config.mjs:122-135`). Keep `fast-check` strictly in test files (`__tests__/*.pbt.test.ts`), never in `@wb2/core` runtime source so Expo-portability ESLint rules (`eslint.config.mjs:34-97`) stay green. |
-| G3 — Parser `NaN` duration discovery (`Critical`) | Live audit of `apps/server/src/google/parsers.ts:110-123` confirmed `extractIsoTimestamp` returns raw unparseable `direct` strings when `!Number.isFinite(ms)`, causing `parseSleepDataPoint:245-248` and `parseExerciseDataPoint:338-340` to emit `durationSec: NaN`. Handle alongside Q1 (fix in Wave 1 if bundled, or explicitly document/track per `#69` AC3). |
-| G4 — Deterministic seeds & `< 2s` CI budget (`Low-risk`) | Standardize pinned `fast-check` runs via a lightweight test config helper (default pinned `seed`, `numRuns: 100` for math/format/guards and `numRuns: 50` for dedup graph & `fc.jsonValue()` parser fuzzing, overridable via `FC_SEED`/`FC_NUM_RUNS` for local deep runs) to keep total PBT overhead `< 2s`. |
+| G2 — ESLint & Expo boundaries (`Critical`) | Pin all clocks explicitly (pass `nowMs` into `parseRetryAfterMs` and pinned ISO timestamps into parsers/dedup; never call `new Date()`/`Date.now()` in `*.test.ts` per `eslint.config.mjs:122-135`). Keep `fast-check` strictly in test files (`__tests__/*.pbt.test.ts`), never in `@wb2/core` runtime source so Expo-portability ESLint rules (`eslint.config.mjs:34-97`) stay green. Do not use `process.env` inside `packages/core/src/__tests__/core.pbt.test.ts`. |
+| G3 — Parser `NaN` duration discovery (`Critical`) | Live audit of `apps/server/src/google/parsers.ts:110-123` confirmed `extractIsoTimestamp` returns raw unparseable `direct` strings when `!Number.isFinite(ms)`, causing `parseSleepDataPoint:245-248` and `parseExerciseDataPoint:338-340` to emit `durationSec: NaN`. Fixed in Wave 1 under Q1. |
+| G4 — Deterministic seeds & `< 2s` CI budget (`Low-risk`) | Standardize pinned `fast-check` runs via constants/inline helpers (default pinned `seed: 20261225`, `numRuns: 100` for math/format/guards and `numRuns: 50` for dedup graph & `fc.jsonValue()` parser fuzzing; optional `FC_SEED`/`FC_NUM_RUNS` overrides in server test files only) to keep total PBT overhead `< 2s`. |
 | G5 — Dedicated `*.pbt.test.ts` layout (`Low-risk`) | Place property suites in 4 co-located test files (`packages/core/src/__tests__/core.pbt.test.ts`, `apps/server/src/__tests__/dedup.pbt.test.ts`, `apps/server/src/__tests__/parsers.pbt.test.ts`, `apps/server/src/__tests__/security-guards.pbt.test.ts`) picked up automatically by `pnpm test`. |
 
 ## Grill
@@ -130,95 +133,110 @@ Selected `#69` as the highest-priority unclaimed engineering issue on `main@ea57
 
 ## Wave 1: Dependency Setup, Pure Seams & `#73` Bug Fixes (Conditional on Q1–Q3) <!-- serial -->
 
-**Triggered by:** _(pending Wave 0 approval)_
+**Triggered by:** Coordinator (Engineering) — Dec 25, 2026 10:20:00 AM PST
 
 ### Phase 1: Install `fast-check`, Expose Pure Test Seams & Fix Approved Bugs
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** _(pending Wave 0 approval)_
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Engineering) — Dec 25, 2026 10:20:00 AM PST
 
-- [ ] Install workspace dependencies (`pnpm install`) in clean VM (`node_modules/` currently absent).
-- [ ] Add `fast-check` as a `devDependency` per **Q2** decision (updating `pnpm-lock.yaml`).
-- [ ] Expose pure test seams per **Q3** decision (extract pure dedup kernel to `apps/server/src/dedup/core.ts` re-exported by `engine.ts`, and export `isAllowedLoopbackOrigin` from `apps/server/src/app.ts` — or export directly from `engine.ts` if alternative chosen).
-- [ ] Per **Q1** decision (if bundling `#73`), write failing-before unit/regression tests then minimal fixes for:
-  - `scaleWeeklyTarget` (`packages/core/src/domain/index.ts`): guard non-finite or `<= 0` `windowDays`.
-  - `computePercentileRange` (`packages/core/src/domain/index.ts`): guard/normalize inverted or non-finite percentiles so `min <= max` and outputs stay finite.
-  - `shiftMonthIso` (`packages/core/src/domain/index.ts`): return `monthIso` unchanged when `deltaMonths` is non-finite.
-  - `extractCivilDateString` (`apps/server/src/google/parsers.ts`): reject non-integer or out-of-range `{ year, month, day }` calendar dates.
-  - `parseSleepDataPoint` (`apps/server/src/google/parsers.ts`): clamp computed sleep efficiency to `[0, 100]`.
-  - `parseFitbodWorkoutDetails` (`apps/server/src/fitbod/parsers.ts`): ignore negative `weightKg` when summing `computedVolumeKg`.
+- [x] Install workspace dependencies (`pnpm install`) in clean VM (`node_modules/` currently absent).
+- [x] Add `fast-check` (`^5.0.1`) as a `devDependency` per **Q2** decision (updating `packages/core/package.json`, `apps/server/package.json`, and `pnpm-lock.yaml`).
+- [x] Expose pure test seams per **Q3** decision (extract pure dedup kernel to `apps/server/src/dedup/core.ts` re-exported by `engine.ts`, and export `isAllowedLoopbackOrigin` from `apps/server/src/app.ts`).
+- [x] Per **Q1** decision (bundling `#73`), write failing-before unit/regression tests then minimal fixes for:
+  - `scaleWeeklyTarget` (`packages/core/src/domain/index.ts`): guard non-finite or `<= 0` `windowDays` and scaling overflow.
+  - `computePercentileRange` (`packages/core/src/domain/index.ts`): guard non-finite percentiles, normalize inverted bounds, blend weights safely in `interpolateSorted`, and guard rounding overflow so `min <= max` and outputs stay finite.
+  - `shiftMonthIso` (`packages/core/src/domain/index.ts`): return `monthIso` unchanged when `deltaMonths` is non-finite or out of `[0000, 9999]` range, using pure integer arithmetic.
+  - `extractCivilDateString` (`apps/server/src/google/parsers.ts`): reject non-integer or out-of-range `{ year, month, day }` and ISO calendar dates via `isValidCalendarDate`.
+  - `parseSleepDataPoint` (`apps/server/src/google/parsers.ts`): clamp computed and explicit sleep efficiency to `[0, 100]` and guard `durationSec` finiteness.
+  - `parseFitbodWorkoutDetails` (`apps/server/src/fitbod/parsers.ts`): ignore negative `weightKg` and guard finite accumulation when summing `computedVolumeKg`; add `safeAddSecondsIso` and overflow-safe `roundTo` / `extractDurationSec`.
   - `extractIsoTimestamp` (`apps/server/src/google/parsers.ts`): reject unparseable direct strings instead of returning raw input (eliminating `durationSec: NaN` in `parseSleepDataPoint` and `parseExerciseDataPoint`).
   - `formatPace` (`packages/core/src/format/index.ts`): guard non-finite `totalSec` overflow (`return null`).
 
 #### Verification Plan
 
-- Targeted Red → Green Vitest runs for `packages/core/src/__tests__/core.test.ts` and parser tests before and after fixes (exact exit codes and counts recorded).
-- `pnpm -r typecheck` and `pnpm lint` exit `0`.
+- Baseline `pnpm test` (after `pnpm install` + `fast-check`, before code edits) → **exit `0`** (`@wb2/core` `20 passed (20)`, `@wb2/web` `36 passed (36)`, `@wb2/server` `154 passed | 2 skipped (156)`, total `210 passed | 2 skipped (212)`).
+- Targeted **RED** Vitest runs (before production fixes):
+  - `pnpm --filter @wb2/core exec vitest run src/__tests__/core.test.ts` → **exit `1`** (`2 failed | 18 passed (20)`: `expected NaN to be null`, `expected 'Infinity:NaN /km' to be null`).
+  - `pnpm --filter @wb2/server exec vitest run src/__tests__/fitbod-parsers.test.ts src/__tests__/google-parsers.test.ts` → **exit `1`** (`5 failed | 4 passed (9)`: `expected 100 to be 600`, `RangeError: Invalid time value` at `parseFitbodWorkoutList:235`, `expected { date: '2026-13-01', ... } to be null`, `expected 125 to be 100`, `expected { durationSec: NaN, ... } to be null`).
+  - `pnpm --filter @wb2/server exec vitest run src/__tests__/dedup.test.ts` → **exit `0`** (`14 passed (14)`, verifying `dedup/core.ts` seam extraction preserves behavior).
+- Targeted **GREEN** Vitest runs + `typecheck` + `lint`:
+  - `core.test.ts` → **exit `0`** (`20 passed (20)`).
+  - `google-parsers.test.ts` (`3 passed (3)`), `fitbod-parsers.test.ts` (`6 passed (6)`), `dedup.test.ts` (`14 passed (14)`) → **exit `0`** (`23 passed (23)`).
+  - `pnpm -r typecheck` → **exit `0`**.
+  - `pnpm lint` → **exit `0`** (`0 errors, 12 warnings` — all pre-existing `max-lines` > 500 warnings).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Installed workspace dependencies and `fast-check` `^5.0.1` in `@wb2/core` and `@wb2/server`, extracted the pure DB-free dedup kernel into `apps/server/src/dedup/core.ts` (re-exported by `engine.ts`), exported `isAllowedLoopbackOrigin` from `apps/server/src/app.ts`, and fixed all 6 `#73` bugs plus `extractIsoTimestamp` `NaN` duration, `formatPace` overflow, and Fitbod `Date`/rounding overflow bugs via Red → Green (`dedup/core.ts` seam verified `14/14`; `oauth-common.ts` untouched).
 
 ## Wave 2: Tier 2 Property-Based Test Suites (5 Clusters) <!-- serial -->
 
-**Triggered by:** _(pending Wave 0 approval)_
+**Triggered by:** Coordinator (Engineering) — Dec 25, 2026 10:20:00 AM PST
 
 ### Phase 2: Implement `*.pbt.test.ts` Suites Across All 5 Pure-Logic Clusters
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** _(pending Wave 0 approval)_
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Engineering) — Dec 25, 2026 10:20:00 AM PST
 
-- [ ] **Cluster 1 — Dedup pure core (`apps/server/src/__tests__/dedup.pbt.test.ts`):**
+- [x] **Cluster 1 — Dedup pure core (`apps/server/src/__tests__/dedup.pbt.test.ts`):**
   - `isCrossSourceOverlap` and `isInSourceCardioDuplicate`: symmetry and invalid-input (`NaN`, `±Infinity`, negative duration) rejection.
   - `computeDedupState`: lossless conservation (every input record assigned exactly once), groups of size `>= 2` have exactly 1 primary and `n - 1` duplicates, singletons have `dedupGroupId: null` and `isDuplicate: false`, permutation invariance across shuffled records and overrides, idempotence, and `keep-both` non-co-membership for `N >= 3` records.
-- [ ] **Cluster 2 — Core domain math (`packages/core/src/__tests__/core.pbt.test.ts`):**
+- [x] **Cluster 2 — Core domain math (`packages/core/src/__tests__/core.pbt.test.ts`):**
   - `computePercentileRange`: `min <= max`, finite bounds, ordering/permutation invariance.
   - `scaleWeeklyTarget`: monotonicity, `null`/`0`/non-finite handling.
   - `evaluateBaselineStatus`: total valid classification over finite/`null` inputs.
   - `shiftMonthIso`: round-trip `shift(shift(m, k), -k) === m` and valid `YYYY-MM` output.
-- [ ] **Cluster 3 — Unit conversion & formatting (`packages/core/src/__tests__/core.pbt.test.ts`):**
-  - Round-trip tolerances for `kgToLb`/`lbToKg`, `metersToMiles`/`milesToMeters`, and `sleepSecToHours`/`hoursToSleepSec` (`0.1h` rounding tolerance).
+- [x] **Cluster 3 — Unit conversion & formatting (`packages/core/src/__tests__/core.pbt.test.ts`):**
+  - Round-trip tolerances for `kgToLb`/`lbToKg`, `metersToMiles`/`milesToMeters`, and `sleepSecToHours`/`hoursToSleepSec` (`0.1h` / `180s` rounding tolerance).
   - `formatWeightDelta`: zero `-0.0` output.
   - `formatPace`: zero `XX:60` rollover, `null` on invalid/overflow inputs.
-- [ ] **Cluster 4 — External payload parsers (`apps/server/src/__tests__/parsers.pbt.test.ts`):**
-  - Fuzz with `fc.jsonValue()` and adversarial nested shapes across all 10 Fitbod and 5 Google exported parsers to verify total crash-freedom, no `NaN`, sleep efficiency in `[0, 100]`, valid civil date strings, and non-negative computed volume.
-- [ ] **Cluster 5 — Security guards & validators (`apps/server/src/__tests__/security-guards.pbt.test.ts`):**
+- [x] **Cluster 4 — External payload parsers (`apps/server/src/__tests__/parsers.pbt.test.ts`):**
+  - Fuzz with `fc.jsonValue()` and structured adversarial shapes across all 10 Fitbod and 5 Google exported parsers to verify total crash-freedom, finite numbers (no `NaN`/`Infinity`), sleep efficiency in `[0, 100]`, valid civil date strings, and non-negative computed volume.
+- [x] **Cluster 5 — Security guards & validators (`apps/server/src/__tests__/security-guards.pbt.test.ts`):**
   - `sanitizeReturnPath`: always starts with `/`, never `//`, never `\`.
   - `assertSafeOAuthEndpoint`: accepts valid `https://` and opted-in `127.0.0.1`/`localhost` `http://`; rejects embedded credentials, non-HTTP(S) schemes, remote `http://`, and unopted loopback (excluding `[::1]` per **G1**).
   - `isAllowedLoopbackOrigin`: strict `http:` + `127.0.0.1`/`localhost` + port `5173`/`8765` or explicit allowlist match.
   - `parseRetryAfterMs` (with pinned `nowMs`): always `undefined` or finite in `[0, maxMs]`.
   - `validateUpdateAppSettingsInput`: `fc.anything()` / `fc.jsonValue()` returns valid typed output or throws `SettingsValidationError` only.
-- [ ] Use pinned deterministic seeds (`FC_SEED` / `FC_NUM_RUNS` override) with bounded `numRuns` (`100` math/format/guards, `50` dedup/`fc.jsonValue()` parsers) and strictly pinned clocks per **G2** and **G4**.
+- [x] Use pinned deterministic seeds (`seed: 20261225`; `FC_SEED` / `FC_NUM_RUNS` override in server suites only, pure ES2022 constants in `@wb2/core`) with bounded `numRuns` (`100` math/format/guards, `50` dedup/`fc.jsonValue()` parsers) and strictly pinned clocks per **G2** and **G4**.
 
 #### Verification Plan
 
-- `pnpm test` exits `0` with all 4 new `*.pbt.test.ts` suites executed and total PBT overhead measured `< 2s`.
-- Zero unpinned clock / Expo-boundary ESLint errors.
+- `pnpm test` exits `0` with all 4 new `*.pbt.test.ts` suites passing (`21` property tests total; note `fast-check` v5 requires `import * as fc from 'fast-check'` namespace import).
+- Measured PBT test execution overhead: `core.pbt.test.ts` `90ms` + `dedup.pbt.test.ts` `112ms` + `parsers.pbt.test.ts` `90ms` + `security-guards.pbt.test.ts` `101ms` = **`393ms`** (`< 2s` budget met).
+- Zero unpinned clock / Expo-boundary ESLint errors (`0 errors, 12 warnings` pre-existing `max-lines`).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Implemented all 4 `*.pbt.test.ts` suites (`21` deterministic property tests across all 5 clusters) using `fast-check` v5 namespace imports, pinned seeds, and pinned clocks. Fixed no extra defects beyond Wave 1 — all invariants held on the first full run once namespace imports were used, completing in `393ms` total execution time.
 
 ## Wave 3: Full Verification, Two-Axis Review, Acceptance Check & PR Prep <!-- serial -->
 
-**Triggered by:** _(pending Wave 0 approval)_
+**Triggered by:** Coordinator (Engineering) — Dec 25, 2026 10:25:18 AM PST
 
 ### Phase 3: Full Gate, Review, Acceptance Check & Draft/Ready PR
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** _(pending Wave 0 approval)_
+Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (Engineering) — Dec 25, 2026 10:25:18 AM PST
 
-- [ ] Run full `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`) and record exact exit codes, test counts, and measured PBT overhead (`< 2s`).
-- [ ] Run `guard.py --check-probes` and confirm `0` debug probes and clean diff scoped strictly to approved files.
+- [x] Run full `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`) and record exact exit codes, test counts, and measured PBT overhead (`393ms`, `< 2s`).
+- [x] Run `guard.py --check-probes` and confirm `0` debug probes and clean diff scoped strictly to approved files (`git diff main -- apps/server/src/shared/oauth-common.ts` empty).
 - [ ] Complete read-only two-axis `Reviewer` pass (`L2`, Standards + Spec) and resolve any blocking findings.
 - [ ] Complete read-only `Planner` `Acceptance Check` (`T4`) grading every phase checkbox and verification item.
-- [ ] Fill `## Final Recap` and `## Deployment Plan`, archive `plans/pbt-fast-check.md` → `plans/archive/pbt-fast-check.md` in `Release` (`pre-merge`), update `plans/README.md` + `plans/archive/README.md`, and open PR (`Closes #69` plus `Closes #73` if bundled) stopping at human merge gate (`Auto-Merge: off`).
+- [ ] Fill `## Final Recap` and `## Deployment Plan`, archive `plans/pbt-fast-check.md` → `plans/archive/pbt-fast-check.md` in `Release` (`pre-merge`), update `plans/README.md` + `plans/archive/README.md`, and open PR (`Closes #69`, `Closes #73`) stopping at human merge gate (`Auto-Merge: off`).
 
 #### Verification Plan
 
-- `pnpm verify` exits `0`.
-- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --root /home/antigravity/GCherry/win-by-two --check-probes` exits `0`.
-- `Reviewer` Standards + Spec verdicts clean; `Planner` `Acceptance Check` all `met`; PR CI green on pinned `head.sha`.
+- `pnpm verify` → **exit `0`**:
+  - `eslint .`: `0 errors, 12 warnings` (all pre-existing `max-lines` > 500 warnings).
+  - `pnpm -r typecheck`: exit `0`.
+  - `pnpm build`: exit `0`.
+  - `pnpm test`: `@wb2/core` `2 passed (2)` files / `28 passed (28)` tests (`core.pbt.test.ts` `90ms`); `@wb2/web` `5 passed (5)` files / `36 passed (36)` tests; `@wb2/server` `29 passed | 2 skipped (31)` files / `172 passed | 2 skipped (174)` tests (`dedup.pbt.test.ts` `112ms`, `parsers.pbt.test.ts` `90ms`, `security-guards.pbt.test.ts` `101ms`); total **`236 passed | 2 skipped (238)`** (`google.live.test.ts` and `fitbod.live.test.ts` skipped as opt-in).
+  - `pnpm validate:repo`: exit `0` (7 `[PASS]`, 1 `[SKIP]` — `GLOSSARY.md` absent; 35 Markdown files checked, 0 broken relative links).
+- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --root /home/antigravity/GCherry/win-by-two --check-probes` → **exit `0`** (`[PASS] Zero [DEBUG-...] probes detected.`).
+- `git diff main -- apps/server/src/shared/oauth-common.ts | wc -l` → **`0`**.
+- `Reviewer` Standards + Spec verdicts, `Planner` `Acceptance Check`, and PR CI status → pending.
 
 #### Phase Summary
 

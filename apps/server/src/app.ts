@@ -125,7 +125,7 @@ function buildWebRedirectUrl(
   return target.toString();
 }
 
-function isAllowedLoopbackOrigin(origin: string, allowedOrigins: ReadonlySet<string>): boolean {
+export function isAllowedLoopbackOrigin(origin: string, allowedOrigins: ReadonlySet<string>): boolean {
   if (allowedOrigins.has(origin)) {
     return true;
   }

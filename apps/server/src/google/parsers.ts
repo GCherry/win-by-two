@@ -69,17 +69,48 @@ function asString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
+function roundFinite(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  const scaled = value * factor;
+  return Number.isFinite(scaled) ? Math.round(scaled) / factor : value;
+}
+
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    year < 1 ||
+    year > 9999 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  // Date.UTC maps years 0..99 into 1900..1999; restore exact year before round-tripping.
+  dt.setUTCFullYear(year);
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
 function parseDurationSec(value: unknown): number | null {
   const num = asNumber(value);
   if (num !== null) {
-    return Math.round(num);
+    return num >= 0 ? Math.round(num) : null;
   }
   const str = asString(value);
   if (!str) return null;
   // Protobuf Duration format e.g. "28800s" or "28800.5s"
   const secMatch = /^(\d+(?:\.\d+)?)s$/i.exec(str);
   if (secMatch) {
-    return Math.round(Number(secMatch[1]));
+    const parsed = Number(secMatch[1]);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : null;
   }
   return null;
 }
@@ -87,8 +118,15 @@ function parseDurationSec(value: unknown): number | null {
 function extractCivilDateString(value: unknown): string | null {
   const direct = asString(value);
   if (direct) {
-    const isoDate = /^(\d{4}-\d{2}-\d{2})/.exec(direct);
-    if (isoDate) return isoDate[1]!;
+    const isoDate = /^(\d{4})-(\d{2})-(\d{2})/.exec(direct);
+    if (isoDate) {
+      const year = Number(isoDate[1]);
+      const month = Number(isoDate[2]);
+      const day = Number(isoDate[3]);
+      if (isValidCalendarDate(year, month, day)) {
+        return `${isoDate[1]!}-${isoDate[2]!}-${isoDate[3]!}`;
+      }
+    }
   }
 
   const obj = asRecord(value);
@@ -97,7 +135,7 @@ function extractCivilDateString(value: unknown): string | null {
   const year = asNumber(obj.year);
   const month = asNumber(obj.month);
   const day = asNumber(obj.day);
-  if (year !== null && month !== null && day !== null) {
+  if (year !== null && month !== null && day !== null && isValidCalendarDate(year, month, day)) {
     return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   }
 
@@ -111,7 +149,7 @@ function extractIsoTimestamp(value: unknown): string | null {
   const direct = asString(value);
   if (direct) {
     const ms = Date.parse(direct);
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : direct;
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
   }
   const obj = asRecord(value);
   if (!obj) return null;
@@ -205,7 +243,7 @@ export function parseDailyBiometricPoint(
     if (!date || bpm === null) return null;
     return {
       date,
-      restingHeartRateBpm: Math.round(bpm * 10) / 10,
+      restingHeartRateBpm: roundFinite(bpm, 1),
       rawKey: 'daily-resting-heart-rate',
       raw,
     };
@@ -225,7 +263,7 @@ export function parseDailyBiometricPoint(
   if (!date || hrv === null) return null;
   return {
     date,
-    hrvMs: Math.round(hrv * 10) / 10,
+    hrvMs: roundFinite(hrv, 1),
     rawKey: 'daily-heart-rate-variability',
     raw,
   };
@@ -242,10 +280,8 @@ export function parseSleepDataPoint(raw: Record<string, unknown>): ParsedSleepSe
     return null;
   }
 
-  const computedDuration = Math.max(
-    0,
-    Math.round((Date.parse(endedAt) - Date.parse(startedAt)) / 1000),
-  );
+  const rawComputedDuration = Math.round((Date.parse(endedAt) - Date.parse(startedAt)) / 1000);
+  const computedDuration = Number.isFinite(rawComputedDuration) ? Math.max(0, rawComputedDuration) : 0;
   const durationSec = parseDurationSec(inner.duration) ?? computedDuration;
 
   const summary = asRecord(inner.stagesSummary) ?? asRecord(inner.summary);
@@ -274,9 +310,10 @@ export function parseSleepDataPoint(raw: Record<string, unknown>): ParsedSleepSe
       const stageInterval = asRecord(stage.interval);
       const sStart = extractIsoTimestamp(stageInterval?.startTime ?? stage.startTime);
       const sEnd = extractIsoTimestamp(stageInterval?.endTime ?? stage.endTime);
+      const stageDelta =
+        sStart && sEnd ? Math.round((Date.parse(sEnd) - Date.parse(sStart)) / 1000) : 0;
       const sec =
-        parseDurationSec(stage.duration) ??
-        (sStart && sEnd ? Math.max(0, Math.round((Date.parse(sEnd) - Date.parse(sStart)) / 1000)) : 0);
+        parseDurationSec(stage.duration) ?? (Number.isFinite(stageDelta) ? Math.max(0, stageDelta) : 0);
 
       if (!stageType) continue;
       sawStage = true;
@@ -306,7 +343,12 @@ export function parseSleepDataPoint(raw: Record<string, unknown>): ParsedSleepSe
     (deepSec !== null || lightSec !== null || remSec !== null)
   ) {
     const asleep = (deepSec ?? 0) + (lightSec ?? 0) + (remSec ?? 0);
-    efficiency = Math.round((asleep / durationSec) * 1000) / 10;
+    const ratioPct = (asleep / durationSec) * 100;
+    efficiency = Number.isFinite(ratioPct) ? roundFinite(ratioPct, 1) : null;
+  }
+
+  if (efficiency !== null) {
+    efficiency = Math.min(100, Math.max(0, efficiency));
   }
 
   const externalId = asString(raw.name) ?? asString(raw.id) ?? `${startedAt}_${endedAt}`;
@@ -335,10 +377,8 @@ export function parseExerciseDataPoint(raw: Record<string, unknown>): ParsedActi
     return null;
   }
 
-  const computedDuration = Math.max(
-    0,
-    Math.round((Date.parse(endedAt) - Date.parse(startedAt)) / 1000),
-  );
+  const rawComputedDuration = Math.round((Date.parse(endedAt) - Date.parse(startedAt)) / 1000);
+  const computedDuration = Number.isFinite(rawComputedDuration) ? Math.max(0, rawComputedDuration) : 0;
   const durationSec =
     parseDurationSec(inner.activeDuration) ??
     parseDurationSec(inner.duration) ??
@@ -348,7 +388,7 @@ export function parseExerciseDataPoint(raw: Record<string, unknown>): ParsedActi
   const distanceMm = asNumber(metrics?.distanceMillimeters);
   const distanceM =
     distanceMm !== null
-      ? Math.round((distanceMm / 1000) * 100) / 100
+      ? roundFinite(distanceMm / 1000, 2)
       : (asNumber(metrics?.distanceMeters) ?? asNumber(inner.distanceM));
 
   const calories =
@@ -390,7 +430,7 @@ export function parseBodyMeasurementDataPoint(
     const weightGrams = asNumber(inner.weightGrams);
     const weightKg =
       weightGrams !== null
-        ? Math.round((weightGrams / 1000) * 1000) / 1000
+        ? roundFinite(weightGrams / 1000, 3)
         : (asNumber(inner.weightKg) ?? asNumber(inner.kilograms));
 
     if (!measuredAt || weightKg === null) {
@@ -425,7 +465,7 @@ export function parseBodyMeasurementDataPoint(
     id: `google-health:body-fat:${externalId}`,
     measuredAt,
     weightKg: null,
-    bodyFatPct: Math.round(bodyFatPct * 100) / 100,
+    bodyFatPct: roundFinite(bodyFatPct, 2),
     source: 'google-health',
     rawJson: JSON.stringify(raw),
   };

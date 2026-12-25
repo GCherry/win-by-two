@@ -48,7 +48,21 @@ function asNumber(value: unknown): number | null {
 
 function roundTo(value: number, decimals = 4): number {
   const factor = 10 ** decimals;
-  return Math.round(value * factor) / factor;
+  const scaled = value * factor;
+  return Number.isFinite(scaled) ? Math.round(scaled) / factor : value;
+}
+
+function safeAddSecondsIso(baseIso: string, durationSec: number): string {
+  const baseMs = Date.parse(baseIso);
+  if (!Number.isFinite(baseMs) || !Number.isFinite(durationSec)) {
+    return baseIso;
+  }
+  const endMs = baseMs + durationSec * 1000;
+  // ECMAScript Date valid range is ±8.64e15 ms.
+  if (!Number.isFinite(endMs) || Math.abs(endMs) > 8_640_000_000_000_000) {
+    return baseIso;
+  }
+  return new Date(endMs).toISOString();
 }
 
 function stableId(prefix: string, parts: readonly string[]): string {
@@ -141,7 +155,10 @@ function extractDurationSec(item: Record<string, unknown>, startedAt: string, en
   }
   const mins = asNumber(item.duration_minutes) ?? asNumber(item.durationMinutes);
   if (mins !== null && mins >= 0) {
-    return Math.round(mins * 60);
+    const secs = mins * 60;
+    if (Number.isFinite(secs)) {
+      return Math.round(secs);
+    }
   }
   const rawDuration = asNumber(item.duration);
   if (rawDuration !== null && rawDuration >= 0) {
@@ -232,7 +249,7 @@ export function parseFitbodWorkoutList(
     let endedAt = endedAtRaw ? normalizeIsoTimestamp(endedAtRaw, startedAt) : startedAt;
     const durationSec = extractDurationSec(entry, startedAt, endedAt);
     if (!endedAtRaw && durationSec > 0) {
-      endedAt = new Date(Date.parse(startedAt) + durationSec * 1000).toISOString();
+      endedAt = safeAddSecondsIso(startedAt, durationSec);
     }
 
     const explicitKg = asNumber(entry.total_volume_kg) ?? asNumber(entry.volume_kg);
@@ -285,7 +302,7 @@ export function parseFitbodWorkoutDetails(
   const durationSec =
     extractDurationSec(root, startedAt, endedAt) || summary.durationSec;
   if (!endedAtRaw && durationSec > 0 && endedAt === startedAt) {
-    endedAt = new Date(Date.parse(startedAt) + durationSec * 1000).toISOString();
+    endedAt = safeAddSecondsIso(startedAt, durationSec);
   }
 
   const defaultDistanceUnit = asString(unitsMeta?.distance ?? root.distance_unit);
@@ -356,8 +373,11 @@ export function parseFitbodWorkoutDetails(
         return normalizeDistanceToMeters(dg, du);
       })();
 
-      if (weightKg !== null && reps !== null && reps > 0) {
-        computedVolumeKg += weightKg * reps;
+      if (weightKg !== null && weightKg > 0 && reps !== null && reps > 0) {
+        const setVolume = weightKg * reps;
+        if (Number.isFinite(setVolume) && Number.isFinite(computedVolumeKg + setVolume)) {
+          computedVolumeKg += setVolume;
+        }
       }
 
       const rawSetId = asString(setItem.id) ?? asString(setItem.set_id);

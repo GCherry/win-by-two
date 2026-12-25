@@ -186,7 +186,14 @@ export function formatPace(
   if (!Number.isFinite(distanceInUnits) || distanceInUnits <= 0) {
     return null;
   }
-  const totalSec = Math.round(durationSec / distanceInUnits);
+  const rawSec = durationSec / distanceInUnits;
+  if (!Number.isFinite(rawSec)) {
+    return null;
+  }
+  const totalSec = Math.round(rawSec);
+  if (!Number.isFinite(totalSec)) {
+    return null;
+  }
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   return `${mins}:${String(secs).padStart(2, '0')} /${units === 'imperial' ? 'mi' : 'km'}`;
