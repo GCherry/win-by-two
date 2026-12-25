@@ -1,7 +1,7 @@
 # Win By Two (`WB2`) Design System (`DESIGN.md`)
 
 **Layout:** Persistent Left Icon Rail + Top Bar (**Icon Rail + Wave × Pulse Cockpit**)
-**Source:** Locked candidate prototype (`prototype/wb2-ui` — `prototypes/wb2-ui-prototype.html`)
+**Source:** Live CSS custom properties in [`apps/web/src/styles/tokens.css`](apps/web/src/styles/tokens.css) (original exploration prototype archived on branch `prototype/wb2-ui`).
 
 ## 1. Visual Aesthetic & Typography
 

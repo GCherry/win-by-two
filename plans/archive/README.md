@@ -21,3 +21,10 @@ Completed and abandoned `real-work` plans. Active plans live in [`../README.md`]
 | [tooling-boundaries-and-verify.md](tooling-boundaries-and-verify.md) | [#61](https://github.com/GCherry/win-by-two/issues/61) | Tooling Boundaries, `@wb2/source` Resolution & Compound `verify` |
 | [wb2-workspace-shell.md](wb2-workspace-shell.md) | [#12](https://github.com/GCherry/win-by-two/issues/12) | Initialize WB2 React + TypeScript Workspace, App Shell, DESIGN.md, and `wb2-react` Skill |
 | [workouts-biometrics-feed.md](workouts-biometrics-feed.md) | [#18](https://github.com/GCherry/win-by-two/issues/18) | Workouts & Biometrics Feed with Set-by-Set Drill-Down |
+
+## Historical PRs Without a Plan File
+
+| PR | Issue | Summary |
+|----|-------|---------|
+| [PR #43](https://github.com/GCherry/win-by-two/pull/43) | [#42](https://github.com/GCherry/win-by-two/issues/42) | Fitbod resumable backfill checkpointing, cache skip, `Retry-After`, and pacing |
+| [PR #45](https://github.com/GCherry/win-by-two/pull/45) | [#16](https://github.com/GCherry/win-by-two/issues/16) | Lossless cross-source and in-source deduplication engine with override controls |

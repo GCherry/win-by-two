@@ -140,13 +140,12 @@ GitHub Actions workflows live in `.github/workflows/` and run on Node.js `22` wi
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm build
-pnpm typecheck
-pnpm lint
-pnpm test
+pnpm verify
 pnpm audit --prod --audit-level=high
 pnpm test:e2e
 ```
+
+`pnpm verify` runs `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`.
 
 ### Recommended `main` Branch Protection Checks
 
