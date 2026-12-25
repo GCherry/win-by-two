@@ -104,36 +104,46 @@ Recreated the approved Wave 0 plan off `main@ea5705a` with zero blocking Open Qu
 
 ### Phase 1: Dependabot Policy, Hygiene Workflows, Gitleaks, CI Gating & Regression Tests
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Coordinator (Engineering) — Dec 25, 2026 06:17:00 PM UTC
 
-- [ ] Install dependencies (`pnpm install --frozen-lockfile`)
-- [ ] Add `checkDependabotConfig` + `--only <check-id>` in `scripts/validate-repo.mjs` and `"validate:dependabot"` in `package.json`
-- [ ] Capture RED failure running `pnpm validate:dependabot` before updating `.github/dependabot.yml`
-- [ ] Update `.github/dependabot.yml` with explicit `cooldown` and `major-dependencies` grouping and confirm GREEN `pnpm validate:dependabot`
-- [ ] Add `.github/workflows/issue-hygiene.yml`
-- [ ] Add `.github/workflows/cleanup-dependabot-branch.yml`
-- [ ] Add `.gitleaks.toml`
-- [ ] Update `.github/workflows/ci.yml` (`changes`, standalone `hygiene`, Playwright cache) and `.github/workflows/security.yml` (`changes`, docs-only gating, fail-closed `dependency-review`)
-- [ ] Update `README.md` (`## CI/CD & Quality Gates`)
-- [ ] Update `apps/server/src/__tests__/repo-hygiene.test.ts` with regression tests for Dependabot policy, CLI `--only`, workflow/Gitleaks invariants, and docs-only path filter behavior
-- [ ] Enable GitHub Dependency Graph (`gh api -X PUT repos/GCherry/win-by-two/vulnerability-alerts`) and verify `dependency-graph/sbom` returns HTTP `200`
-- [ ] Strip `work-started` from the 9 closed issues (`#12`, `#13`, `#14`, `#15`, `#16`, `#19`, `#20`, `#42`, `#60`) and verify `0` closed issues retain `work-started`
-- [ ] Run Stage 4 verification (`pnpm verify`, `pnpm validate:dependabot`, `node scripts/agent-guard.mjs --check-probes`, pinned `actionlint 1.7.12`) and record exact results below
+- [x] Install dependencies (`pnpm install --frozen-lockfile`)
+- [x] Add `checkDependabotConfig` + `--only <check-id>` in `scripts/validate-repo.mjs` and `"validate:dependabot"` in `package.json`
+- [x] Capture RED failure running `pnpm validate:dependabot` before updating `.github/dependabot.yml`
+- [x] Update `.github/dependabot.yml` with explicit `cooldown` and `major-dependencies` grouping and confirm GREEN `pnpm validate:dependabot`
+- [x] Add `.github/workflows/issue-hygiene.yml`
+- [x] Add `.github/workflows/cleanup-dependabot-branch.yml`
+- [x] Add `.gitleaks.toml`
+- [x] Update `.github/workflows/ci.yml` (`changes`, standalone `hygiene`, Playwright cache) and `.github/workflows/security.yml` (`changes`, docs-only gating, fail-closed `dependency-review`)
+- [x] Update `README.md` (`## CI/CD & Quality Gates`)
+- [x] Update `apps/server/src/__tests__/repo-hygiene.test.ts` with regression tests for Dependabot policy, CLI `--only`, workflow/Gitleaks invariants, and docs-only path filter behavior
+- [x] Enable GitHub Dependency Graph (`gh api -X PUT repos/GCherry/win-by-two/vulnerability-alerts`) and verify `dependency-graph/sbom` returns HTTP `200`
+- [x] Strip `work-started` from the 9 closed issues (`#12`, `#13`, `#14`, `#15`, `#16`, `#19`, `#20`, `#42`, `#60`) and verify `0` closed issues retain `work-started`
+- [x] Run Stage 4 verification (`pnpm verify`, `pnpm validate:dependabot`, `node scripts/agent-guard.mjs --check-probes`, pinned `actionlint 1.7.12`) and record exact results below
 
 #### Verification Plan
 
-- RED: `pnpm validate:dependabot` exits `1` before editing `.github/dependabot.yml`.
-- GREEN: `pnpm validate:dependabot` exits `0` after editing `.github/dependabot.yml`.
-- `pnpm verify` exits `0` (lint, typecheck, build, test, validate:repo including Check #9).
-- `node scripts/agent-guard.mjs --check-probes` exits `0`.
-- Pinned `actionlint 1.7.12` (SHA256 verified) exits `0` across `.github/workflows/*.yml`.
-- `gh api repos/GCherry/win-by-two/dependency-graph/sbom --silent` exits `0`.
-- `gh issue list --repo GCherry/win-by-two --state closed --label work-started --json number` returns `[]`.
+- **RED (`pnpm validate:dependabot` before editing `.github/dependabot.yml`):** exit `1` — reported 3 issues (`npm` missing `cooldown`, `npm` groups missing `major` coverage, `github-actions` missing `cooldown`).
+- **GREEN (`pnpm validate:dependabot` after editing `.github/dependabot.yml`):** exit `0` — `[PASS] Dependabot Config Policy: Verified 2 Dependabot ecosystem(s) have cooldown windows and npm major grouping.`
+- **`pnpm --filter @wb2/web exec node -p "require('@playwright/test/package.json').version"`:** exit `0` — `1.66.1`.
+- **`pnpm verify`:** exit `0`
+  - `eslint .`: `0 errors, 12 warnings` (all pre-existing `max-lines` warnings on untouched files)
+  - `pnpm -r typecheck`: exit `0` (`@wb2/core`, `@wb2/server`, `@wb2/web`)
+  - `pnpm build`: exit `0` (`@wb2/core`, `@wb2/server`, `@wb2/web`)
+  - `pnpm test`:
+    - `@wb2/core`: `1 passed (1)`, `20 passed (20)`
+    - `@wb2/web`: `5 passed (5)`, `36 passed (36)`
+    - `@wb2/server`: `25 passed | 2 skipped (27)` (`fitbod.live.test.ts`, `google.live.test.ts` skipped as opt-in live tests), `158 passed | 2 skipped (160)` — including `repo-hygiene.test.ts (21 tests)`
+  - `node scripts/validate-repo.mjs`: `8 PASS, 1 SKIP` (`GLOSSARY.md` absent), `0 FAIL` (including Check #9 `Dependabot Config Policy` and `Workflow Expression Safety: Checked 5 workflow file(s); 0 ${{ }} interpolations in run:.`)
+- **`node scripts/agent-guard.mjs --check-probes`:** exit `0` (`[PASS] Zero debug probes detected.`).
+- **Pinned `actionlint 1.7.12` (SHA256 `8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8`):** archive checksum `OK`, exit `0` (`ACTIONLINT_OK` across all 5 workflows).
+- **Dependency Graph enablement:** `gh api -X PUT repos/GCherry/win-by-two/vulnerability-alerts` → `HTTP/2.0 204 No Content`; `gh api repos/GCherry/win-by-two/dependency-graph/sbom --silent` → exit `0` (`DEP_GRAPH_OK attempt=1`).
+- **Closed `work-started` label cleanup:** removed `work-started` from `#12`, `#13`, `#14`, `#15`, `#16`, `#19`, `#20`, `#42`, `#60`; `gh issue list --repo GCherry/win-by-two --state closed --label work-started --json number` → `[]`.
+- **CI-deferred live verification:** `actions/cache@v6` Playwright Chromium cache save/restore, `actions/dependency-review-action@v5` against live Dependency Graph, CodeQL, `gitleaks/gitleaks-action@v3` loading `.gitleaks.toml`, and `changes` classification on the live PR will be verified in Wave 2 PR CI.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Implemented all 5 acceptance criteria for `#64`: Check #9 (`dependabot-config`) + `--only` in `scripts/validate-repo.mjs` and `validate:dependabot` in `package.json` (RED→GREEN verified), `.github/dependabot.yml` cooldown windows + `major-dependencies` grouping + `open-pull-requests-limit: 5`, `.github/workflows/issue-hygiene.yml`, `.github/workflows/cleanup-dependabot-branch.yml`, `.gitleaks.toml`, job-level docs-only gating + standalone `hygiene` + Playwright Chromium cache in `.github/workflows/ci.yml`, fail-closed `dependency-review` + docs-only gating in `.github/workflows/security.yml`, `README.md` updates, and regression tests in `apps/server/src/__tests__/repo-hygiene.test.ts` (including behavioral bash execution of the extracted `changes` classifier). Enabled GitHub Dependency Graph and cleaned all 9 stale `work-started` labels on closed issues. All Stage 4 checks passed with exit `0`.
 
 ## Wave 2: Review, Acceptance Check, Archive & PR Gate <!-- serial -->
 
@@ -163,8 +173,17 @@ _(write when phase completes)_
 
 ## Final Recap
 
-_(write when all phases complete)_
+Delivered all 5 acceptance criteria for [Issue #64](https://github.com/GCherry/win-by-two/issues/64):
+- **Dependabot policy & gate (`validate:dependabot`):** Added zero-dependency Check #9 (`dependabot-config`) and `--only` flag in `scripts/validate-repo.mjs` plus `"validate:dependabot"` in `package.json`; captured RED failure before updating `.github/dependabot.yml` with explicit `cooldown` windows (`npm`: `7d` default / `14d` major; `github-actions`: `7d`), `open-pull-requests-limit: 5`, and `major-dependencies` grouping; confirmed GREEN pass.
+- **Automated issue label hygiene:** Added `.github/workflows/issue-hygiene.yml` (`permissions: {}`, job-scoped `issues: write`, no checkout) and cleaned all `9` stale `work-started` labels on closed issues (`#12`, `#13`, `#14`, `#15`, `#16`, `#19`, `#20`, `#42`, `#60`), dropping `state:closed && label:work-started` to `0`.
+- **Automated Dependabot branch cleanup:** Added `.github/workflows/cleanup-dependabot-branch.yml` (`permissions: {}`, job-scoped `contents: write`, no checkout, `dependabot/*` validation, segment encoding, idempotent `204`/`404`/specific `422` handling).
+- **Docs-only PR gating & Playwright Chromium caching:** Added shared fail-closed `changes` job (checking both `.filename` and `.previous_filename`, diff bounds `1..3000`, non-PR fallback `false`), standalone `hygiene` job (`node scripts/validate-repo.mjs` + SHA-verified `actionlint 1.7.12` without `pnpm install`), and `actions/cache@v6` `~/.cache/ms-playwright` caching (`install-deps chromium` on hit) in `.github/workflows/ci.yml` and `.github/workflows/security.yml`.
+- **Fail-closed Dependency Review & Gitleaks:** Enabled GitHub Dependency Graph (`PUT /vulnerability-alerts` → `204`; `GET /dependency-graph/sbom` → `200`), removed the `403`/`404` soft-warning fallback in `security.yml`, and added `.gitleaks.toml` extending default rules with WB2 guards for `client_secret*.json` and `.env` secrets.
+- **Docs & tests:** Updated `README.md` (`## CI/CD & Quality Gates`) and added regression tests in `apps/server/src/__tests__/repo-hygiene.test.ts`.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+1. Run read-only `Reviewer` (`L2`) and `Planner` `Acceptance Check` (`T4`) at the Wave 1 commit SHA.
+2. Archive `plans/ci-dependabot-hygiene-and-gating.md` → `plans/archive/ci-dependabot-hygiene-and-gating.md` after Phase 2 completion checks and open PR targeting `main` with `Closes #64`.
+3. Verify all live GitHub Actions checks pass green on the PR (confirming `changes`, `hygiene`, `quality`, `test`, `e2e`, `audit`, `dependency-review`, `codeql`, and `secrets`).
+4. Stop at the human merge gate (`Auto-Merge: off`). After merge, `issue-hygiene.yml` will run automatically on `#64`'s close to strip `work-started`.

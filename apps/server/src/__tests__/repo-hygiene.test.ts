@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -147,6 +147,37 @@ function createCleanFixture(options?: { withGit?: boolean }): string {
       '      - run: echo ok',
       '        env:',
       '          REF: ${{ github.ref }}',
+      '',
+    ].join('\n'),
+    '.github/dependabot.yml': [
+      'version: 2',
+      'updates:',
+      '  - package-ecosystem: "npm"',
+      '    directory: "/"',
+      '    open-pull-requests-limit: 5',
+      '    cooldown:',
+      '      default-days: 7',
+      '      semver-major-days: 14',
+      '    groups:',
+      '      production-dependencies:',
+      '        dependency-type: "production"',
+      '        update-types: ["minor", "patch"]',
+      '      development-dependencies:',
+      '        dependency-type: "development"',
+      '        update-types: ["minor", "patch"]',
+      '      major-dependencies:',
+      '        patterns:',
+      '          - "*"',
+      '        update-types:',
+      '          - "major"',
+      '  - package-ecosystem: "github-actions"',
+      '    directory: "/"',
+      '    cooldown:',
+      '      default-days: 7',
+      '    groups:',
+      '      github-actions:',
+      '        patterns:',
+      '          - "*"',
       '',
     ].join('\n'),
   });
@@ -324,14 +355,15 @@ describe('agent-guard.mjs (#63)', () => {
 });
 
 describe('validate-repo.mjs (#63)', () => {
-  it('passes all 8 checks on a clean fixture repository', async () => {
+  it('passes all 9 checks on a clean fixture repository', async () => {
     const root = createCleanFixture({ withGit: true });
     const { validateRepo } = await loadValidator();
     const result = validateRepo(root);
 
     expect(result.ok, JSON.stringify(result.checks, null, 2)).toBe(true);
-    expect(result.checks).toHaveLength(8);
+    expect(result.checks).toHaveLength(9);
     expect(getCheck(result, 'hooks-and-glossary').status).toBe('skip');
+    expect(getCheck(result, 'dependabot-config').status).toBe('pass');
   });
 
   it('catches missing plan indexes, unindexed files, and stale index links', async () => {
@@ -672,5 +704,352 @@ describe('validate-repo.mjs (#63)', () => {
     });
     expect(failProc.status).toBe(1);
     expect(failProc.stderr + failProc.stdout).toContain('plans/README.md');
+  });
+});
+
+function extractChangesRunScript(workflowText: string): string {
+  const match =
+    /^\s+changes:[\s\S]*?^\s+run:\s*\|\r?\n((?:[ \t]{10}.*\r?\n?|\r?\n)+)/m.exec(workflowText);
+  if (!match?.[1]) {
+    throw new Error('Could not locate changes job run script');
+  }
+  return match[1]
+    .split(/\r?\n/)
+    .map((line) => (line.startsWith('          ') ? line.slice(10) : line))
+    .join('\n');
+}
+
+function runChangesClassifier(options: {
+  script: string;
+  eventName: string;
+  prNumber?: string;
+  changedFilesCount?: string;
+  apiFiles?: Array<{ filename: string; previous_filename?: string }>;
+}): string {
+  const binDir = createTempDir('wb2-gh-stub-');
+  const outFile = path.join(binDir, 'github-output.txt');
+  const payloadFile = path.join(binDir, 'pr-files.json');
+  writeFileSync(payloadFile, JSON.stringify(options.apiFiles ?? []), 'utf8');
+
+  const stubGh = path.join(binDir, 'gh');
+  writeFileSync(
+    stubGh,
+    [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      'jq -r \'.[] | .filename, (.previous_filename // empty)\' "$WB2_STUB_FILES_JSON"',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  chmodSync(stubGh, 0o755);
+
+  const proc = spawnSync('bash', ['-c', options.script], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      GITHUB_OUTPUT: outFile,
+      WB2_STUB_FILES_JSON: payloadFile,
+      GH_TOKEN: 'stub-token',
+      GH_REPO: 'GCherry/win-by-two',
+      EVENT_NAME: options.eventName,
+      PR_NUMBER: options.prNumber ?? '64',
+      CHANGED_FILES_COUNT: options.changedFilesCount ?? String(options.apiFiles?.length ?? 0),
+    },
+  });
+  if (proc.status !== 0) {
+    throw new Error(`changes script failed (${proc.status}): ${proc.stderr}`);
+  }
+  return readFileSync(outFile, 'utf8').trim();
+}
+
+describe('CI, Dependabot policy, and workflow hygiene (#64)', () => {
+  it('enforces cooldown and npm major grouping across Dependabot configs', async () => {
+    const { validateRepo } = await loadValidator();
+
+    const missing = createCleanFixture();
+    rmSync(path.join(missing, '.github/dependabot.yml'));
+    expect(getCheck(validateRepo(missing), 'dependabot-config').status).toBe('fail');
+
+    const pre64 = createCleanFixture();
+    writeFiles(pre64, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    open-pull-requests-limit: 10',
+        '    groups:',
+        '      production-dependencies:',
+        '        dependency-type: "production"',
+        '        update-types:',
+        '          - "minor"',
+        '          - "patch"',
+        '      development-dependencies:',
+        '        dependency-type: "development"',
+        '        update-types:',
+        '          - "minor"',
+        '          - "patch"',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    groups:',
+        '      github-actions:',
+        '        patterns: ["*"]',
+        '',
+      ].join('\n'),
+    });
+    const pre64Check = getCheck(validateRepo(pre64), 'dependabot-config');
+    expect(pre64Check.status).toBe('fail');
+    const pre64Msg = pre64Check.errors.join('\n');
+    expect(pre64Msg).toContain('"npm" must declare a cooldown');
+    expect(pre64Msg).toContain('"npm" groups must cover "major"');
+    expect(pre64Msg).toContain('"github-actions" must declare a cooldown');
+
+    const zeroCooldown = createCleanFixture();
+    writeFiles(zeroCooldown, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 0',
+        '      semver-major-days: 0',
+        '    groups:',
+        '      major-dependencies:',
+        '        patterns: ["*"]',
+        '        update-types: ["major"]',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    const zeroCheck = getCheck(validateRepo(zeroCooldown), 'dependabot-config');
+    expect(zeroCheck.status).toBe('fail');
+    expect(zeroCheck.errors.join('\n')).toContain('default-days');
+    expect(zeroCheck.errors.join('\n')).toContain('semver-major-days');
+
+    const devOnlyMajor = createCleanFixture();
+    writeFiles(devOnlyMajor, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7 # 1 week',
+        '    groups:',
+        '      production-dependencies:',
+        '        dependency-type: "production"',
+        '        update-types: ["minor", "patch"]',
+        '      development-dependencies:',
+        '        dependency-type: "development"',
+        '        update-types: ["major", "minor", "patch"]',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    expect(getCheck(validateRepo(devOnlyMajor), 'dependabot-config').status).toBe('fail');
+
+    const bothProdDevMajor = createCleanFixture();
+    writeFiles(bothProdDevMajor, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '    groups:',
+        '      production-dependencies:',
+        '        dependency-type: "production"',
+        '        update-types: ["major", "minor", "patch"]',
+        '      development-dependencies:',
+        '        dependency-type: "development"',
+        '        update-types: ["major", "minor", "patch"]',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    expect(getCheck(validateRepo(bothProdDevMajor), 'dependabot-config').status).toBe('pass');
+  });
+
+  it('supports --only <check-id> and fails closed on missing or unknown IDs', () => {
+    const cleanRoot = createCleanFixture();
+    const okProc = spawnSync(
+      process.execPath,
+      [VALIDATE_SCRIPT, '--only', 'dependabot-config', '--root', cleanRoot],
+      { encoding: 'utf8' },
+    );
+    expect(okProc.status, okProc.stderr + okProc.stdout).toBe(0);
+    expect(okProc.stdout).toContain('[PASS] Dependabot Config Policy');
+    expect(okProc.stdout).not.toContain('Plan Indexes');
+
+    const badRoot = createCleanFixture();
+    rmSync(path.join(badRoot, '.github/dependabot.yml'));
+    const failProc = spawnSync(
+      process.execPath,
+      [VALIDATE_SCRIPT, '--only', 'dependabot-config', '--root', badRoot],
+      { encoding: 'utf8' },
+    );
+    expect(failProc.status).toBe(1);
+    expect(failProc.stdout).toContain('[FAIL] Dependabot Config Policy');
+
+    const unknownProc = spawnSync(
+      process.execPath,
+      [VALIDATE_SCRIPT, '--only', 'no-such-check', '--root', cleanRoot],
+      { encoding: 'utf8' },
+    );
+    expect(unknownProc.status).toBe(1);
+    expect(unknownProc.stderr).toContain('Unknown check ID');
+
+    const missingValProc = spawnSync(
+      process.execPath,
+      [VALIDATE_SCRIPT, '--only', '--root', cleanRoot],
+      { encoding: 'utf8' },
+    );
+    expect(missingValProc.status).toBe(1);
+    expect(missingValProc.stderr).toContain('Missing check ID');
+  });
+
+  it('verifies #64 workflow least-privilege, caching, fail-closed security, and .gitleaks.toml invariants', () => {
+    const issueWf = readFileSync(path.join(REPO_ROOT, '.github/workflows/issue-hygiene.yml'), 'utf8');
+    expect(issueWf).toContain('permissions: {}');
+    expect(issueWf).toContain('types: [closed]');
+    expect(issueWf).toContain("contains(github.event.issue.labels.*.name, 'work-started')");
+    expect(issueWf).toContain('issues: write');
+    expect(issueWf).not.toContain('actions/checkout');
+
+    const cleanupWf = readFileSync(
+      path.join(REPO_ROOT, '.github/workflows/cleanup-dependabot-branch.yml'),
+      'utf8',
+    );
+    expect(cleanupWf).toContain('permissions: {}');
+    expect(cleanupWf).toContain('github.event.pull_request.merged == false');
+    expect(cleanupWf).toContain('github.event.pull_request.head.repo.full_name == github.repository');
+    expect(cleanupWf).toContain("github.event.pull_request.user.login == 'dependabot[bot]'");
+    expect(cleanupWf).toContain("startsWith(github.event.pull_request.head.ref, 'dependabot/')");
+    expect(cleanupWf).toContain('contents: write');
+    expect(cleanupWf).toContain('Reference does not exist');
+    expect(cleanupWf).not.toContain('actions/checkout');
+
+    const ciWf = readFileSync(path.join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+    expect(ciWf).toContain('hygiene:');
+    const hygieneSection = ciWf.split('\n  quality:')[0]?.split('\n  hygiene:')[1] ?? '';
+    expect(hygieneSection).not.toContain('needs: changes');
+    expect(hygieneSection).not.toContain('pnpm install');
+    expect(ciWf).toContain('actions/cache@v6');
+    expect(ciWf).toContain('~/.cache/ms-playwright');
+    expect(ciWf).toContain('playwright install --with-deps chromium');
+    expect(ciWf).toContain('playwright install-deps chromium');
+
+    const securityWf = readFileSync(path.join(REPO_ROOT, '.github/workflows/security.yml'), 'utf8');
+    expect(securityWf).not.toContain('dep_graph');
+    expect(securityWf).not.toContain('Dependency Graph is not enabled');
+    expect(securityWf).toContain('actions/dependency-review-action@v5');
+    expect(securityWf).toContain('fail-on-severity: high');
+    const secretsSection = securityWf.split('\n  secrets:')[1] ?? '';
+    expect(secretsSection).not.toContain('needs: changes');
+
+    expect(extractChangesRunScript(securityWf)).toBe(extractChangesRunScript(ciWf));
+
+    const gitleaks = readFileSync(path.join(REPO_ROOT, '.gitleaks.toml'), 'utf8');
+    expect(gitleaks).toContain('[extend]');
+    expect(gitleaks).toContain('useDefault = true');
+    expect(gitleaks).toContain('wb2-google-client-secret-json');
+    expect(gitleaks).toContain('wb2-committed-dotenv-secret');
+  });
+
+  it('classifies docs-only PRs and fails closed on code, config, renames, non-PR events, and diff bounds', () => {
+    const ciWf = readFileSync(path.join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+    const script = extractChangesRunScript(ciWf);
+
+    expect(
+      runChangesClassifier({
+        script,
+        eventName: 'pull_request',
+        apiFiles: [
+          { filename: 'docs/guide.md' },
+          { filename: 'plans/example.md' },
+          { filename: '.agents/skills/ask-wb2/SKILL.md' },
+          { filename: 'README.md' },
+        ],
+      }),
+    ).toBe('docs_only=true');
+
+    expect(
+      runChangesClassifier({
+        script,
+        eventName: 'pull_request',
+        apiFiles: [{ filename: 'apps/web/src/App.tsx' }],
+      }),
+    ).toBe('docs_only=false');
+
+    expect(
+      runChangesClassifier({
+        script,
+        eventName: 'pull_request',
+        apiFiles: [{ filename: '.agents/hooks.json' }],
+      }),
+    ).toBe('docs_only=false');
+
+    expect(
+      runChangesClassifier({
+        script,
+        eventName: 'pull_request',
+        apiFiles: [{ filename: '.github/workflows/ci.yml' }],
+      }),
+    ).toBe('docs_only=false');
+
+    expect(
+      runChangesClassifier({
+        script,
+        eventName: 'pull_request',
+        apiFiles: [{ filename: 'docs/notes.md' }, { filename: 'packages/core/src/index.ts' }],
+      }),
+    ).toBe('docs_only=false');
+
+    expect(
+      runChangesClassifier({
+        script,
+        eventName: 'pull_request',
+        apiFiles: [{ filename: 'docs/moved.md', previous_filename: 'apps/web/src/legacy.ts' }],
+      }),
+    ).toBe('docs_only=false');
+
+    expect(
+      runChangesClassifier({
+        script,
+        eventName: 'push',
+        apiFiles: [{ filename: 'docs/notes.md' }],
+      }),
+    ).toBe('docs_only=false');
+
+    expect(
+      runChangesClassifier({
+        script,
+        eventName: 'pull_request',
+        changedFilesCount: '0',
+        apiFiles: [{ filename: 'docs/notes.md' }],
+      }),
+    ).toBe('docs_only=false');
+
+    expect(
+      runChangesClassifier({
+        script,
+        eventName: 'pull_request',
+        changedFilesCount: '3001',
+        apiFiles: [{ filename: 'docs/notes.md' }],
+      }),
+    ).toBe('docs_only=false');
   });
 });

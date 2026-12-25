@@ -1,0 +1,24 @@
+title = "Win By Two (WB2) Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "wb2-google-client-secret-json"
+description = "Google OAuth client_secret JSON file containing a client_secret value"
+path = '''(^|/)client_secret(_[^/]+)?\.json$'''
+regex = '''"client_secret"\s*:\s*"[^"]{8,}"'''
+keywords = ["client_secret"]
+
+[[rules]]
+id = "wb2-committed-dotenv-secret"
+description = "Committed .env file containing a populated OAuth or LLM API secret"
+path = '''(^|/)\.env$'''
+regex = '''(?m)^(?:GOOGLE_CLIENT_SECRET|GEMINI_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENAI_COMPATIBLE_API_KEY)\s*=\s*[^\s#]+'''
+keywords = [
+  "GOOGLE_CLIENT_SECRET",
+  "GEMINI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "OPENAI_COMPATIBLE_API_KEY",
+]

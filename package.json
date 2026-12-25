@@ -16,6 +16,7 @@
     "pretest:e2e": "pnpm --filter @wb2/core build",
     "test:e2e": "pnpm --filter @wb2/web test:e2e",
     "test:live": "node -e \"const { spawnSync } = require('node:child_process'); const path = require('node:path'); const r = spawnSync(process.execPath, [path.resolve('node_modules/vitest/vitest.mjs'), 'run', 'src/__tests__/fitbod.live.test.ts', 'src/__tests__/google.live.test.ts', ...process.argv.slice(1)], { cwd: path.resolve('apps/server'), stdio: 'inherit', env: { ...process.env, WB2_LIVE_FITBOD_TEST: process.env.WB2_LIVE_FITBOD_TEST || '1', WB2_LIVE_GOOGLE_TEST: process.env.WB2_LIVE_GOOGLE_TEST || '1' } }); process.exit(r.status ?? 1);\" --",
+    "validate:dependabot": "node scripts/validate-repo.mjs --only dependabot-config",
     "validate:repo": "node scripts/validate-repo.mjs",
     "verify": "pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo",
     "wb2": "pnpm --filter @wb2/server exec tsx --conditions=@wb2/source src/cli.ts"

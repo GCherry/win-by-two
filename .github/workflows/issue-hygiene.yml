@@ -1,0 +1,38 @@
+name: Issue Hygiene
+
+on:
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  strip-work-started:
+    name: Strip work-started Label on Close
+    if: contains(github.event.issue.labels.*.name, 'work-started')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Remove work-started label
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          BODY_FILE="$(mktemp)"
+          trap 'rm -f "$BODY_FILE"' EXIT
+          HTTP_STATUS="$(curl -sS -o "$BODY_FILE" -w "%{http_code}" -X DELETE \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GH_REPO}/issues/${ISSUE_NUMBER}/labels/work-started")"
+          if [ "$HTTP_STATUS" = "200" ] || [ "$HTTP_STATUS" = "204" ] || [ "$HTTP_STATUS" = "404" ]; then
+            echo "Label cleanup complete for #${ISSUE_NUMBER} (HTTP ${HTTP_STATUS})."
+            exit 0
+          fi
+          echo "::error::Failed to remove work-started label from #${ISSUE_NUMBER} (HTTP ${HTTP_STATUS})."
+          cat "$BODY_FILE" >&2
+          exit 1
