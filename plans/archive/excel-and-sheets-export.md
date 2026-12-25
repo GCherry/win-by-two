@@ -2,7 +2,7 @@
 
 **Origin:** Dec 25, 2026 — [Issue #22](https://github.com/GCherry/win-by-two/issues/22) (parent [#1](https://github.com/GCherry/win-by-two/issues/1), unblocked by [#47](https://github.com/GCherry/win-by-two/issues/47) / PR [#93](https://github.com/GCherry/win-by-two/pull/93))
 
-Build the single **Export** overlay modal and shared server-side `exceljs` 6-tab workbook builder delivering always-available offline `.xlsx` downloads and one-click **Export to Google Sheets** directly from the local SQLite cache. Uses the isolated `OAuthTokenSource = 'google-drive'` boundary (`drive.file` scope, omitting `include_granted_scopes`) per [ADR-0002](../docs/adr/0002-google-health-v4-strict-scope-separation.md) while staying 100% **No-LLM** native and non-blocking.
+Build the single **Export** overlay modal and shared server-side `exceljs` 6-tab workbook builder delivering always-available offline `.xlsx` downloads and one-click **Export to Google Sheets** directly from the local SQLite cache. Uses the isolated `OAuthTokenSource = 'google-drive'` boundary (`drive.file` scope, omitting `include_granted_scopes`) per [ADR-0002](../../docs/adr/0002-google-health-v4-strict-scope-separation.md) while staying 100% **No-LLM** native and non-blocking.
 
 ## For Future Agents
 
@@ -12,11 +12,11 @@ status; write **Phase Summary**; record **Verification Plan** results. When all
 phases are done, fill **Final Recap** and **Deployment Plan**, then archive this
 file per the real-work skill (Section 3).
 
-**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read [`AGENTS.md`](../AGENTS.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md), [`DESIGN.md`](../DESIGN.md), and [`docs/agents/project-profile.md`](../docs/agents/project-profile.md) before building or testing.
+**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read [`AGENTS.md`](../../AGENTS.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md), [`DESIGN.md`](../../DESIGN.md), and [`docs/agents/project-profile.md`](../../docs/agents/project-profile.md) before building or testing.
 
 **Branch:** `feature/excel-and-sheets-export` off `main` (`f989d86`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0002-google-health-v4-strict-scope-separation.md`](../docs/adr/0002-google-health-v4-strict-scope-separation.md), [`docs/adr/0003-lossless-dedup-and-override-precedence.md`](../docs/adr/0003-lossless-dedup-and-override-precedence.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md), [`docs/integrations/google-health-api.md`](../docs/integrations/google-health-api.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0002-google-health-v4-strict-scope-separation.md`](../../docs/adr/0002-google-health-v4-strict-scope-separation.md), [`docs/adr/0003-lossless-dedup-and-override-precedence.md`](../../docs/adr/0003-lossless-dedup-and-override-precedence.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md), [`docs/integrations/google-health-api.md`](../../docs/integrations/google-health-api.md).
 
 **Related skills:** `tdd`, `wb2-react`, `code-review`, `real-work`.
 
@@ -31,7 +31,7 @@ file per the real-work skill (Section 3).
 |---|------------|
 | Q1 | Resolved Dec 25, 2026 03:27:39 PM PST (maintainer confirmed) — Start `#22` now. Build **Export** as an accessible overlay modal (`role="dialog"`, Escape/backdrop dismiss, focus management) opened from both the Top Bar **Export** button and the Left Icon Rail **Export Excel** button without leaving the active view (`dashboard`, `workouts-biometrics`, `ask-wb2`, `settings`). Preserve `?nav=<activeNav>&export=open` across the Google Drive OAuth `returnTo` round-trip so returning from consent automatically reopens the Export modal over the user's view. Update `apps/web/e2e/app-shell.spec.ts` accordingly. |
 | Q2 | Resolved Dec 25, 2026 03:27:39 PM PST (maintainer confirmed) — Reuse `/auth/google/callback` for `google-drive` by dispatching on a `tokenSource?: 'google-health' \| 'google-drive'` field stored in the single-use `PendingOAuthStateStore` entry (supporting both `installed` Desktop and `web` OAuth clients with zero extra GCP redirect URI setup), while providing dedicated `GET /auth/google-drive/start`, `POST /auth/google-drive/disconnect`, optional `GOOGLE_DRIVE_REDIRECT_URI` override (and `GET /auth/google-drive/callback` route alias sharing the same handler), and `GET /api/export/google-drive/status`. Create native Google Sheets by uploading the exact `.xlsx` buffer from the shared `exceljs` builder via Google Drive API v3 multipart upload (`POST https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink`) with metadata `mimeType: 'application/vnd.google-apps.spreadsheet'` using strictly `GOOGLE_DRIVE_SCOPES` (`drive.file`), omitting `include_granted_scopes` unconditionally. Surface `Google Drive` connection controls (`Connect` / `Reconnect` / `Disconnect`, status badge, expiry warning) inline inside the Export modal and in a separate "Export Integrations" card below **Sync Sources** in Settings — strictly separate from `DataSourceId` (**Sync Sources**), `sync_state`, and `/api/health`'s `sources[]`. |
-| Q3 | Resolved Dec 25, 2026 03:27:39 PM PST (maintainer confirmed) — Export only the normalized SQLite columns actually synced today (no empty placeholder columns for unsynced SpO2, respiratory rate, sleep skin temp, or VO2 max, and no Google Health sync expansion). Honor persisted **Deduplication Overrides** (`isDuplicate = false` for **Workouts**, **Workout Sets**, and **Activities**, per [ADR-0003](../docs/adr/0003-lossless-dedup-and-override-precedence.md)). Derive per-exercise muscle groups on `Workout Sets` via existing `extractExerciseMuscleGroupsFromWorkoutRawJson` in `apps/server/src/fitbod/parsers.ts`. |
+| Q3 | Resolved Dec 25, 2026 03:27:39 PM PST (maintainer confirmed) — Export only the normalized SQLite columns actually synced today (no empty placeholder columns for unsynced SpO2, respiratory rate, sleep skin temp, or VO2 max, and no Google Health sync expansion). Honor persisted **Deduplication Overrides** (`isDuplicate = false` for **Workouts**, **Workout Sets**, and **Activities**, per [ADR-0003](../../docs/adr/0003-lossless-dedup-and-override-precedence.md)). Derive per-exercise muscle groups on `Workout Sets` via existing `extractExerciseMuscleGroupsFromWorkoutRawJson` in `apps/server/src/fitbod/parsers.ts`. |
 | Q4 | Resolved Dec 25, 2026 03:27:39 PM PST (maintainer confirmed) — Keep `#22` scoped to the shared server workbook builder, HTTP export & `google-drive` OAuth routes, `@wb2/core` types/domain/api/hooks, Web Export modal + Settings card, and docs updates. Defer any `wb2 export` CLI subcommand to a follow-up. Keep `gh-pages`/`oauth-client.json`, SQLite schema migrations (zero migrations needed), `#79`, and `#46` strictly out of scope. |
 | G1 | Resolved Dec 25, 2026 03:27:39 PM PST (auto-taken Critical) — Store optional `tokenSource?: 'google-health' \| 'google-drive'` on `PendingAuthEntry`; dispatch `/auth/google/callback` (and `/auth/google-drive/callback` alias) strictly on `pending.tokenSource` so `'google-drive'` never touches `sync_state`, never triggers `syncGoogleHealth`, never runs `revokePoisonedGoogleHealthTokenIfNeeded`, and omits `include_granted_scopes` unconditionally. Register `POST /auth/google-drive/disconnect`, `POST /api/export/xlsx`, and `POST /api/export/google-sheets` in `EXPECTED_MUTATING_ROUTES` in `apps/server/src/__tests__/security-contracts.test.ts` and assert `/api/health` never includes `'google-drive'`. |
 | G2 | Resolved Dec 25, 2026 03:27:39 PM PST (auto-taken Critical) — Pin `DEFAULT_GOOGLE_DRIVE_UPLOAD_URI = 'https://www.googleapis.com/upload/drive/v3/files'` in `apps/server/src/google/config.ts` (validated via `assertSafeGoogleEndpoint`, never read from `client_secret.json`); enforce `30_000ms` `AbortSignal` timeout and zero automatic retries on non-idempotent `POST` upload; distinguish `401`/`403 insufficientPermissions` (`requiresReconnect: true`) from `403 accessNotConfigured` (Drive API disabled guidance); validate returned `webViewLink` uses `https:` (fallback to `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`); keep tokens and `Authorization` headers out of logs and HTTP errors. |
@@ -63,7 +63,7 @@ file per the real-work skill (Section 3).
 - Multi-token `google-drive` OAuth isolation & callback dispatch (`Q2`, `G1`)
   - Reuse `/auth/google/callback` (plus `/auth/google-drive/callback` alias) dispatched strictly on `pending.tokenSource` stored in `PendingOAuthStateStore`, supporting both `installed` Desktop and `web` OAuth clients with optional `GOOGLE_DRIVE_REDIRECT_URI`.
   - Keep `'google-drive'` completely isolated from `DataSourceId`, `sync_state`, `syncGoogleHealth`, `revokePoisonedGoogleHealthTokenIfNeeded`, and `/api/health`'s `sources[]`.
-  - Omit `include_granted_scopes` unconditionally per [ADR-0002](../docs/adr/0002-google-health-v4-strict-scope-separation.md).
+  - Omit `include_granted_scopes` unconditionally per [ADR-0002](../../docs/adr/0002-google-health-v4-strict-scope-separation.md).
 - Drive v3 multipart upload, pinned URL, retries, and error classification (`Q2`, `G2`)
   - Upload the exact `exceljs` `.xlsx` buffer via `POST https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink` with `mimeType: 'application/vnd.google-apps.spreadsheet'`.
   - Pin upload URI in `apps/server/src/google/config.ts` (validated via `assertSafeGoogleEndpoint`, never from `client_secret.json`).
@@ -204,7 +204,7 @@ Completed Dec 25, 2026 03:51:43 PM PST — Built the accessible native `<dialog>
 Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Agent (`Engineering`) — Dec 25, 2026 03:45:00 PM PST
 
-- [x] Update `docs/integrations/google-health-api.md` to document the shipped `google-drive` OAuth flow (`GET /auth/google-drive/start`, shared callback dispatch on `PendingAuthEntry.tokenSource`, `POST /auth/google-drive/disconnect`, optional `GOOGLE_DRIVE_REDIRECT_URI`), required GCP step to enable Google Drive API, and continued strict separation from `GOOGLE_HEALTH_SCOPES` ([ADR-0002](../docs/adr/0002-google-health-v4-strict-scope-separation.md)).
+- [x] Update `docs/integrations/google-health-api.md` to document the shipped `google-drive` OAuth flow (`GET /auth/google-drive/start`, shared callback dispatch on `PendingAuthEntry.tokenSource`, `POST /auth/google-drive/disconnect`, optional `GOOGLE_DRIVE_REDIRECT_URI`), required GCP step to enable Google Drive API, and continued strict separation from `GOOGLE_HEALTH_SCOPES` ([ADR-0002](../../docs/adr/0002-google-health-v4-strict-scope-separation.md)).
 - [x] Update `README.md` with Excel (`.xlsx`) & Google Sheets export usage, optional `GOOGLE_DRIVE_REDIRECT_URI` env var, and Google Drive API enablement note.
 
 #### Verification Plan
@@ -222,13 +222,13 @@ Completed Dec 25, 2026 03:51:43 PM PST — Updated `docs/integrations/google-hea
 
 ### Phase 3: Full Verification, `Reviewer` (`L2`), `Acceptance Check` (`T4`) & `Release` (`T5`)
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent (`Planner`, queued pending Wave 2 completion) — Dec 25, 2026 03:27:39 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering` / `Reviewer` / `Planner` / `Release`) — Dec 25, 2026 03:52:00 PM PST
 
-- [ ] Run full compound verification (`pnpm verify` and `pnpm test:e2e`) and record exact commands, exit codes, and counts in this plan.
-- [ ] Run fresh read-only **Reviewer** 2-axis code review (`Standards` + `Spec`) under `L2` until `0` blocking findings.
-- [ ] Run read-only **Planner** `Acceptance Check` (`T4`) grading every phase checkbox and verification item against the diff and recorded test outputs.
-- [ ] Sync Issue `#22` `- [x]` checkboxes, fill **Final Recap** and **Deployment Plan**, and hand off to **Release** (`T5`) to open PR with `Closes #22` (stopping at the human merge gate per `project-profile.md`, `Auto-Merge: off`).
+- [x] Run full compound verification (`pnpm verify` and `pnpm test:e2e`) and record exact commands, exit codes, and counts in this plan.
+- [x] Run fresh read-only **Reviewer** 2-axis code review (`Standards` + `Spec`) under `L2` until `0` blocking findings.
+- [x] Run read-only **Planner** `Acceptance Check` (`T4`) grading every phase checkbox and verification item against the diff and recorded test outputs.
+- [x] Sync Issue `#22` `- [x]` checkboxes, fill **Final Recap** and **Deployment Plan**, and hand off to **Release** (`T5`) to open PR with `Closes #22` (stopping at the human merge gate per `project-profile.md`, `Auto-Merge: off`).
 
 #### Verification Plan
 
@@ -239,12 +239,21 @@ Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 25, 2026 03:58:00 PM PST — At `cc5a0ea8efa65c1f581e5b2e4ac811bf8a65df07`: `pnpm verify && pnpm audit --prod --audit-level=high && pnpm test:e2e` exited `0` (`eslint .` 0 errors / 0 warnings, typecheck & build clean, `@wb2/core` `32/32`, `@wb2/web` `43/43`, `@wb2/server` `193/193` + `2` skipped live tests, `validate:repo` `9/9`, audit `0` high/critical with `1` moderate `uuid@8.3.2`, Playwright E2E `7/7` in `16.4s`). `guard.py --check-probes` and `--check-clean` exited `0`. Fresh read-only **Code Reviewer (`L2`, Round 1)** returned `Standards: PASS`, `Spec: PASS`, `0` blocking findings. Fresh read-only **Planner Acceptance Check (`T4`, Run 1)** returned `PASS` (`0` `gap` items; `1` out-of-repo `can't tell`: P0.5 chat approval confirmed by maintainer). Plan archived into `plans/archive/excel-and-sheets-export.md` per `real-work` Section 3 ahead of PR creation (`Mode 1 — pre-merge`, stopping at human merge gate with `Auto-Merge: off`).
 
 ## Final Recap
 
-_(write when all phases complete)_
+Delivered Issue [#22](https://github.com/GCherry/win-by-two/issues/22) on `feature/excel-and-sheets-export` off `main` (`f989d86`):
+
+- **Expo-portable `@wb2/core` export contracts & client:** Added `types/export.ts`, `domain/export.ts`, unit conversion helpers in `format/index.ts`, optional `arrayBuffer?()` / structural `headers` on `Wb2FetchResponse` in `api/transport.ts`, `api/paths.ts`, `api/export-client.ts`, and TanStack Query v5 hooks/keys in `hooks/index.ts` (zero DOM `Blob`/`Headers` or Node imports).
+- **Shared `exceljs` 6-tab workbook builder (`apps/server/src/export/`):** Added `exceljs@^4.4.0` with scoped override `"exceljs>unzipper": ">=0.12.5"` in `pnpm-workspace.yaml` (resolving HIGH `GHSA-2756-j7rr-9464`). Builds `Summary Report`, chronological `Daily Rollup`, `Workouts`, `Workout Sets` (muscle groups via `extractExerciseMuscleGroupsFromWorkoutRawJson`, `500`-row SQLite `inArray` chunking), `Activities`, and `PRs` honoring **Deduplication Overrides** (`isDuplicate = false`), Settings units, native numeric/date types, frozen headers, AutoFilter on tabular tabs, per-**Sync Source** freshness, `Number.isFinite` guards, UTF-16 sorting, formula-injection neutralization, and strict fail-closed validation.
+- **Isolated `google-drive` OAuth & Drive v3 conversion ([ADR-0002](../../docs/adr/0002-google-health-v4-strict-scope-separation.md)):** Dispatched `/auth/google/callback` (and `/auth/google-drive/callback` alias) strictly on `PendingAuthEntry.tokenSource`, kept `GOOGLE_HEALTH_SCOPES` untouched, omitted `include_granted_scopes`, never touched `sync_state` or `/api/health`'s `sources[]`, pinned `DEFAULT_GOOGLE_DRIVE_UPLOAD_URI` via `assertSafeGoogleEndpoint`, enforced `30_000ms` timeout with zero retries on non-idempotent `POST` upload, validated `https:` `webViewLink`, and registered all 3 new mutating routes in `EXPECTED_MUTATING_ROUTES`.
+- **Web Export Modal, Settings Export Integrations Card & Docs:** Built native `<dialog closedby="any">` `ExportModal` (with Safari light-dismiss fallback, lazy `enabled={isExportModalOpen}` Drive status query, and `requiresReconnect` status invalidation), `GoogleDriveConnectionCard` below **Sync Sources** in Settings, `?nav=<activeNav>&export=open` OAuth return reopen, RTL + Playwright E2E coverage, and updates to `docs/integrations/google-health-api.md`, `README.md`, and `.env.example`. Zero SQLite schema migrations; `gh-pages` and `oauth-client.json` untouched.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+Two-way door change with zero SQLite schema migrations, no changes to `gh-pages` / `oauth-client.json`, and full offline `.xlsx` operability even without Google Drive OAuth configured:
+
+1. **Merge PR:** Human reviewer approves and merges the PR (`Auto-Merge: off` per `docs/agents/project-profile.md`) using squash-merge with `--delete-branch`.
+2. **Local setup for optional Google Sheets export:** Users who want one-click **Export to Google Sheets** enable the **Google Drive API** in their existing Google Cloud project, optionally set `GOOGLE_DRIVE_REDIRECT_URI` in `.env` (not required when reusing `/auth/google/callback`), restart the local server, and connect Google Drive from Settings (**Export Integrations**) or the Export modal.
+3. **Rollback:** Standard `git revert <merge-sha>` cleanly reverts all code, lockfile, and doc changes with zero database rollback required.
