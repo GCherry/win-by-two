@@ -61,8 +61,11 @@ export function generatePkcePair(): { codeVerifier: string; codeChallenge: strin
   return { codeVerifier, codeChallenge };
 }
 
+// WHATWG URL.hostname wraps IPv6 literals in square brackets (e.g. "[::1]");
+// accept both "[::1]" and bare "::1" for defensive parity if called directly.
 function isLoopbackHost(hostname: string): boolean {
-  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1';
+  const lower = hostname.toLowerCase();
+  return lower === '127.0.0.1' || lower === 'localhost' || lower === '[::1]' || lower === '::1';
 }
 
 export interface SafeOAuthEndpointOptions {
