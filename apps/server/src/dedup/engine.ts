@@ -109,10 +109,16 @@ interface InternalRecord extends UnifiedActivityRecord {
   rawJsonLength: number;
 }
 
-interface MatchEdge {
+interface CandidateEdge {
   aId: string;
   bId: string;
   reason: DedupMatchReason;
+  preferUpdatedAt: string | null;
+  startDiffMs: number;
+}
+
+function compareUtf16(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function sha256Short(parts: readonly string[]): string {
@@ -120,12 +126,12 @@ function sha256Short(parts: readonly string[]): string {
 }
 
 export function buildDedupOverrideId(idA: string, idB: string): string {
-  const sorted = [idA, idB].sort();
+  const sorted = [idA, idB].sort(compareUtf16);
   return `dedup-override:${sha256Short(sorted)}`;
 }
 
 export function buildDedupGroupId(memberIds: readonly string[]): string {
-  const sorted = [...memberIds].sort();
+  const sorted = [...memberIds].sort(compareUtf16);
   return `dedup:${sha256Short(sorted)}`;
 }
 
@@ -133,7 +139,14 @@ export function isCrossSourceOverlap(
   workout: { startedAtMs: number; durationSec: number },
   activity: { startedAtMs: number; durationSec: number },
 ): boolean {
-  if (!Number.isFinite(workout.startedAtMs) || !Number.isFinite(activity.startedAtMs)) {
+  if (
+    !Number.isFinite(workout.startedAtMs) ||
+    !Number.isFinite(activity.startedAtMs) ||
+    !Number.isFinite(workout.durationSec) ||
+    !Number.isFinite(activity.durationSec) ||
+    workout.durationSec < 0 ||
+    activity.durationSec < 0
+  ) {
     return false;
   }
   const startDiffMs = Math.abs(workout.startedAtMs - activity.startedAtMs);
@@ -300,9 +313,11 @@ function compareDefaultPrimary(a: InternalRecord, b: InternalRecord): number {
   if (a.kind !== b.kind) {
     return a.kind === 'workout' ? -1 : 1;
   }
-  // 2. Prefer longer duration
-  if (a.durationSec !== b.durationSec) {
-    return b.durationSec - a.durationSec;
+  // 2. Prefer longer duration (treat non-finite durations as lowest priority)
+  const aDuration = Number.isFinite(a.durationSec) ? a.durationSec : Number.NEGATIVE_INFINITY;
+  const bDuration = Number.isFinite(b.durationSec) ? b.durationSec : Number.NEGATIVE_INFINITY;
+  if (aDuration !== bDuration) {
+    return bDuration - aDuration;
   }
   // 3. Prefer more sets
   if (a.setsCount !== b.setsCount) {
@@ -315,8 +330,29 @@ function compareDefaultPrimary(a: InternalRecord, b: InternalRecord): number {
   if (a.rawJsonLength !== b.rawJsonLength) {
     return b.rawJsonLength - a.rawJsonLength;
   }
-  // 5. Deterministic tie-breaker
-  return a.id.localeCompare(b.id);
+  // 5. Deterministic locale-independent tie-breaker
+  return compareUtf16(a.id, b.id);
+}
+
+function compareCandidateEdges(x: CandidateEdge, y: CandidateEdge): number {
+  const xExplicit = x.preferUpdatedAt !== null;
+  const yExplicit = y.preferUpdatedAt !== null;
+  if (xExplicit !== yExplicit) {
+    return xExplicit ? -1 : 1;
+  }
+  if (xExplicit && yExplicit) {
+    const updatedCmp = compareUtf16(y.preferUpdatedAt!, x.preferUpdatedAt!);
+    if (updatedCmp !== 0) {
+      return updatedCmp;
+    }
+  }
+  if (x.startDiffMs !== y.startDiffMs) {
+    return x.startDiffMs - y.startDiffMs;
+  }
+  if (x.reason !== y.reason) {
+    return x.reason === 'cross-source-overlap' ? -1 : 1;
+  }
+  return compareUtf16(x.aId, y.aId) || compareUtf16(x.bId, y.bId);
 }
 
 class UnionFind {
@@ -363,13 +399,45 @@ function computeDedupState(
   const byId = new Map<string, InternalRecord>(records.map((r) => [r.id, r]));
   const suppressedOverrideIds = new Set<string>();
   const suppressedPairs: DedupOverride[] = [];
+  const forbiddenPartners = new Map<string, Set<string>>();
   const preferOverridesByPairId = new Map<string, DedupOverride>();
+  const seenOverridePairIds = new Set<string>();
 
-  for (const ov of overrides) {
+  const addForbiddenPair = (u: string, v: string) => {
+    let setU = forbiddenPartners.get(u);
+    if (!setU) {
+      setU = new Set<string>();
+      forbiddenPartners.set(u, setU);
+    }
+    setU.add(v);
+
+    let setV = forbiddenPartners.get(v);
+    if (!setV) {
+      setV = new Set<string>();
+      forbiddenPartners.set(v, setV);
+    }
+    setV.add(u);
+  };
+
+  const sortedOverrides = [...overrides].sort(
+    (a, b) => compareUtf16(b.updatedAt, a.updatedAt) || compareUtf16(a.id, b.id),
+  );
+  for (const ov of sortedOverrides) {
+    if (ov.primaryRecordId === ov.secondaryRecordId) {
+      continue;
+    }
     const pairId = buildDedupOverrideId(ov.primaryRecordId, ov.secondaryRecordId);
+    if (seenOverridePairIds.has(pairId)) {
+      continue;
+    }
+    seenOverridePairIds.add(pairId);
+
     if (ov.action === 'keep-both') {
       suppressedOverrideIds.add(pairId);
       suppressedPairs.push(ov);
+      if (byId.has(ov.primaryRecordId) && byId.has(ov.secondaryRecordId)) {
+        addForbiddenPair(ov.primaryRecordId, ov.secondaryRecordId);
+      }
     } else {
       preferOverridesByPairId.set(pairId, ov);
     }
@@ -379,16 +447,33 @@ function computeDedupState(
   const googleActivities = records.filter((r) => r.kind === 'activity');
   const zeroVolumeWorkouts = fitbodWorkouts.filter((r) => r.totalVolumeKg === 0);
 
-  const edges: MatchEdge[] = [];
+  const edges: CandidateEdge[] = [];
   const seenEdgePairIds = new Set<string>();
 
-  const pushEdge = (aId: string, bId: string, reason: DedupMatchReason) => {
-    const pairId = buildDedupOverrideId(aId, bId);
+  const pushEdge = (id1: string, id2: string, reason: DedupMatchReason) => {
+    const pairId = buildDedupOverrideId(id1, id2);
     if (suppressedOverrideIds.has(pairId) || seenEdgePairIds.has(pairId)) {
       return;
     }
+    const rec1 = byId.get(id1);
+    const rec2 = byId.get(id2);
+    if (!rec1 || !rec2) {
+      return;
+    }
     seenEdgePairIds.add(pairId);
-    edges.push({ aId, bId, reason });
+    const [aId, bId] = compareUtf16(id1, id2) <= 0 ? [id1, id2] : [id2, id1];
+    const startDiffMs =
+      Number.isFinite(rec1.startedAtMs) && Number.isFinite(rec2.startedAtMs)
+        ? Math.abs(rec1.startedAtMs - rec2.startedAtMs)
+        : Number.POSITIVE_INFINITY;
+    const preferOverride = preferOverridesByPairId.get(pairId) ?? null;
+    edges.push({
+      aId,
+      bId,
+      reason,
+      preferUpdatedAt: preferOverride ? preferOverride.updatedAt : null,
+      startDiffMs,
+    });
   };
 
   // Cross-source Fitbod Workout <-> Google Health Activity
@@ -421,12 +506,64 @@ function computeDedupState(
     pushEdge(a.id, b.id, reason);
   }
 
+  // Sort candidate edges strictly so constrained Union-Find is invariant to input row order
+  edges.sort(compareCandidateEdges);
+
   const uf = new UnionFind();
+  const membersByRoot = new Map<string, Set<string>>();
   for (const rec of records) {
     uf.add(rec.id);
+    membersByRoot.set(rec.id, new Set([rec.id]));
   }
+
+  const canMergeComponents = (rootA: string, rootB: string): boolean => {
+    if (forbiddenPartners.size === 0) {
+      return true;
+    }
+    const membersA = membersByRoot.get(rootA);
+    const membersB = membersByRoot.get(rootB);
+    if (!membersA || !membersB) {
+      return true;
+    }
+    const [smaller, larger] = membersA.size <= membersB.size ? [membersA, membersB] : [membersB, membersA];
+    for (const memberId of smaller) {
+      const forbidden = forbiddenPartners.get(memberId);
+      if (!forbidden) {
+        continue;
+      }
+      for (const blockedId of forbidden) {
+        if (larger.has(blockedId)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  const acceptedEdges: CandidateEdge[] = [];
   for (const edge of edges) {
-    uf.union(edge.aId, edge.bId);
+    const rootA = uf.find(edge.aId);
+    const rootB = uf.find(edge.bId);
+    if (rootA === rootB) {
+      acceptedEdges.push(edge);
+      continue;
+    }
+    // Reject transitive merges that would place any keep-both pair in the same component
+    if (!canMergeComponents(rootA, rootB)) {
+      continue;
+    }
+    uf.union(rootA, rootB);
+    const nextRoot = uf.find(rootA);
+    const absorbedRoot = nextRoot === rootA ? rootB : rootA;
+    const nextMembers = membersByRoot.get(nextRoot);
+    const absorbedMembers = membersByRoot.get(absorbedRoot);
+    if (nextMembers && absorbedMembers) {
+      for (const memberId of absorbedMembers) {
+        nextMembers.add(memberId);
+      }
+      membersByRoot.delete(absorbedRoot);
+    }
+    acceptedEdges.push(edge);
   }
 
   const components = new Map<string, InternalRecord[]>();
@@ -440,8 +577,8 @@ function computeDedupState(
     }
   }
 
-  const edgesByRoot = new Map<string, MatchEdge[]>();
-  for (const edge of edges) {
+  const edgesByRoot = new Map<string, CandidateEdge[]>();
+  for (const edge of acceptedEdges) {
     const root = uf.find(edge.aId);
     const bucket = edgesByRoot.get(root);
     if (bucket) {
@@ -473,7 +610,7 @@ function computeDedupState(
     // Find any prefer-* overrides inside this component; pick most recently updated
     const applicableOverrides = [...preferOverridesByPairId.values()]
       .filter((ov) => memberIdSet.has(ov.primaryRecordId) && memberIdSet.has(ov.secondaryRecordId))
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+      .sort((a, b) => compareUtf16(b.updatedAt, a.updatedAt) || compareUtf16(a.id, b.id));
 
     const activeOverride = applicableOverrides[0] ?? null;
 
@@ -512,8 +649,8 @@ function computeDedupState(
 
   groups.sort(
     (a, b) =>
-      b.primary.startedAt.localeCompare(a.primary.startedAt) ||
-      a.dedupGroupId.localeCompare(b.dedupGroupId),
+      compareUtf16(b.primary.startedAt, a.primary.startedAt) ||
+      compareUtf16(a.dedupGroupId, b.dedupGroupId),
   );
 
   return {
