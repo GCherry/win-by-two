@@ -1,58 +1,123 @@
 name: Cleanup Dependabot Branch
 
 on:
-  pull_request_target:
-    types: [closed]
+  schedule:
+    # Daily sweep at 06:15 UTC (avoids GitHub's default public-repo block on privileged PR triggers).
+    - cron: '15 6 * * *'
+  workflow_dispatch:
 
 permissions: {}
 
+concurrency:
+  group: cleanup-dependabot-branch
+  cancel-in-progress: false
+
 jobs:
-  delete-branch:
-    name: Delete Closed Unmerged Dependabot Branch
-    if: >-
-      github.event.pull_request.merged == false &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      startsWith(github.event.pull_request.head.ref, 'dependabot/')
+  delete-stale-branches:
+    name: Delete Stale Dependabot Branches
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+      pull-requests: read
     steps:
-      - name: Delete unmerged Dependabot branch
+      - name: Sweep closed Dependabot branches
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          BRANCH_REF: ${{ github.event.pull_request.head.ref }}
+          GH_OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
-          case "$BRANCH_REF" in
-            dependabot/*) ;;
-            *)
-              echo "::error::Refusing to delete non-dependabot branch ref: ${BRANCH_REF}"
-              exit 1
-              ;;
-          esac
-          if [[ "$BRANCH_REF" == *".."* || "$BRANCH_REF" == *[[:space:]]* || "$BRANCH_REF" == *$'\r'* || "$BRANCH_REF" == *$'\n'* ]]; then
-            echo "::error::Refusing to delete unsafe branch ref: ${BRANCH_REF}"
+
+          MATCHING_REFS_FILE="$(mktemp)"
+          BRANCH_LIST_FILE="$(mktemp)"
+          PRS_FILE="$(mktemp)"
+          BODY_FILE="$(mktemp)"
+          trap 'rm -f "$MATCHING_REFS_FILE" "$BRANCH_LIST_FILE" "$PRS_FILE" "$BODY_FILE"' EXIT
+
+          gh api --paginate "repos/${GH_REPO}/git/matching-refs/heads/dependabot/" > "$MATCHING_REFS_FILE"
+          jq -rs '.[][] | .ref | sub("^refs/heads/"; "")' "$MATCHING_REFS_FILE" > "$BRANCH_LIST_FILE"
+
+          if [ ! -s "$BRANCH_LIST_FILE" ]; then
+            echo "No dependabot/* branches found."
+            exit 0
+          fi
+
+          DELETED=0
+          SKIPPED=0
+          FAILED=0
+
+          while IFS= read -r BRANCH_REF; do
+            [ -z "$BRANCH_REF" ] && continue
+
+            case "$BRANCH_REF" in
+              dependabot/*) ;;
+              *)
+                echo "::warning::Skipping non-dependabot ref: ${BRANCH_REF}"
+                SKIPPED=$((SKIPPED + 1))
+                continue
+                ;;
+            esac
+
+            if [[ "$BRANCH_REF" == *".."* || "$BRANCH_REF" == *[[:space:]]* || "$BRANCH_REF" == *$'\r'* || "$BRANCH_REF" == *$'\n'* ]]; then
+              echo "::warning::Skipping unsafe branch ref: ${BRANCH_REF}"
+              SKIPPED=$((SKIPPED + 1))
+              continue
+            fi
+
+            if ! gh api --paginate -X GET "repos/${GH_REPO}/pulls" \
+              -f state=all \
+              -f "head=${GH_OWNER}:${BRANCH_REF}" \
+              -f per_page=100 > "$PRS_FILE"; then
+              echo "::error::Failed to query pull requests for ${BRANCH_REF}."
+              FAILED=$((FAILED + 1))
+              continue
+            fi
+
+            OPEN_COUNT="$(jq -s --arg repo "$GH_REPO" --arg branch "$BRANCH_REF" \
+              '[.[][] | select(.state == "open" and .head.ref == $branch and .head.repo != null and .head.repo.full_name == $repo)] | length' \
+              "$PRS_FILE")"
+            if [ "$OPEN_COUNT" -gt 0 ]; then
+              echo "Keeping active Dependabot branch with open PR: ${BRANCH_REF}"
+              SKIPPED=$((SKIPPED + 1))
+              continue
+            fi
+
+            CLOSED_DEP_COUNT="$(jq -s --arg repo "$GH_REPO" --arg branch "$BRANCH_REF" \
+              '[.[][] | select(.state == "closed" and .head.ref == $branch and .user != null and .user.login == "dependabot[bot]" and .head.repo != null and .head.repo.full_name == $repo)] | length' \
+              "$PRS_FILE")"
+            if [ "$CLOSED_DEP_COUNT" -eq 0 ]; then
+              echo "Keeping branch with no closed dependabot[bot] PR: ${BRANCH_REF}"
+              SKIPPED=$((SKIPPED + 1))
+              continue
+            fi
+
+            ENCODED_REF="$(jq -rn --arg ref "$BRANCH_REF" '$ref | split("/") | map(@uri) | join("/")')"
+            HTTP_STATUS="$(curl -sS -o "$BODY_FILE" -w "%{http_code}" -X DELETE \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GH_REPO}/git/refs/heads/${ENCODED_REF}")"
+
+            if [ "$HTTP_STATUS" = "204" ] || [ "$HTTP_STATUS" = "404" ]; then
+              echo "Deleted stale Dependabot branch: ${BRANCH_REF} (HTTP ${HTTP_STATUS})."
+              DELETED=$((DELETED + 1))
+              continue
+            fi
+
+            if [ "$HTTP_STATUS" = "422" ] && grep -qi "Reference does not exist" "$BODY_FILE"; then
+              echo "Dependabot branch ${BRANCH_REF} already absent (HTTP 422)."
+              DELETED=$((DELETED + 1))
+              continue
+            fi
+
+            echo "::error::Failed to delete branch ${BRANCH_REF} (HTTP ${HTTP_STATUS})."
+            cat "$BODY_FILE" >&2
+            FAILED=$((FAILED + 1))
+          done < "$BRANCH_LIST_FILE"
+
+          echo "Dependabot branch sweep complete: deleted=${DELETED}, skipped=${SKIPPED}, failed=${FAILED}."
+          if [ "$FAILED" -gt 0 ]; then
             exit 1
           fi
-          ENCODED_REF="$(jq -rn --arg ref "$BRANCH_REF" '$ref | split("/") | map(@uri) | join("/")')"
-          BODY_FILE="$(mktemp)"
-          trap 'rm -f "$BODY_FILE"' EXIT
-          HTTP_STATUS="$(curl -sS -o "$BODY_FILE" -w "%{http_code}" -X DELETE \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${GH_REPO}/git/refs/heads/${ENCODED_REF}")"
-          if [ "$HTTP_STATUS" = "204" ] || [ "$HTTP_STATUS" = "404" ]; then
-            echo "Dependabot branch cleanup complete for ${BRANCH_REF} (HTTP ${HTTP_STATUS})."
-            exit 0
-          fi
-          if [ "$HTTP_STATUS" = "422" ] && grep -qi "Reference does not exist" "$BODY_FILE"; then
-            echo "Dependabot branch ${BRANCH_REF} already absent (HTTP 422)."
-            exit 0
-          fi
-          echo "::error::Failed to delete branch ${BRANCH_REF} (HTTP ${HTTP_STATUS})."
-          cat "$BODY_FILE" >&2
-          exit 1
