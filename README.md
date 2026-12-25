@@ -6,7 +6,7 @@ Local-first fitness tracker and query UI combining **Fitbod MCP** and the **Goog
 
 - **Fitbod MCP (`fitbod`):** Workouts, sets/reps/weight, personal records (PRs), muscle balance snapshots, and Strength Score over Streamable HTTP.
 - **Google Health API (`google-health`):** Fitbit and Google Health biometrics (steps, active zone minutes, calories, sleep stages, HRV, resting heart rate, weight, body fat) and non-Fitbod Activities (successor to the retired legacy Fitbit Web API and deprecated Google Fit REST API).
-- **Local-only storage & security:** Rotating OAuth tokens, synced records (with lossless `raw_json` snapshots), settings, targets, deduplication overrides, Conversations, and optional write-only BYO LLM API keys stay in your local SQLite database. Mutating localhost routes enforce same-origin CSRF checks (`Sec-Fetch-Site` / allowlisted loopback `Origin`) and strict `Content-Type: application/json` (`415` on non-JSON bodies).
+- **Local-only storage & security:** Rotating OAuth tokens, synced records (with lossless `raw_json` snapshots), settings, targets, deduplication overrides, Conversations, and optional write-only BYO LLM API keys stay in your local SQLite database (`0o700` dir / `0o600` DB permissions on POSIX, with SQLite-backed cross-process refresh-token locking between `wb2-server` and `wb2 sync`). Mutating localhost routes enforce same-origin CSRF checks (`Sec-Fetch-Site` / allowlisted loopback `Origin`) and strict `Content-Type: application/json` (`415` on non-JSON bodies).
 
 ## Features
 
@@ -16,7 +16,7 @@ Local-first fitness tracker and query UI combining **Fitbod MCP** and the **Goog
 - **Workouts & Biometrics Feed:**
   - Unified timeline combining Fitbod Workouts and Google Health Activities with lazy set-by-set drill-down and PR badges, filterable **PR History** tab, and **Daily Biometrics** table.
 - **Lossless Deduplication Engine:**
-  - Automatically flags overlapping Fitbod ↔ Google Health sessions (`±15m` start / `±20%` duration) and duplicate in-source cardio (`±5m`) without deleting source rows. Users can inspect duplicate groups, switch the preferred primary record, or persist **Keep both** overrides (`dedup_overrides`).
+  - Automatically flags overlapping Fitbod ↔ Google Health sessions (`±15m` start / `±20%` duration) and duplicate in-source cardio (`±5m`) without deleting source rows. Users can inspect duplicate groups, switch the preferred primary record, or persist transitive **Keep both** overrides (`dedup_overrides`).
 - **Ask WB2 (No-LLM, Local CLI, Ollama & BYO API Keys):**
   - **No-LLM mode (default):** Displays per-source freshness, a **Refresh / Sync** button, 6 one-click copy benchmark question chips, and full local SQLite **Conversation** history (auto-titles, 10-message rolling context window, Markdown copy, single delete, confirmed clear-all).
   - **Local IDE / Antigravity Chat:** Use `pnpm wb2 query ...` and [`.agents/skills/ask-wb2/SKILL.md`](.agents/skills/ask-wb2/SKILL.md) to answer questions directly from SQLite with zero extra API keys.
@@ -30,7 +30,7 @@ Local-first fitness tracker and query UI combining **Fitbod MCP** and the **Goog
 
 ### Prerequisites & Quick Start
 
-1. Install **Node.js 22+** and **pnpm**.
+1. Install **Node.js 22+** (`>=22.22.2`) and **pnpm** (pinned in `package.json`).
 2. Install dependencies and start the local server (`http://127.0.0.1:8765`) and web UI (`http://127.0.0.1:5173`):
 
 ```bash
@@ -54,7 +54,7 @@ Optional `.env` overrides (see `.env.example`):
 
 - `FITBOD_MCP_URL` (default: `https://fitbod-mcp.fitbod.me/mcp`)
 - `FITBOD_CLIENT_ID` (default: `https://gcherry.github.io/win-by-two/oauth-client.json`)
-- `FITBOD_REDIRECT_URI` (default: `http://127.0.0.1:8765/auth/fitbod/callback`)
+- `FITBOD_REDIRECT_URI` (default: `http://127.0.0.1:8765/auth/fitbod/callback`, follows `PORT`)
 - `FITBOD_OAUTH_SCOPE` (default: `workouts:read`)
 - `FITBOD_OAUTH_RESOURCE` (defaults to `FITBOD_MCP_URL`)
 - `WB2_WEB_URL` (default: `http://127.0.0.1:5173`)
@@ -80,6 +80,7 @@ Optional `.env` overrides (see `.env.example`):
 - `GOOGLE_CLIENT_SECRET_PATH` (default: `./client_secret.json`)
 - `GOOGLE_REDIRECT_URI` (default: `http://127.0.0.1:8765/auth/google/callback`, follows `PORT`)
 - `WB2_WEB_URL` (default: `http://127.0.0.1:5173`)
+- `WB2_LIVE_GOOGLE_TEST=1` to opt into the live Google Health integration test
 
 ### Ask WB2 In-App LLM Setup (Optional)
 
@@ -111,7 +112,7 @@ pnpm wb2 query rollup --period weekly --range 90D
 pnpm wb2 query status
 ```
 
-All query commands support `--format json|markdown` (`--markdown`), `--units imperial|metric`, and `--db <path>`. Time-windowed and list queries also support `--range 7D|30D|90D|YTD|All`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, and `--limit N` where applicable.
+All query commands support `--format json|markdown` (`--markdown`), `--units imperial|metric`, and `--db <path>`. Time-windowed and list queries also support `--range 7D|30D|90D|YTD|All`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, `--limit N`, and `--include-duplicates` where applicable.
 
 Trigger an explicit sync when you want to refresh cached data:
 
@@ -125,7 +126,7 @@ pnpm wb2 sync --source fitbod --only-stale
 GitHub Actions workflows live in `.github/workflows/` and run on Node.js `22` with `pnpm` (`--frozen-lockfile`):
 
 - **CI (`.github/workflows/ci.yml`):** Runs on pull requests and pushes to `main`.
-  - `Quality (Lint, Typecheck & Build)` — `pnpm lint`, `pnpm typecheck`, and `pnpm build`
+  - `Quality (Lint, Typecheck & Build)` — `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm validate:repo`, and `actionlint` workflow linting
   - `Unit & Integration Tests` — `pnpm test` (Vitest across `@wb2/core`, `@wb2/server`, `@wb2/web`)
   - `E2E Tests (Playwright)` — `pnpm test:e2e` against the local dev server in headless Chromium (uploads Playwright reports/traces on failure)
 - **Security (`.github/workflows/security.yml`):** Runs on pull requests, pushes to `main`, and every Monday at `08:00 UTC`.
@@ -146,10 +147,11 @@ pnpm test:e2e
 ```
 
 `pnpm verify` runs `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`.
+Run opt-in live Fitbod and Google Health smoke tests locally with `pnpm test:live` (requires connected local OAuth tokens in SQLite).
 
 ### Recommended `main` Branch Protection Checks
 
-Once the first green workflow run registers check names on `main`, enable branch protection requiring pull requests and these status checks before merge:
+Configure branch protection or a ruleset on `main` requiring pull requests and these status checks before merge:
 
 - `Quality (Lint, Typecheck & Build)`
 - `Unit & Integration Tests`
@@ -161,6 +163,7 @@ Once the first green workflow run registers check names on `main`, enable branch
 
 ## Documentation
 
+- [AGENTS.md](AGENTS.md) & [docs/agents/project-profile.md](docs/agents/project-profile.md) — Agent workspace pointer hub, commands, and Coordinator governance overrides
 - [CODING_STANDARDS.md](CODING_STANDARDS.md) — Judgement-only invariants for `apps/server/`, cross-layer seams, OAuth/SSRF/CSRF hygiene, SQLite discipline, and testing
 - [DESIGN.md](DESIGN.md) — Locked `mint-gold-black` and `gold-black-white` palettes (Dark & Light modes) and layout tokens
 - [docs/integrations/fitbod-mcp.md](docs/integrations/fitbod-mcp.md) — Fitbod MCP transport, OAuth 2.1 CIMD flow, live tools, sync resilience, and beta constraints
