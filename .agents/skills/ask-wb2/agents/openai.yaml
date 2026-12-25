@@ -1,0 +1,3 @@
+interface:
+  display_name: "Ask WB2"
+  short_description: "Query local WB2 SQLite fitness and health data via wb2 CLI"

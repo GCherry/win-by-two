@@ -1,0 +1,21 @@
+# Archived Plans
+
+Completed and abandoned `real-work` plans. Active plans live in [`../README.md`](../README.md).
+
+| Plan | Issue | Summary |
+|------|-------|---------|
+| [ask-wb2-llm-providers.md](ask-wb2-llm-providers.md) | [#21](https://github.com/GCherry/win-by-two/issues/21) | Ask WB2 In-App LLM Providers (Ollama & BYO API Key) + README Refresh |
+| [ask-wb2-panel-and-conversations.md](ask-wb2-panel-and-conversations.md) | [#20](https://github.com/GCherry/win-by-two/issues/20) | Ask WB2 Panel, Local Conversation History, and No-LLM Mode |
+| [ci-cd-pipeline.md](ci-cd-pipeline.md) | [#25](https://github.com/GCherry/win-by-two/issues/25) | CI/CD Pipeline: Quality Gates, Tests, Security & Vulnerability Scans, and Release Packaging |
+| [fitbod-mcp-and-parallel-sync.md](fitbod-mcp-and-parallel-sync.md) | [#15](https://github.com/GCherry/win-by-two/issues/15) | Fitbod MCP OAuth (CIMD), Workout / PR / Muscle-Balance / Strength-Score Sync, and Parallel Sync Orchestrator |
+| [google-health-oauth-and-sync.md](google-health-oauth-and-sync.md) | [#14](https://github.com/GCherry/win-by-two/issues/14) | Google Health API OAuth, `dailyRollUp` / `reconcile` Sync, and Reconnect UX |
+| [integration-live-smoke-and-contract-invariants.md](integration-live-smoke-and-contract-invariants.md) | [#62](https://github.com/GCherry/win-by-two/issues/62) | Integration Live Smoke Tests & Offline API Contract Invariants |
+| [main-cockpit-dashboard.md](main-cockpit-dashboard.md) | [#17](https://github.com/GCherry/win-by-two/issues/17) | Main Cockpit Dashboard (Overview Rings, Daily Targets, Dual-Wave Chart, Focus Cards & Right Rail) |
+| [query-dashboard-parity-and-boundary-fixes.md](query-dashboard-parity-and-boundary-fixes.md) | [#60](https://github.com/GCherry/win-by-two/issues/60) | Query-Dashboard Formula Parity & UI/CLI Boundary Fixes |
+| [query-layer-cli-ask-wb2.md](query-layer-cli-ask-wb2.md) | [#19](https://github.com/GCherry/win-by-two/issues/19) | Cache-First Typed Read-Only Query Layer, `wb2` Local CLI, and `ask-wb2` Repo Skill |
+| [repo-hygiene-validator-and-hooks.md](repo-hygiene-validator-and-hooks.md) | [#63](https://github.com/GCherry/win-by-two/issues/63) | Repo Hygiene Validator (`pnpm validate:repo`), `actionlint` Workflow Gate & `.agents/hooks.json` Guard |
+| [server-oauth-parity-and-415-guard.md](server-oauth-parity-and-415-guard.md) | [#59](https://github.com/GCherry/win-by-two/issues/59) | Server OAuth/Env/Sync Parity, POSIX DB Hardening & Centralized 415 Guard |
+| [sqlite-persistence-and-settings.md](sqlite-persistence-and-settings.md) | [#13](https://github.com/GCherry/win-by-two/issues/13) | Local SQLite Persistence, Core Schema, and Settings / Targets Management |
+| [tooling-boundaries-and-verify.md](tooling-boundaries-and-verify.md) | [#61](https://github.com/GCherry/win-by-two/issues/61) | Tooling Boundaries, `@wb2/source` Resolution & Compound `verify` |
+| [wb2-workspace-shell.md](wb2-workspace-shell.md) | [#12](https://github.com/GCherry/win-by-two/issues/12) | Initialize WB2 React + TypeScript Workspace, App Shell, DESIGN.md, and `wb2-react` Skill |
+| [workouts-biometrics-feed.md](workouts-biometrics-feed.md) | [#18](https://github.com/GCherry/win-by-two/issues/18) | Workouts & Biometrics Feed with Set-by-Set Drill-Down |

@@ -237,7 +237,9 @@ describe('tooling & ESLint architectural boundaries (#61)', () => {
     const rootEngines = rootPkg['engines'] as Record<string, string>;
     expect(rootPkg['packageManager']).toBe('pnpm@12.21.0');
     expect(rootEngines['node']).toBe('>=22.22.2');
-    expect(rootScripts['verify']).toBe('pnpm lint && pnpm typecheck && pnpm build && pnpm test');
+    expect(rootScripts['verify']).toBe(
+      'pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo',
+    );
     expect(rootScripts['pretest:e2e']).toContain('@wb2/core build');
     expect(rootScripts['wb2']).toContain('--conditions=@wb2/source');
 

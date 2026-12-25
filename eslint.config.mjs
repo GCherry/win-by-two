@@ -169,6 +169,14 @@ export default defineConfig(
     },
   },
   {
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+  },
+  {
     files: ['apps/server/src/fitbod/**/*.ts'],
     rules: {
       'no-restricted-imports': [

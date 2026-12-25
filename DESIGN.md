@@ -34,6 +34,7 @@ Active theme is controlled at `:root` via `data-palette="mint-gold-black" | "gol
 | `--wb2-accent-2-ink` | `#141002` | `#FFFFFF` | Text/icon on `--wb2-accent-2` |
 | `--wb2-accent-soft` | `rgba(46, 229, 157, 0.18)` | `rgba(5, 150, 105, 0.14)` | Soft primary tint |
 | `--wb2-accent-2-soft` | `rgba(250, 204, 21, 0.18)` | `rgba(202, 138, 4, 0.16)` | Soft secondary tint |
+| `--wb2-ring-secondary` | `var(--wb2-accent-2)` | `var(--wb2-accent-2)` | Secondary ring stroke |
 
 ### Palette B: `gold-black-white` (**Gold · Black · White**)
 
@@ -55,6 +56,7 @@ Active theme is controlled at `:root` via `data-palette="mint-gold-black" | "gol
 | `--wb2-accent-2-ink` | `#050505` | `#FFFFFF` | Text/icon on `--wb2-accent-2` |
 | `--wb2-accent-soft` | `rgba(250, 204, 21, 0.18)` | `rgba(212, 160, 23, 0.18)` | Soft primary tint |
 | `--wb2-accent-2-soft` | `rgba(255, 255, 255, 0.12)` | `rgba(5, 5, 5, 0.09)` | Soft secondary tint |
+| `--wb2-ring-secondary` | `var(--wb2-accent-2)` | `var(--wb2-invert-ink)` | Secondary ring stroke |
 
 ### Semantic Status Tokens (Shared)
 
@@ -73,6 +75,8 @@ Active theme is controlled at `:root` via `data-palette="mint-gold-black" | "gol
 - `--color-surface: var(--wb2-surface)`
 - `--color-surface-2: var(--wb2-surface-2)`
 - `--color-rail: var(--wb2-rail-bg)`
+- `--color-invert: var(--wb2-invert-bg)`
+- `--color-invert-ink: var(--wb2-invert-ink)`
 - `--color-ink: var(--wb2-ink)`
 - `--color-muted: var(--wb2-muted)`
 - `--color-line: var(--wb2-line)`
@@ -81,5 +85,9 @@ Active theme is controlled at `:root` via `data-palette="mint-gold-black" | "gol
 - `--color-accent-ink: var(--wb2-accent-ink)`
 - `--color-accent-2: var(--wb2-accent-2)`
 - `--color-accent-2-ink: var(--wb2-accent-2-ink)`
+- `--color-accent-soft: var(--wb2-accent-soft)`
+- `--color-accent-2-soft: var(--wb2-accent-2-soft)`
 - `--color-ok: var(--wb2-ok)`
+- `--color-ok-soft: var(--wb2-ok-soft)`
 - `--color-danger: var(--wb2-danger)`
+- `--color-danger-soft: var(--wb2-danger-soft)`
