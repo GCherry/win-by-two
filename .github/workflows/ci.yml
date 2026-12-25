@@ -44,6 +44,23 @@ jobs:
       - name: Build workspaces
         run: pnpm build
 
+      - name: Validate repo hygiene
+        run: pnpm validate:repo
+
+      - name: Lint GitHub Actions workflows (actionlint)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          ARCHIVE="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
+          echo "${ACTIONLINT_SHA256}  ${TMP_DIR}/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}" actionlint
+          "${TMP_DIR}/actionlint"
+
   test:
     name: Unit & Integration Tests
     runs-on: ubuntu-latest

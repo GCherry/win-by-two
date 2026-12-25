@@ -20,14 +20,14 @@ The plan file is the source of truth — a chat summary is not a handoff. Last s
 
 | # | Question | Owner | Resolve by | Blocking? |
 |---|----------|-------|------------|-----------|
-| Q1 | `#63` vs `#65` backfill boundary: `#63` Criterion 2 requires `pnpm validate:repo` to exit `0` in CI after backfilling live gaps (`plans/README.md`, `plans/archive/README.md`, checking off `plans/archive/query-layer-cli-ask-wb2.md:29`, adding the 7 missing `tokens.css` variables to `DESIGN.md`, adding minimal `ask-wb2` / `wb2-react` links to `AGENTS.md`, and adding `.agents/skills/{ask-wb2,wb2-react}/agents/openai.yaml`). Should we land this minimal hygiene backfill inside `#63` (leaving `#65` for the full `AGENTS.md` pointer-hub rewrite, `docs/agents/project-profile.md`, `docs/agents/issue-tracker.md` `work-started` strip rule, `DESIGN.md:4` dead prototype link cleanup, and `wb2-react/SKILL.md` pruning), or run `#65` ahead of `#63`? | User | Wave 0 | Yes |
-| Q2 | `.agents/hooks.json` runtime contract: `win-by-two` must run standalone on Windows, macOS, and Linux without assuming a fixed sibling `chill-hq/bin/guard.py` path. Should `.agents/hooks.json` run a zero-dependency Node 22 script (`node scripts/agent-guard.mjs --hook`) enforcing the same safety rules (`ADMIN_MERGE_BYPASS`, `FORCE_PUSH_PROTECTED`, `PR_MERGE_EXEC`, `DESTRUCTIVE_GIT_RESET`, `REPO_SETTINGS_EDIT`, `SYMLINK_DIR_WRITE` on `.claude/skills`/`.cursor/skills`) and sharing `[DEBUG-...]` probe scanning with `scripts/validate-repo.mjs`, or invoke `../chill-hq/bin/guard.py` when present with a Node fallback? | User | Wave 0 | Yes |
-| Q3 | Wire `pnpm validate:repo` into root `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`) in addition to `.github/workflows/ci.yml`'s `quality` job? | User | Wave 0 | No |
 
 ### Resolved
 
 | # | Resolution |
 |---|------------|
+| Q1 | Resolved Dec 24, 2026 06:29:48 PM PST — User confirmed ("Take recommendations"): land the minimal live hygiene backfill inside `#63` (`plans/README.md`, `plans/archive/README.md`, checking off `plans/archive/query-layer-cli-ask-wb2.md:29`, 7 missing `tokens.css` variables in `DESIGN.md`, minimal `ask-wb2` / `wb2-react` links in `AGENTS.md`, and `.agents/skills/{ask-wb2,wb2-react}/agents/openai.yaml`) so CI turns green immediately; leave `#65` for the full `AGENTS.md` pointer-hub rewrite, `project-profile.md`, `issue-tracker.md` `work-started` strip rule, `DESIGN.md:4` dead prototype link cleanup, and `wb2-react/SKILL.md` pruning. |
+| Q2 | Resolved Dec 24, 2026 06:29:48 PM PST — User confirmed ("Take recommendations"): `.agents/hooks.json` invokes standalone zero-dependency Node 22 `node scripts/agent-guard.mjs --hook`, enforcing the same safety rules (`ADMIN_MERGE_BYPASS`, `FORCE_PUSH_PROTECTED`, `PR_MERGE_EXEC`, `DESTRUCTIVE_GIT_RESET`, `REPO_SETTINGS_EDIT`, `SYMLINK_DIR_WRITE`) and sharing `[DEBUG-...]` probe scanning with `scripts/validate-repo.mjs`. |
+| Q3 | Resolved Dec 24, 2026 06:29:48 PM PST — User confirmed ("Take recommendations"): append `&& pnpm validate:repo` to root `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`) in addition to `.github/workflows/ci.yml`. |
 | G1 | Resolved Dec 24, 2026 06:17:55 PM PST — (`Critical`) Enforce workflow `${{ }}` expression-injection checks **both** offline inside `scripts/validate-repo.mjs` (for `run:` blocks so local runs catch it without `actionlint` installed) **and** via full `actionlint` in `.github/workflows/ci.yml`. |
 | G2 | Resolved Dec 24, 2026 06:17:55 PM PST — (`Critical`) Keep the new `actionlint` CI step free of untrusted `${{ }}` interpolation in `run:` and pinned cleanly consistent with `ci.yml` / `security.yml`. |
 | G3 | Resolved Dec 24, 2026 06:17:55 PM PST — (`Critical`) Relative Markdown link validation resolves repo-local links (stripping `#anchors` and `?query`), ignores fenced code blocks and inline code, and fails on missing files. |
@@ -39,6 +39,9 @@ The plan file is the source of truth — a chat summary is not a handoff. Last s
 
 | Topic | Decision |
 |-------|----------|
+| `#63` vs `#65` backfill boundary (Q1) | Land the minimal live hygiene backfill inside `#63` so CI turns green immediately; leave `#65` for the full `AGENTS.md` pointer-hub rewrite, `docs/agents/project-profile.md`, `docs/agents/issue-tracker.md` `work-started` strip rule, `DESIGN.md:4` dead prototype link cleanup, and `wb2-react/SKILL.md` pruning. |
+| `.agents/hooks.json` runtime contract (Q2) | Standalone zero-dependency Node 22 script `scripts/agent-guard.mjs` invoked via `node scripts/agent-guard.mjs --hook`, sharing `[DEBUG-...]` probe scanning with `scripts/validate-repo.mjs`. |
+| `pnpm verify` integration (Q3) | Root `pnpm verify` runs `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`. |
 | Audited baseline (`main@05f8419`) | `14` archived plans in `plans/archive/` (all `Complete`), `1` unchecked checkbox (`plans/archive/query-layer-cli-ask-wb2.md:29`), `plans/` contains only `archive/` (no `plans/README.md` or `plans/archive/README.md`), `.out-of-scope/` absent, `GLOSSARY.md` absent, `.agents/hooks.json` absent. |
 | Audited clean invariants (`main@05f8419`) | `0` broken relative Markdown links across `27` tracked `.md` files; `0` `[DEBUG-...]` markers; `0` tracked files in `.claude/skills` or `.cursor/skills`; `0` `${{ }}` occurrences inside workflow `run:` blocks across `ci.yml`, `release.yml`, and `security.yml` (all `14` matches are in `concurrency:`, `outputs:`, `env:`, or `with:`). |
 | Audited `DESIGN.md` ↔ `tokens.css` drift | `apps/web/src/styles/tokens.css` defines `41` CSS variables (`--wb2-*` / `--color-*`); `DESIGN.md` documents `34`. Missing `7`: `--wb2-ring-secondary`, `--color-invert`, `--color-invert-ink`, `--color-accent-soft`, `--color-accent-2-soft`, `--color-ok-soft`, `--color-danger-soft`. Extra in `DESIGN.md`: `0`. |
@@ -125,61 +128,67 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 - Read-only Node audit script across `plans/archive/`, Markdown links, `DESIGN.md` vs `tokens.css`, workflows, `[DEBUG-...]`, and tracked skill dirs → `exit 0` (exact counts recorded in **Decisions** and **Audited Archived Plans**).
 - `grep -n '\${{' .github/workflows/*.yml` → `exit 0` (`14` matches, `0` inside `run:` blocks).
 - `gh issue comment 63` & `gh issue edit 63` → `exit 0` (`COMMENT_EXIT=0`, `EDIT_EXIT=0`, comment `#issuecomment-8053233195`).
-- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role planner --root /home/antigravity/GCherry/win-by-two --base main` → verify after commit (`exit 0`).
+- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role planner --root /home/antigravity/GCherry/win-by-two --base main` → `exit 0` (`[PASS] Role 'planner' write-scope check passed.` on commit `f57c1d5cb81b2f4601220c6b196c641f0cbf15c3`).
 
 #### Phase Summary
 
-Completed Wave 0 discovery, triage, claiming, and plan authoring for `#63` on `ci/repo-hygiene-validator-and-hooks` off `main@05f8419`. Audit corrected one stale assumption from the issue body: `README.md` already links both `ask-wb2` (`:22,170`) and `wb2-react` (`:171`), while `AGENTS.md` links neither; also identified that `eslint.config.mjs` needs a `scripts/**/*.mjs` Node globals block. Halted at Wave 0 / Ask-First Gate (`Risk: High`) pending user approval of Open Questions Q1–Q3 before Engineering begins Wave 1.
+Completed Wave 0 discovery, triage, claiming, and plan authoring for `#63` on `ci/repo-hygiene-validator-and-hooks` off `main@05f8419`. Audit corrected one stale assumption from the issue body: `README.md` already links both `ask-wb2` (`:22,170`) and `wb2-react` (`:171`), while `AGENTS.md` links neither; also identified that `eslint.config.mjs` needs a `scripts/**/*.mjs` Node globals block. User approved Q1–Q3 ("Take recommendations") on Dec 24, 2026 06:29:48 PM PST.
 
 ## Wave 1: Red→Green Validator, Guard Hook & Tests <!-- serial -->
 
-**Triggered by:** Planner (pending Wave 0 approval) — Dec 24, 2026 06:17:55 PM PST
+**Triggered by:** User ("Take recommendations") / Engineering — Dec 24, 2026 06:29:48 PM PST
 
 ### Phase 1: Implement `validate-repo.mjs`, `agent-guard.mjs`, `.agents/hooks.json` & Regression Tests
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Planner (pending Wave 0 approval) — Dec 24, 2026 06:17:55 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Engineering — Dec 24, 2026 06:29:48 PM PST
 
-- [ ] Add `{ files: ['scripts/**/*.mjs'], languageOptions: { globals: { ...globals.node } } }` in `eslint.config.mjs`.
-- [ ] Write failing-before Vitest tests in `apps/server/src/__tests__/repo-hygiene.test.ts` covering every `validate:repo` invariant (missing plan indexes, unchecked `- [ ]` in `Complete` archived plan, missing `agents/openai.yaml`, missing `AGENTS.md`/`README.md` skill links, `DESIGN.md` token drift, `[DEBUG-...]` probe markers, broken relative links vs ignored fenced/inline code, tracked `.claude/skills`/`.cursor/skills` files, `${{ }}` in workflow `run:` blocks, absent-vs-present `GLOSSARY.md` `_Avoid_` scanning) and every `agent-guard.mjs` hook rule (`ADMIN_MERGE_BYPASS`, `FORCE_PUSH_PROTECTED`, `PR_MERGE_EXEC`, `DESTRUCTIVE_GIT_RESET`, `REPO_SETTINGS_EDIT`, `SYMLINK_DIR_WRITE`, malformed payload fail-closed).
-- [ ] Implement `scripts/agent-guard.mjs` (per Q2 decision) sharing `[DEBUG-...]` probe scanning with `scripts/validate-repo.mjs`, add `.agents/hooks.json`, and wire `"validate:repo": "node scripts/validate-repo.mjs"` in root `package.json`.
-- [ ] Run `pnpm validate:repo` against the pre-backfill working tree and confirm it fails deterministically on the audited live gaps (`plans/{,archive/}README.md`, `plans/archive/query-layer-cli-ask-wb2.md:29`, missing `openai.yaml` files, unlinked skills in `AGENTS.md`, and 7 missing `DESIGN.md` CSS vars).
+- [x] Add `{ files: ['scripts/**/*.mjs'], languageOptions: { globals: { ...globals.node } } }` in `eslint.config.mjs`.
+- [x] Write failing-before Vitest tests in `apps/server/src/__tests__/repo-hygiene.test.ts` covering every `validate:repo` invariant (missing plan indexes, unchecked `- [ ]` in `Complete` archived plan including `**Status:** Complete`, missing `agents/openai.yaml`, missing `AGENTS.md`/`README.md` skill links, `DESIGN.md` token drift, debug probe markers, broken relative links vs ignored fenced/inline code, tracked `.claude/skills`/`.cursor/skills` files, `${{ }}` in workflow `run:` blocks, absent-vs-present `GLOSSARY.md` `_Avoid_` scanning) and every `agent-guard.mjs` hook rule (`ADMIN_MERGE_BYPASS`, `FORCE_PUSH_PROTECTED`, `PR_MERGE_EXEC`, `DESTRUCTIVE_GIT_RESET`, `REPO_SETTINGS_EDIT`, `SYMLINK_DIR_WRITE`, malformed payload fail-closed).
+- [x] Implement `scripts/agent-guard.mjs` (per Q2 decision) sharing debug probe scanning with `scripts/validate-repo.mjs`, add `.agents/hooks.json`, and wire `"validate:repo": "node scripts/validate-repo.mjs"` in root `package.json`.
+- [x] Run `pnpm validate:repo` against the pre-backfill working tree and confirm it fails deterministically on the audited live gaps (`plans/{,archive/}README.md`, `plans/archive/query-layer-cli-ask-wb2.md:29`, missing `openai.yaml` files, unlinked skills in `AGENTS.md`, and 7 missing `DESIGN.md` CSS vars).
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/server exec vitest run src/__tests__/repo-hygiene.test.ts` → exits `0` after green implementation (failed before).
-- Pre-backfill `pnpm validate:repo` → exits non-zero listing every real live gap on `main@05f8419`.
+- Red: `pnpm --filter @wb2/server exec vitest run src/__tests__/repo-hygiene.test.ts` → `exit 1` (`14 failed (14)`, missing `scripts/agent-guard.mjs` and `scripts/validate-repo.mjs`).
+- Green: `pnpm --filter @wb2/server exec vitest run src/__tests__/repo-hygiene.test.ts` → `exit 0` (`1 passed (1)`, `14 passed (14)`). Caught and fixed `STATUS_LINE_RE` bug for `**Status:** Complete` markdown format (`plans/archive/query-layer-cli-ask-wb2.md:5`) + added explicit regression test.
+- Pre-backfill `pnpm validate:repo` → `exit 1`, reporting all real live gaps: `plans/README.md`, `plans/archive/README.md`, `plans/archive/query-layer-cli-ask-wb2.md:29`, missing `openai.yaml` for `ask-wb2` & `wb2-react`, missing `AGENTS.md` links for both skills, and all 7 missing `DESIGN.md` CSS variables (`3` passing, `4` failing, `1` skipped).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Implemented zero-dependency Node 22 `scripts/agent-guard.mjs` (sharing debug-probe scanning) and `scripts/validate-repo.mjs` (8 invariants), added `.agents/hooks.json`, enabled Node globals for `scripts/**/*.mjs` in `eslint.config.mjs`, wired `pnpm validate:repo` and `pnpm verify` in `package.json`, and proved Red→Green with `apps/server/src/__tests__/repo-hygiene.test.ts` (`14/14` passing). Pre-backfill `pnpm validate:repo` exposed the exact `STATUS_LINE_RE` mismatch on `**Status:** Complete`, which was fixed and covered by a regression fixture before Wave 2.
 
 ## Wave 2: Minimal Hygiene Backfill & CI Wiring <!-- serial -->
 
-**Triggered by:** Planner (pending Wave 0 approval) — Dec 24, 2026 06:17:55 PM PST
+**Triggered by:** User ("Take recommendations") / Engineering — Dec 24, 2026 06:29:48 PM PST
 
 ### Phase 2: Apply Backfill (per Q1), Wire `actionlint` + `validate:repo` & Verify
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Planner (pending Wave 0 approval) — Dec 24, 2026 06:17:55 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Engineering — Dec 24, 2026 06:29:48 PM PST
 
-- [ ] Backfill `plans/README.md` (active index listing `repo-hygiene-validator-and-hooks.md`) and `plans/archive/README.md` (indexing all `14` completed archived plans with issue links).
-- [ ] Check off `plans/archive/query-layer-cli-ask-wb2.md:29` (completed historically via PR `#56` / `#19`).
-- [ ] Add `.agents/skills/ask-wb2/agents/openai.yaml` and `.agents/skills/wb2-react/agents/openai.yaml` matching `chill-hq`'s `interface: { display_name, short_description }` schema.
-- [ ] Add minimal links to `.agents/skills/ask-wb2/SKILL.md` and `.agents/skills/wb2-react/SKILL.md` in `AGENTS.md`.
-- [ ] Add the `7` missing CSS custom properties (`--wb2-ring-secondary`, `--color-invert`, `--color-invert-ink`, `--color-accent-soft`, `--color-accent-2-soft`, `--color-ok-soft`, `--color-danger-soft`) to `DESIGN.md` matching `apps/web/src/styles/tokens.css`.
-- [ ] Wire `pnpm validate:repo` and a clean `actionlint` step (no untrusted `${{ }}` in `run:`) into `.github/workflows/ci.yml` (and append `&& pnpm validate:repo` to root `pnpm verify` per Q3).
-- [ ] Run full offline verification, self-review diff, update plan write-back, and check off completed `#63` acceptance criteria on GitHub.
+- [x] Backfill `plans/README.md` (active index listing `repo-hygiene-validator-and-hooks.md`) and `plans/archive/README.md` (indexing all `14` completed archived plans with issue links).
+- [x] Check off `plans/archive/query-layer-cli-ask-wb2.md:29` (completed historically via PR `#56` / `#19`).
+- [x] Add `.agents/skills/ask-wb2/agents/openai.yaml` and `.agents/skills/wb2-react/agents/openai.yaml` matching `chill-hq`'s `interface: { display_name, short_description }` schema.
+- [x] Add minimal links to `.agents/skills/ask-wb2/SKILL.md` and `.agents/skills/wb2-react/SKILL.md` in `AGENTS.md`.
+- [x] Add the `7` missing CSS custom properties (`--wb2-ring-secondary`, `--color-invert`, `--color-invert-ink`, `--color-accent-soft`, `--color-accent-2-soft`, `--color-ok-soft`, `--color-danger-soft`) to `DESIGN.md` matching `apps/web/src/styles/tokens.css`.
+- [x] Wire `pnpm validate:repo` and a clean SHA-256-verified `actionlint v1.7.12` step (no untrusted `${{ }}` in `run:`) into `.github/workflows/ci.yml` (and append `&& pnpm validate:repo` to root `pnpm verify` per Q3, updating the `#61` contract expectation in `apps/server/src/__tests__/tooling-boundaries.test.ts:240`).
+- [x] Run full offline verification, fix ESLint `no-useless-assignment` (`scripts/agent-guard.mjs:294`) and `#61` `verify` assertion, self-review diff, and update plan write-back. _(GitHub `#63` checkbox sync runs in Wave 3 after CI confirms `actionlint` passes on GitHub Actions.)_
 
 #### Verification Plan
 
-- `pnpm verify` (or `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`) → exit `0`.
-- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two --base main` → exit `0`.
-- `actionlint` verified in CI on PR branch (note explicitly if `actionlint` binary is absent locally).
+- `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`) → `exit 0`:
+  - `eslint .`: `0 errors, 12 warnings` (12 pre-existing `max-lines` warnings; fixed `no-useless-assignment` in `scripts/agent-guard.mjs:294`).
+  - `typecheck` & `build`: `exit 0` across `@wb2/core`, `@wb2/server`, `@wb2/web`.
+  - `pnpm test`: `@wb2/core` `1 passed (1)` / `20 passed (20)`; `@wb2/web` `5 passed (5)` / `36 passed (36)`; `@wb2/server` `24 passed | 2 skipped (26)` / `133 passed | 2 skipped (135)` (total: **`189 passed | 2 skipped (191)`** across `30 passed | 2 skipped (32)` test files; live tests skipped offline).
+  - `pnpm validate:repo`: `exit 0` (`7 [PASS]`, `1 [SKIP]` — `Hooks valid; GLOSSARY.md not yet present`).
+- `node scripts/agent-guard.mjs --check-probes` → `exit 0` (`[PASS] Zero debug probes detected.`).
+- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two --base main` → `exit 0` (`[PASS] Zero [DEBUG-...] probes detected.`).
+- Local `actionlint v1.7.12` (SHA-256 `8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8` verified `OK`; `-shellcheck="" -pyflakes=""` locally in `/tmp/wb2-actionlint`, cleaned up via `trap`): repo workflows `exit 0`; synthetic `${{ github.event.issue.title }}` workflow rejected (`[expression]`). Full `actionlint` (with runner `shellcheck`) also runs in CI on PR.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Applied the minimal approved hygiene backfill (Q1), wired `pnpm validate:repo` and SHA-256-verified `actionlint v1.7.12` into `.github/workflows/ci.yml`, appended `&& pnpm validate:repo` to `pnpm verify` (Q3), and updated the `#61` `verify` assertion in `apps/server/src/__tests__/tooling-boundaries.test.ts:240`. Fixed `no-useless-assignment` in `scripts/agent-guard.mjs:294`. Full `pnpm verify`, probe scans, and local `actionlint` all exit `0`. Ready for fresh read-only `Reviewer` (`L2`), `Planner` `Acceptance Check` (`T4`), and `Release` (`T5`).
 
 ## Wave 3: Independent Review, Acceptance Check & Release <!-- serial -->
 

@@ -26,7 +26,7 @@
 ### Phase 3: Verification, Review & Pre-Merge Prep
 - [x] Add `apps/server/src/__tests__/query.test.ts` and `apps/server/src/__tests__/cli.test.ts`.
 - [x] Run `tsc` (core, server, web), `eslint .`, `vitest run` (all 3 packages), and CLI smoke checks.
-- [ ] Complete fresh read-only `Reviewer` pass and `Release` (`pre-merge`) PR creation.
+- [x] Complete fresh read-only `Reviewer` pass and `Release` (`pre-merge`) PR creation. _(Completed historically via PR #56 / Issue #19.)_
 
 #### Verification Plan
 

@@ -1,0 +1,3 @@
+interface:
+  display_name: "WB2 React"
+  short_description: "Expo-portable @wb2/core and React/Tailwind v4 frontend rules"
