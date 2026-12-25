@@ -127,6 +127,7 @@ export async function createFitbodMcpClient(
   let currentAccessToken = await getValidFitbodAccessToken(db, config, {
     fetchFn: baseFetch,
     now: deps?.now,
+    sleep,
   });
   // Monotonic shared rate-limit deadline so concurrent workers never clobber each other's Retry-After
   let rateLimitedUntilMs = 0;

@@ -150,7 +150,7 @@ Completed Dec 24, 2026 06:33:54 PM PST — Added `oauthRefreshLocks` schema, gen
 Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Agent (`Engineering`) — Dec 24, 2026 06:30:15 PM PST
 
-- [x] Update `refreshFitbodAccessToken` (`apps/server/src/fitbod/oauth.ts`) and `getValidGoogleAccessToken` (`apps/server/src/google/oauth.ts`) to pass `db` plus injectable `{ now, sleep }` (and optional `lockOptions` / `refreshTimeoutMs` / `signal`) into `withTokenRefreshLock` and thread optional deps through `FitbodOAuthDeps`, `GoogleOAuthDeps`, `apps/server/src/fitbod/client.ts`, and `apps/server/src/google/sync.ts`.
+- [x] Update `refreshFitbodAccessToken` (`apps/server/src/fitbod/oauth.ts`) and `getValidGoogleAccessToken` (`apps/server/src/google/oauth.ts`) to pass `db` plus injectable `{ now, sleep }` (and optional `lockOptions` / `refreshTimeoutMs` / `signal` via `FitbodOAuthDeps` / `GoogleOAuthDeps`) into `withTokenRefreshLock`, and thread `sleep` into all `getValidFitbodAccessToken` / `getValidGoogleAccessToken` calls in `apps/server/src/fitbod/client.ts` (initial connect, 401 retry, `listTools`, `callTool`) and `apps/server/src/google/sync.ts`.
 - [x] Bound Fitbod and Google refresh `fetchFn` calls (plus Fitbod discovery inside refresh) with `createOAuthTimeoutSignal` (`apps/server/src/shared/oauth-common.ts`, default `25_000` ms `< leaseTtlMs = 30_000` ms, overridable via `refreshTimeoutMs` and forwarding optional upstream `signal`).
 - [x] Handle `OAuthRefreshLockTimeoutError` explicitly in `classifyFitbodError` (`apps/server/src/fitbod/errors.ts`, ahead of the HTTP status regex) and `classifyGoogleError` (`apps/server/src/google/errors.ts`) returning `code: 'upstream_error'`, `retryable: true`, `requiresReconnect: false` with `cause` preserved; added optional `cause` to `FitbodSyncError` and `GoogleSyncError`.
 - [x] Add cross-process & multi-handle regression tests (`apps/server/src/__tests__/oauth-refresh-lock.test.ts` + `apps/server/src/__tests__/fixtures/oauth-refresh-worker.ts`):
@@ -164,21 +164,22 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Verification Plan
 
-- `pnpm install --frozen-lockfile`: `exit 0` (`Done in 5.6s using pnpm v12.21.0`, `pnpm-lock.yaml` unchanged).
-- `pnpm verify` (`eslint . && pnpm -r typecheck && build && pnpm -r test`): `exit 0`.
+- `pnpm install --frozen-lockfile`: `exit 0` (`Done in 5.6s using pnpm v12.21.0`, `pnpm-lock.yaml` unchanged; run in shell before `pnpm verify`).
+- `pnpm verify` (`eslint . && pnpm -r typecheck && build && pnpm -r test`): `exit 0` (re-run after `fitbod/client.ts:127` fix).
   - `eslint .`: `0` errors, `12` pre-existing `max-lines` warnings (none on modified files, including `apps/server/src/fitbod/oauth.ts`).
   - `pnpm -r typecheck`: `@wb2/core`, `@wb2/server`, `@wb2/web` all `Done`.
-  - `build`: `@wb2/core`, `@wb2/server`, `@wb2/web` (`vite build` in `5.68s`) all succeeded.
+  - `build`: `@wb2/core`, `@wb2/server`, `@wb2/web` (`vite build` in `5.69s`) all succeeded.
   - `packages/core test`: `1 passed (1)`, `20 passed (20)`.
   - `apps/web test`: `5 passed (5)`, `36 passed (36)`.
-  - `apps/server test`: `24 passed | 2 skipped (26)`, `131 passed | 2 skipped (133)` (`db.test.ts`: `10 passed`, `oauth-refresh-lock.test.ts`: `6 passed`). Skipped: `google.live.test.ts` and `fitbod.live.test.ts` (opt-in live network tests requiring real credentials).
+  - `apps/server test`: `24 passed | 2 skipped (26)`, `131 passed | 2 skipped (133)` (`db.test.ts`: `10 passed` in `932ms`, `oauth-refresh-lock.test.ts`: `6 passed` in `4137ms`). Skipped: `google.live.test.ts` and `fitbod.live.test.ts` (opt-in live network tests requiring real credentials).
+- Stage 4 self-review (`CODING_STANDARDS.md`): checked §1 lock boundary (`WeakMap` + SQLite table) & bounded I/O (`25_000` ms `< 30_000` ms TTL), §2 secret/error hygiene (`OAuthRefreshLockTimeoutError` exposes only `source`/`waitTimeoutMs`), §3 forward-only migration `0003` & parameterized SQL, §4 fail-closed positive-finite validation & injected clocks, and §6 pinned-clock hermetic tests.
 - `rg -n "\[DEBUG-" apps/ packages/`: no matches.
 - `git status --short`: only `#72` changes + `plans/oauth-cross-process-refresh-lock.md` (`pnpm-lock.yaml`, `@wb2/core`, and `plans/README.md` untouched).
 - Failing-before note: pre-change code used process-local `refreshLocks = new Map<DataSourceId, Promise<unknown>>()` (`apps/server/src/db/oauth.ts:27`) without `oauth_refresh_locks` or `busy_timeout`; a standalone failing-before run against `main` was not executed separately prior to editing the signature.
 
 #### Phase Summary
 
-Completed Dec 24, 2026 06:33:54 PM PST — Wired `db`-backed `withTokenRefreshLock`, `createOAuthTimeoutSignal` (`25_000` ms default `< 30_000` ms lease TTL), and explicit `OAuthRefreshLockTimeoutError` classification across Fitbod and Google OAuth flows, added the multi-handle + two-OS-process regression suite (`oauth-refresh-lock.test.ts`), and passed full `pnpm verify` (`exit 0`) with zero errors and zero new warnings. Ready for fresh read-only `Reviewer` pass, `Planner` `Acceptance Check`, and `Release` (`pre-merge`).
+Completed Dec 24, 2026 06:33:54 PM PST (updated after Acceptance Check Run 1) — Wired `db`-backed `withTokenRefreshLock`, `createOAuthTimeoutSignal` (`25_000` ms default `< 30_000` ms lease TTL), and explicit `OAuthRefreshLockTimeoutError` classification across Fitbod and Google OAuth flows; Round 1 **Reviewer** passed clean (`Standards: clean`, `Spec: clean`, `0` blocking findings); **Acceptance Check** Run 1 caught a missing `sleep` arg on the initial `getValidFitbodAccessToken` call in `apps/server/src/fitbod/client.ts:127-130`, now fixed and re-verified.
 
 ## Final Recap
 
