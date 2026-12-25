@@ -45,8 +45,10 @@ import {
   type PersonalRecordsParams,
   type UnifiedFeedParams,
 } from './paths.js';
+import { createExportClientMethods, type ExportClientMethods } from './export-client.js';
 import {
   createUtf8Decoder,
+  extractApiErrorDetails,
   extractApiErrorMessage,
   Wb2ApiError,
   type Wb2AbortSignal,
@@ -57,8 +59,10 @@ import {
 export {
   Wb2ApiError,
   type Wb2AbortSignal,
+  type Wb2ApiErrorOptions,
   type Wb2ClientConfig,
   type Wb2Fetch,
+  type Wb2FetchHeaders,
   type Wb2FetchInit,
   type Wb2FetchResponse,
   type Wb2StreamReader,
@@ -70,7 +74,7 @@ export type {
   UnifiedFeedParams,
 } from './paths.js';
 
-export interface Wb2Client {
+export interface Wb2Client extends ExportClientMethods {
   getHealth(options?: { signal?: Wb2AbortSignal }): Promise<HealthResponse>;
   getDashboard(
     params?: DashboardQueryParams,
@@ -209,17 +213,21 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
     });
 
     if (!response.ok) {
-      const detail = await extractApiErrorMessage(response);
-      const message = detail
-        ? `WB2 API request failed (${response.status}) for ${path}: ${detail}`
+      const details = await extractApiErrorDetails(response);
+      const message = details.message
+        ? `WB2 API request failed (${response.status}) for ${path}: ${details.message}`
         : undefined;
-      throw new Wb2ApiError(response.status, path, message);
+      throw new Wb2ApiError(response.status, path, message, {
+        code: details.code,
+        requiresReconnect: details.requiresReconnect,
+      });
     }
 
     return (await response.json()) as T;
   }
 
   return {
+    ...createExportClientMethods({ baseUrl, getFetch, requestJson }),
     getHealth(options) {
       return requestJson<HealthResponse>('/api/health', options);
     },

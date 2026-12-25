@@ -122,18 +122,20 @@ export function buildGoogleAuthUrl(
   config: GoogleOAuthConfig,
   stateStore: PendingOAuthStateStore,
   options?: {
+    source?: GoogleOAuthTokenSource;
     scopes?: readonly string[];
     redirectUri?: string;
     returnPath?: string;
     nowMs?: number;
   },
 ): { url: string; state: string } {
-  const scopes = options?.scopes ?? GOOGLE_HEALTH_SCOPES;
+  const source: GoogleOAuthTokenSource = options?.source ?? 'google-health';
+  const scopes = options?.scopes ?? defaultScopesForSource(source);
   const redirectUri = options?.redirectUri ?? config.redirectUri;
   const returnPath = sanitizeReturnPath(options?.returnPath);
   const { codeVerifier, codeChallenge } = generatePkcePair();
   const state = stateStore.create(
-    { codeVerifier, redirectUri, returnPath },
+    { codeVerifier, redirectUri, returnPath, tokenSource: source },
     options?.nowMs ?? Date.now(),
   );
 

@@ -23,6 +23,9 @@ const EXPECTED_MUTATING_ROUTES = [
   'DELETE /api/llm/settings/api-key/:provider',
   'POST /api/llm/test',
   'POST /api/ask/stream',
+  'POST /auth/google-drive/disconnect',
+  'POST /api/export/xlsx',
+  'POST /api/export/google-sheets',
 ];
 
 const handles: Wb2DbHandle[] = [];

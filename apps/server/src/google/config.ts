@@ -33,6 +33,7 @@ export const DEFAULT_GOOGLE_AUTH_URI = 'https://accounts.google.com/o/oauth2/v2/
 export const DEFAULT_GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';
 export const DEFAULT_GOOGLE_REVOKE_URI = 'https://oauth2.googleapis.com/revoke';
 export const DEFAULT_GOOGLE_HEALTH_API_BASE = 'https://health.googleapis.com/v4';
+export const DEFAULT_GOOGLE_DRIVE_UPLOAD_URI = 'https://www.googleapis.com/upload/drive/v3/files';
 
 export interface GoogleOAuthConfig {
   clientId: string;
@@ -41,6 +42,8 @@ export interface GoogleOAuthConfig {
   tokenUri: string;
   revokeUri: string;
   redirectUri: string;
+  driveRedirectUri?: string;
+  driveUploadUri?: string;
   webAppUrl: string;
   allowInsecureLocalEndpoints?: boolean;
 }
@@ -120,12 +123,21 @@ export function loadGoogleOAuthConfig(
     options?.explicitConfig?.redirectUri?.trim() ||
     mergedEnv.GOOGLE_REDIRECT_URI?.trim() ||
     defaultRedirectUri;
+  const driveRedirectUri =
+    options?.explicitConfig?.driveRedirectUri?.trim() ||
+    mergedEnv.GOOGLE_DRIVE_REDIRECT_URI?.trim() ||
+    redirectUri;
   const webAppUrl = resolveWebAppUrl(
     options?.explicitConfig?.webAppUrl,
     mergedEnv,
     DEFAULT_WEB_APP_URL,
   );
   const allowInsecureLocalEndpoints = options?.explicitConfig?.allowInsecureLocalEndpoints ?? false;
+  const driveUploadUri = assertSafeGoogleEndpoint(
+    options?.explicitConfig?.driveUploadUri ?? DEFAULT_GOOGLE_DRIVE_UPLOAD_URI,
+    'Drive upload',
+    allowInsecureLocalEndpoints,
+  );
 
   if (options?.explicitConfig?.clientId && options?.explicitConfig?.clientSecret) {
     return {
@@ -147,6 +159,8 @@ export function loadGoogleOAuthConfig(
         allowInsecureLocalEndpoints,
       ),
       redirectUri,
+      driveRedirectUri,
+      driveUploadUri,
       webAppUrl,
       allowInsecureLocalEndpoints,
     };
@@ -162,6 +176,8 @@ export function loadGoogleOAuthConfig(
       tokenUri: DEFAULT_GOOGLE_TOKEN_URI,
       revokeUri: DEFAULT_GOOGLE_REVOKE_URI,
       redirectUri,
+      driveRedirectUri,
+      driveUploadUri,
       webAppUrl,
       allowInsecureLocalEndpoints,
     };
@@ -179,6 +195,8 @@ export function loadGoogleOAuthConfig(
       tokenUri: DEFAULT_GOOGLE_TOKEN_URI,
       revokeUri: DEFAULT_GOOGLE_REVOKE_URI,
       redirectUri,
+      driveRedirectUri,
+      driveUploadUri,
       webAppUrl,
       allowInsecureLocalEndpoints,
     };

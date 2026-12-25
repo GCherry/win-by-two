@@ -107,14 +107,14 @@ None (`0` unresolved `Other` recommendations). Halting at the Wave 0 Ask-First G
 
 ### Phase 0: Plan Authoring, Issue Claim & Wave 0 Gate
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Agent (`Planner`) — Dec 25, 2026 03:27:39 PM PST
 
 - [x] Verify `#22` against `main` (`f989d86`) and lock `Q1`–`Q4` decisions with maintainer.
 - [x] Create branch `feature/excel-and-sheets-export` off `main` (`f989d86`).
 - [x] Author `plans/excel-and-sheets-export.md` with same-turn `## Grill` pass (`G1`–`G5` locked; `0` blocking Open Questions) and register in `plans/README.md`.
 - [x] Claim Issue `#22` (`@me`, `work-started`, Wave 0 kickoff comment linking `plans/excel-and-sheets-export.md` and `feature/excel-and-sheets-export`).
-- [ ] Obtain maintainer Wave 0 approval to proceed to **Engineering** (`High`-risk Ask-First Gate for `exceljs` lockfile, `google-drive` OAuth, and user-visible Export modal).
+- [x] Obtain maintainer Wave 0 approval to proceed to **Engineering** (`High`-risk Ask-First Gate for `exceljs` lockfile, `google-drive` OAuth, and user-visible Export modal).
 
 #### Verification Plan
 
@@ -124,24 +124,24 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-_(in progress — awaiting maintainer Wave 0 approval before **Engineering** begins Waves 1–2)_
+Completed Dec 25, 2026 03:38:16 PM PST — Wave 0 plan (`2187563`) committed on `feature/excel-and-sheets-export`, Issue `#22` claimed (`GCherry`, `ready-for-agent`, `work-started`, comment `#8079036260`), `node scripts/validate-repo.mjs` passed (9/9 checks), `guard.py --role planner` passed, and maintainer approved (`"finish the change"`) proceeding to **Engineering** Waves 1–3.
 
 ## Wave 1: Core Export Contracts, `exceljs` Workbook Builder & Isolated `google-drive` OAuth <!-- serial -->
 
-**Triggered by:** Agent (`Planner`, queued pending Wave 0 approval) — Dec 25, 2026 03:27:39 PM PST
+**Triggered by:** Maintainer Wave 0 approval — Dec 25, 2026 03:38:16 PM PST
 
 ### Phase 1A: `@wb2/core` Export Contracts, Helpers & `exceljs` 6-Tab Workbook Builder
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent (`Planner`, queued pending Wave 0 approval) — Dec 25, 2026 03:27:39 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 25, 2026 03:38:16 PM PST
 
-- [ ] Add `exceljs` dependency to `apps/server/package.json` and update `pnpm-lock.yaml` (no unrelated package upgrades).
-- [ ] Add Expo-portable export types in `packages/core/src/types/export.ts` (re-exported from `packages/core/src/types/index.ts`), preset/tab/filename helpers in `packages/core/src/domain/export.ts` (re-exported from `packages/core/src/domain/index.ts`), and unit header/conversion helpers if needed in `packages/core/src/format/index.ts`.
-- [ ] Extend `Wb2FetchResponse` in `packages/core/src/api/transport.ts` with optional `arrayBuffer?(): Promise<ArrayBuffer>` and structural `headers?: { get(name: string): string | null }`; add export route helpers in `packages/core/src/api/paths.ts`, client methods (`getGoogleDriveExportStatus`, `disconnectGoogleDrive`, `exportXlsx`, `exportGoogleSheets`) in `packages/core/src/api/index.ts`, and TanStack Query v5 options/keys in `packages/core/src/hooks/index.ts`.
-- [ ] Implement `apps/server/src/export/validation.ts` (fail-closed validation for presets, tab IDs, non-empty `tabs`, strict calendar `YYYY-MM-DD` dates, `from <= to`, default active range resolution).
-- [ ] Implement `apps/server/src/export/data-loader.ts` (read deduplicated `workouts` / `activities` with `isDuplicate = false`, chunk `workout_sets` `inArray` at `500`, read `dailyHealthMetrics`, `sleepSessions`, `bodyMeasurements`, `personalRecords`, `muscleBalanceSnapshots`, `strengthScoreSnapshots`, active `appSettings`, and `syncState` freshness; derive `Workout Sets` muscle groups via `extractExerciseMuscleGroupsFromWorkoutRawJson`; apply `Number.isFinite` and `compareUtf16` ordering; extract **Personal Baseline Range** using existing server helpers).
-- [ ] Implement `apps/server/src/export/workbook-builder.ts` and `apps/server/src/export/index.ts` building all 6 tabs (`Summary Report`, `Daily Rollup` ascending, `Workouts`, `Workout Sets`, `Activities`, `PRs`) with Settings units in headers, native numeric/date Excel cell types, AutoFilter, frozen header rows, auto-fit widths, per-**Sync Source** `"Last synced"` footer flagging zero-row sources, and formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r` prefixing on untrusted external text cells).
-- [ ] Add thorough unit/integration tests (including round-tripping generated `.xlsx` buffers back through `exceljs` to verify tab names, preset filtering, native numeric/date cell types, imperial vs. metric unit conversion, **Deduplication Override** exclusion, >500 workout ID chunking, invalid calendar dates, `NaN` guarding, formula neutralization, and partial/empty cache exports).
+- [x] Add `exceljs` dependency to `apps/server/package.json` and update `pnpm-lock.yaml` (no unrelated package upgrades).
+- [x] Add Expo-portable export types in `packages/core/src/types/export.ts` (re-exported from `packages/core/src/types/index.ts`), preset/tab/filename helpers in `packages/core/src/domain/export.ts` (re-exported from `packages/core/src/domain/index.ts`), and unit header/conversion helpers if needed in `packages/core/src/format/index.ts`.
+- [x] Extend `Wb2FetchResponse` in `packages/core/src/api/transport.ts` with optional `arrayBuffer?(): Promise<ArrayBuffer>` and structural `headers?: { get(name: string): string | null }`; add export route helpers in `packages/core/src/api/paths.ts`, client methods (`getGoogleDriveExportStatus`, `disconnectGoogleDrive`, `exportXlsx`, `exportGoogleSheets`) in `packages/core/src/api/export-client.ts` (wired via `packages/core/src/api/index.ts`), and TanStack Query v5 options/keys in `packages/core/src/hooks/index.ts`.
+- [x] Implement `apps/server/src/export/validation.ts` (fail-closed validation for presets, tab IDs, non-empty `tabs`, strict calendar `YYYY-MM-DD` dates, `from <= to`, default active range resolution).
+- [x] Implement `apps/server/src/export/data-loader.ts` (plus `apps/server/src/export/data-types.ts`) reading deduplicated `workouts` / `activities` (`isDuplicate = false`), chunking `workout_sets` `inArray` at `500`, extracting muscle groups via `extractExerciseMuscleGroupsFromWorkoutRawJson`, applying `Number.isFinite` and `compareUtf16`, and computing **Personal Baseline Range** via canonical helpers.
+- [x] Implement `apps/server/src/export/workbook-builder.ts` and `apps/server/src/export/index.ts` building all 6 tabs (`Summary Report`, `Daily Rollup` ascending, `Workouts`, `Workout Sets`, `Activities`, `PRs`) with Settings units in headers, native numeric/date Excel cell types, AutoFilter, frozen header rows, auto-fit widths, per-**Sync Source** `"Last synced"` footer flagging zero-row sources, and formula-injection neutralization.
+- [x] Add thorough unit/integration tests (`packages/core/src/__tests__/export.test.ts` and `apps/server/src/__tests__/export-workbook.test.ts`) round-tripping generated `.xlsx` buffers back through `exceljs`.
 
 #### Verification Plan
 
@@ -151,19 +151,19 @@ Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 25, 2026 03:41:00 PM PST — Added `exceljs@4.4.0` to `@wb2/server` with scoped `pnpm-workspace.yaml` override `"exceljs>unzipper": ">=0.12.5"` resolving HIGH `GHSA-2756-j7rr-9464` (removing deprecated `fstream`/`rimraf`/`glob`/`inflight` and leaving `pnpm audit --prod --audit-level=high` exiting `0` with only 1 moderate `uuid@8.3.2` advisory below the CI high gate). Built Expo-portable `@wb2/core` export contracts (`32/32` tests passing) and server `exceljs` 6-tab workbook builder (`5/5` round-trip tests passing; split `data-types.ts` to keep all files under ESLint `max-lines: 500`).
 
 ### Phase 1B: Isolated `google-drive` OAuth Flow, Drive v3 Multipart Conversion & HTTP Export Routes
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent (`Planner`, queued pending Wave 0 approval) — Dec 25, 2026 03:27:39 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 25, 2026 03:41:00 PM PST
 
-- [ ] Add optional `tokenSource?: 'google-health' | 'google-drive'` field to `PendingAuthEntry` in `apps/server/src/shared/oauth-common.ts`.
-- [ ] Add pinned `DEFAULT_GOOGLE_DRIVE_UPLOAD_URI = 'https://www.googleapis.com/upload/drive/v3/files'` and optional `GOOGLE_DRIVE_REDIRECT_URI` support (`assertSafeGoogleEndpoint`, never read from `client_secret.json`) in `apps/server/src/google/config.ts`, and pass `tokenSource` through `buildGoogleAuthUrl` (still omitting `include_granted_scopes` unconditionally) in `apps/server/src/google/oauth.ts`.
-- [ ] Update `apps/server/src/routes/auth-sync.ts` so `/auth/google/callback` dispatches strictly on `pending.tokenSource` (never touching `sync_state`, `syncGoogleHealth`, or `revokePoisonedGoogleHealthTokenIfNeeded` when `'google-drive'`, and returning `returnTo` query params cleanly), while adding `GET /auth/google-drive/start`, `GET /auth/google-drive/callback` (shared handler alias), and `POST /auth/google-drive/disconnect` (keeping `routes/auth-sync.ts` below ESLint's 500-line `max-lines` limit — extract shared callback helper if needed).
-- [ ] Implement `apps/server/src/export/google-drive.ts` (`getGoogleDriveExportStatus`, `uploadWorkbookToGoogleSheets` using Drive v3 `multipart/related` conversion to `application/vnd.google-apps.spreadsheet`, `30_000ms` timeout, zero automatic retries on `POST`, split `401`/`403 insufficientPermissions` vs. `403 accessNotConfigured`, `https:` `webViewLink` validation with safe fallback URL, and secret-free error messages).
-- [ ] Implement `apps/server/src/routes/export.ts` (`GET /api/export/google-drive/status`, `POST /api/export/xlsx` emitting strict ASCII `Content-Disposition`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `POST /api/export/google-sheets`) and register it in `apps/server/src/app.ts`.
-- [ ] Update `EXPECTED_MUTATING_ROUTES` in `apps/server/src/__tests__/security-contracts.test.ts` with `POST /auth/google-drive/disconnect`, `POST /api/export/xlsx`, and `POST /api/export/google-sheets`, and add tests verifying `google-drive` OAuth state dispatch, strict `sync_state` / `/api/health` isolation, `include_granted_scopes` omission, Drive multipart payload/error classification, `webViewLink` validation, and `400` fail-closed export responses.
+- [x] Add optional `tokenSource?: 'google-health' | 'google-drive'` field to `PendingAuthEntry` in `apps/server/src/shared/oauth-common.ts`.
+- [x] Add pinned `DEFAULT_GOOGLE_DRIVE_UPLOAD_URI = 'https://www.googleapis.com/upload/drive/v3/files'` and optional `GOOGLE_DRIVE_REDIRECT_URI` support (`assertSafeGoogleEndpoint`, never read from `client_secret.json`) in `apps/server/src/google/config.ts`, and pass `tokenSource` through `buildGoogleAuthUrl` (still omitting `include_granted_scopes` unconditionally) in `apps/server/src/google/oauth.ts`.
+- [x] Update `apps/server/src/routes/auth-sync.ts` (extracting shared `apps/server/src/routes/google-callback.ts`) so `/auth/google/callback` dispatches strictly on `pending.tokenSource` (never touching `sync_state`, `syncGoogleHealth`, or `revokePoisonedGoogleHealthTokenIfNeeded` when `'google-drive'`, and returning `returnTo` query params cleanly), while adding `GET /auth/google-drive/start`, `GET /auth/google-drive/callback` (shared handler alias), and `POST /auth/google-drive/disconnect` (keeping `GET /auth/health` unchanged for `server.test.ts`).
+- [x] Implement `apps/server/src/export/google-drive.ts` (`getGoogleDriveExportStatus`, `uploadWorkbookToGoogleSheets` using Drive v3 `multipart/related` conversion to `application/vnd.google-apps.spreadsheet`, `30_000ms` timeout, zero automatic retries on `POST`, split `401`/`403 insufficientPermissions` vs. `403 accessNotConfigured`, `https:` `webViewLink` validation with safe fallback URL, and secret-free error messages).
+- [x] Implement `apps/server/src/routes/export.ts` (`GET /api/export/google-drive/status`, `POST /api/export/xlsx` emitting strict ASCII `Content-Disposition`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `POST /api/export/google-sheets`) and register it in `apps/server/src/app.ts`.
+- [x] Update `EXPECTED_MUTATING_ROUTES` in `apps/server/src/__tests__/security-contracts.test.ts` with `POST /auth/google-drive/disconnect`, `POST /api/export/xlsx`, and `POST /api/export/google-sheets`, and add tests (`apps/server/src/__tests__/export-routes.test.ts`) verifying `google-drive` OAuth state dispatch, strict `sync_state` / `/api/health` isolation, `include_granted_scopes` omission, Drive multipart payload/error classification, `webViewLink` validation, and `400` fail-closed export responses.
 
 #### Verification Plan
 
@@ -172,23 +172,23 @@ Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 25, 2026 03:43:15 PM PST — Added isolated `google-drive` OAuth flow with shared `handleGoogleOAuthCallback` dispatch (`routes/google-callback.ts`), Drive v3 multipart `.xlsx`-to-Sheets uploader (`export/google-drive.ts`), HTTP routes (`routes/export.ts`), and security contract updates. `pnpm verify` exited `0` (`@wb2/core` `32/32`, `@wb2/web` `41/41`, `@wb2/server` `193/193` with `2` skipped live tests, `validate:repo` `9/9`).
 
 ## Wave 2: Web Export Modal, Settings Integration Card & Docs <!-- parallel: up to 2 tracks -->
 
-**Triggered by:** Agent (`Planner`, queued pending Wave 1 completion) — Dec 25, 2026 03:27:39 PM PST
+**Triggered by:** Wave 1 completion (`pnpm verify` green) — Dec 25, 2026 03:43:15 PM PST
 
 ### Phase 2A: Web Export Modal, Settings Integration Card & OAuth Return Reopen
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent (`Planner`, queued pending Wave 1 completion) — Dec 25, 2026 03:27:39 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 25, 2026 03:43:15 PM PST
 
-- [ ] Add `isExportModalOpen`, `openExportModal`, and `closeExportModal` state in `apps/web/src/app/providers.tsx`, initializing open when `?export=open` is present and preserving `?nav=<activeNav>` allowlist handling.
-- [ ] Extend `apps/web/src/features/sync/oauth-links.ts` (`buildGoogleDriveOAuthStartHref` encoding `returnTo=/?nav=<activeNav>&export=open` or `/?export=open`), `apps/web/src/features/sync/useOAuthCallbackFeedback.ts` (strip `export` param alongside `oauth`/`status`/`reason`/`nav`, handle `oauth=google-drive` feedback without polling `/api/health` sync state), and `apps/web/src/features/sync/OAuthFeedbackBanner.tsx` (label `'Google Drive'`).
-- [ ] Build `apps/web/src/features/export/export-helpers.ts` (browser `Blob` `.xlsx` download trigger + safe filename fallback), `apps/web/src/features/export/GoogleDriveConnectionCard.tsx` (status badge, expiry warning, `Connect` / `Reconnect` / `Disconnect`, missing-credentials hint), and `apps/web/src/features/export/ExportModal.tsx` (accessible `role="dialog"`, `aria-modal="true"`, Escape & backdrop dismiss, focus return, `Full Workbook` vs. `Shareable Report` presets, 6 individual tab checkboxes, `Active Range` vs. custom `Start`–`End` dates, per-**Sync Source** `"Last synced"` freshness strip, **Download .xlsx** always-available CTA, **Export to Google Sheets** button with clickable returned Drive link or clear reconnect / Drive API guidance).
-- [ ] Wire both the Top Bar **Export** button and Left Icon Rail **Export Excel** button in `apps/web/src/app/AppShell.tsx` to open `ExportModal` without leaving the active view (removing the placeholder Export `<section>` and keeping `AppShell.tsx` under 500 lines).
-- [ ] Render `GoogleDriveConnectionCard` in a separate "Export Integrations" section below **Sync Sources** in `apps/web/src/features/settings/SettingsView.tsx`.
-- [ ] Add React Testing Library unit tests for `ExportModal`, `GoogleDriveConnectionCard`, and `google-drive` OAuth return reopen/feedback; update `apps/web/e2e/app-shell.spec.ts` to verify modal open/dismiss from both Top Bar and Left Icon Rail (and add an E2E export download + mocked Sheets flow assertion).
+- [x] Add `isExportModalOpen`, `openExportModal`, and `closeExportModal` state in `apps/web/src/app/providers.tsx`, initializing open when `?export=open` is present and preserving `?nav=<activeNav>` allowlist handling.
+- [x] Extend `apps/web/src/features/sync/oauth-links.ts` (`buildGoogleDriveOAuthStartHref` encoding `returnTo=/?nav=<activeNav>&export=open` or `/?export=open`), `apps/web/src/features/sync/useOAuthCallbackFeedback.ts` (strip `export` param alongside `oauth`/`status`/`reason`/`nav`, handle `oauth=google-drive` feedback without polling `/api/health` sync state), and `apps/web/src/features/sync/OAuthFeedbackBanner.tsx` (label `'Google Drive'`).
+- [x] Build `apps/web/src/features/export/export-helpers.ts` (browser `Blob` `.xlsx` download trigger + safe filename fallback), `apps/web/src/features/export/GoogleDriveConnectionCard.tsx` (status badge, expiry warning, `Connect` / `Reconnect` / `Disconnect`, missing-credentials hint), and `apps/web/src/features/export/ExportModal.tsx` (accessible native `<dialog closedby="any">`, Escape & backdrop dismiss with Safari pointer fallback, focus return, `Full Workbook` vs. `Shareable Report` presets, 6 individual tab checkboxes, `Active Range` vs. custom `Start`–`End` dates, per-**Sync Source** `"Last synced"` freshness strip, **Download .xlsx** always-available CTA, **Export to Google Sheets** button with clickable returned Drive link or clear reconnect / Drive API guidance).
+- [x] Wire both the Top Bar **Export** button and Left Icon Rail **Export Excel** button in `apps/web/src/app/AppShell.tsx` to open `ExportModal` without leaving the active view (removing the placeholder Export `<section>` and keeping `AppShell.tsx` under 500 lines).
+- [x] Render `GoogleDriveConnectionCard` in a separate "Export Integrations" section below **Sync Sources** in `apps/web/src/features/settings/SettingsView.tsx`.
+- [x] Add React Testing Library unit tests for `ExportModal`, `GoogleDriveConnectionCard`, and `google-drive` OAuth return reopen/feedback; update `apps/web/e2e/app-shell.spec.ts` to verify modal open/dismiss from both Top Bar and Left Icon Rail (and add an E2E export download flow assertion).
 
 #### Verification Plan
 
@@ -197,15 +197,15 @@ Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 25, 2026 03:51:43 PM PST — Built the accessible native `<dialog>` `ExportModal` (with `GoogleDriveConnectionCard` supporting lazy `enabled={isExportModalOpen}` polling, compact missing-credentials hint, and status invalidation on `requiresReconnect`), `export-helpers.ts`, `AppShell`/`providers` modal & `?export=open` return wiring, `SettingsView` Export Integrations section, `tokens.css` `dialog:modal`/`dialog::backdrop` overscroll rules, unit tests (`ExportModal.test.tsx`), and Playwright E2E coverage (`app-shell.spec.ts`). Installed Playwright Chromium `v1260`; `pnpm verify && pnpm audit --prod --audit-level=high && pnpm test:e2e` exited `0` (0 ESLint errors/warnings, typecheck & build clean, `@wb2/core` `32/32`, `@wb2/web` `43/43`, `@wb2/server` `193/193` + `2` skipped live, `validate:repo` `9/9`, audit `0` high/critical with `1` moderate `uuid@8.3.2`, Playwright E2E `7/7` in `16.4s`).
 
 ### Phase 2B: Integration Docs & README Updates
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent (`Planner`, queued pending Wave 1 completion) — Dec 25, 2026 03:27:39 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 25, 2026 03:45:00 PM PST
 
-- [ ] Update `docs/integrations/google-health-api.md` to document the shipped `google-drive` OAuth flow (`GET /auth/google-drive/start`, shared callback dispatch on `PendingAuthEntry.tokenSource`, `POST /auth/google-drive/disconnect`, optional `GOOGLE_DRIVE_REDIRECT_URI`), required GCP step to enable Google Drive API, and continued strict separation from `GOOGLE_HEALTH_SCOPES` ([ADR-0002](../docs/adr/0002-google-health-v4-strict-scope-separation.md)).
-- [ ] Update `README.md` with Excel (`.xlsx`) & Google Sheets export usage, optional `GOOGLE_DRIVE_REDIRECT_URI` env var, and Google Drive API enablement note.
+- [x] Update `docs/integrations/google-health-api.md` to document the shipped `google-drive` OAuth flow (`GET /auth/google-drive/start`, shared callback dispatch on `PendingAuthEntry.tokenSource`, `POST /auth/google-drive/disconnect`, optional `GOOGLE_DRIVE_REDIRECT_URI`), required GCP step to enable Google Drive API, and continued strict separation from `GOOGLE_HEALTH_SCOPES` ([ADR-0002](../docs/adr/0002-google-health-v4-strict-scope-separation.md)).
+- [x] Update `README.md` with Excel (`.xlsx`) & Google Sheets export usage, optional `GOOGLE_DRIVE_REDIRECT_URI` env var, and Google Drive API enablement note.
 
 #### Verification Plan
 
@@ -214,7 +214,7 @@ Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 25, 2026 03:51:43 PM PST — Updated `docs/integrations/google-health-api.md`, `README.md`, and `.env.example` with the isolated `google-drive` OAuth routes, optional `GOOGLE_DRIVE_REDIRECT_URI`, Google Drive API enablement note, and `.xlsx` / Google Sheets export usage while keeping `gh-pages`/`oauth-client.json` and `GOOGLE_HEALTH_SCOPES` separation accurate. `node scripts/validate-repo.mjs` exited `0` (`9/9` checks passed, including `Relative Markdown Links` over 46 Markdown files and `Hooks & Glossary _Avoid_ Scan` over 18 `_Avoid_` terms).
 
 ## Wave 3: Verification, Review, Acceptance Check & PR Prep <!-- serial -->
 

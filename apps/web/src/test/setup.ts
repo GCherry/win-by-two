@@ -24,3 +24,19 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   }
   globalThis.ResizeObserver = ResizeObserverStub;
 }
+
+if (
+  typeof HTMLDialogElement !== 'undefined' &&
+  typeof HTMLDialogElement.prototype.showModal !== 'function'
+) {
+  HTMLDialogElement.prototype.showModal = function showModalPolyfill() {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function closePolyfill(returnValue?: string) {
+    if (returnValue !== undefined) {
+      this.returnValue = returnValue;
+    }
+    this.removeAttribute('open');
+    this.dispatchEvent(new Event('close'));
+  };
+}

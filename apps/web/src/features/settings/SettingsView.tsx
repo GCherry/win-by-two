@@ -9,6 +9,7 @@ import type {
 import { Moon, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { useShellPreferences } from '../../app/providers.js';
+import { GoogleDriveConnectionCard } from '../export/GoogleDriveConnectionCard.js';
 import { DataSourcesPanel } from './DataSourcesPanel.js';
 import { LlmProviderPanel } from './LlmProviderPanel.js';
 import {
@@ -77,6 +78,8 @@ export function SettingsView() {
       </section>
 
       <DataSourcesPanel />
+
+      <GoogleDriveConnectionCard />
 
       <LlmProviderPanel />
 

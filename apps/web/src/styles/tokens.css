@@ -158,3 +158,13 @@ body {
   border: 0 !important;
   white-space: nowrap !important;
 }
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--wb2-invert-bg) 60%, transparent);
+}
