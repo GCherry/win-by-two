@@ -1,7 +1,33 @@
-import { eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, eq, lte } from 'drizzle-orm';
 import type { DataSourceId } from '@wb2/core/types';
+import { defaultSleep } from '../shared/sleep.js';
 import type { Wb2Database } from './client.js';
-import { oauthTokens } from './schema.js';
+import { oauthRefreshLocks, oauthTokens } from './schema.js';
+
+export const DEFAULT_OAUTH_REFRESH_LEASE_TTL_MS = 30_000;
+export const DEFAULT_OAUTH_REFRESH_WAIT_TIMEOUT_MS = 35_000;
+export const DEFAULT_OAUTH_REFRESH_POLL_INTERVAL_MS = 50;
+
+export interface TokenRefreshLockOptions {
+  leaseTtlMs?: number;
+  waitTimeoutMs?: number;
+  pollIntervalMs?: number;
+  now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export class OAuthRefreshLockTimeoutError extends Error {
+  readonly source: DataSourceId;
+  readonly waitTimeoutMs: number;
+
+  constructor(source: DataSourceId, waitTimeoutMs: number) {
+    super(`Timed out waiting for ${source} OAuth refresh lock after ${waitTimeoutMs}ms`);
+    this.name = 'OAuthRefreshLockTimeoutError';
+    this.source = source;
+    this.waitTimeoutMs = waitTimeoutMs;
+  }
+}
 
 export interface OAuthTokenRecord {
   source: DataSourceId;
@@ -24,7 +50,7 @@ export interface UpsertOAuthTokenInput {
   refreshTokenExpiresAt?: string | null;
 }
 
-const refreshLocks = new Map<DataSourceId, Promise<unknown>>();
+const refreshQueuesByDb = new WeakMap<Wb2Database, Map<DataSourceId, Promise<unknown>>>();
 
 export function getOAuthToken(
   db: Wb2Database,
@@ -114,25 +140,167 @@ export function deleteOAuthToken(db: Wb2Database, source: DataSourceId): void {
   db.delete(oauthTokens).where(eq(oauthTokens.source, source)).run();
 }
 
+function assertPositiveFiniteMs(value: number, name: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${name} must be a positive finite number`);
+  }
+  return value;
+}
+
+function isSqliteBusyError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  const code = (err as { code?: unknown }).code;
+  return (
+    typeof code === 'string' &&
+    (code === 'SQLITE_BUSY' ||
+      code === 'SQLITE_LOCKED' ||
+      code.startsWith('SQLITE_BUSY_') ||
+      code.startsWith('SQLITE_LOCKED_'))
+  );
+}
+
+function tryAcquireRefreshLease(
+  db: Wb2Database,
+  source: DataSourceId,
+  ownerId: string,
+  nowMs: number,
+  leaseTtlMs: number,
+): boolean {
+  try {
+    const rows = db
+      .insert(oauthRefreshLocks)
+      .values({
+        source,
+        ownerId,
+        acquiredAtMs: nowMs,
+        expiresAtMs: nowMs + leaseTtlMs,
+      })
+      .onConflictDoUpdate({
+        target: oauthRefreshLocks.source,
+        set: {
+          ownerId,
+          acquiredAtMs: nowMs,
+          expiresAtMs: nowMs + leaseTtlMs,
+        },
+        // Only steal an existing lease atomically once its TTL has elapsed.
+        setWhere: lte(oauthRefreshLocks.expiresAtMs, nowMs),
+      })
+      .returning({ ownerId: oauthRefreshLocks.ownerId })
+      .all();
+
+    return rows.length === 1 && rows[0]?.ownerId === ownerId;
+  } catch (err) {
+    if (isSqliteBusyError(err)) {
+      return false;
+    }
+    throw err;
+  }
+}
+
+function releaseRefreshLease(db: Wb2Database, source: DataSourceId, ownerId: string): void {
+  try {
+    db.delete(oauthRefreshLocks)
+      .where(and(eq(oauthRefreshLocks.source, source), eq(oauthRefreshLocks.ownerId, ownerId)))
+      .run();
+  } catch {
+    // Release errors (e.g. handle already closed or transient SQLITE_BUSY) must not mask fn();
+    // lease TTL guarantees automatic recovery by the next contender.
+  }
+}
+
+async function acquireRefreshLease(
+  db: Wb2Database,
+  source: DataSourceId,
+  ownerId: string,
+  options: {
+    leaseTtlMs: number;
+    waitTimeoutMs: number;
+    pollIntervalMs: number;
+    now: () => Date;
+    sleep: (ms: number) => Promise<void>;
+  },
+): Promise<void> {
+  const startMs = options.now().getTime();
+  let sleptMs = 0;
+
+  while (true) {
+    const attemptMs = options.now().getTime();
+    if (tryAcquireRefreshLease(db, source, ownerId, attemptMs, options.leaseTtlMs)) {
+      return;
+    }
+
+    // Track sleptMs alongside clock delta so tests with frozen clocks still terminate fail-closed.
+    const elapsedMs = Math.max(attemptMs - startMs, sleptMs);
+    if (elapsedMs >= options.waitTimeoutMs) {
+      throw new OAuthRefreshLockTimeoutError(source, options.waitTimeoutMs);
+    }
+
+    const delayMs = Math.min(options.pollIntervalMs, Math.max(1, options.waitTimeoutMs - elapsedMs));
+    await options.sleep(delayMs);
+    sleptMs += delayMs;
+  }
+}
+
 export async function withTokenRefreshLock<T>(
+  db: Wb2Database,
   source: DataSourceId,
   fn: () => Promise<T>,
+  options?: TokenRefreshLockOptions,
 ): Promise<T> {
-  const previous = refreshLocks.get(source) ?? Promise.resolve();
-  let release!: () => void;
+  const leaseTtlMs = assertPositiveFiniteMs(
+    options?.leaseTtlMs ?? DEFAULT_OAUTH_REFRESH_LEASE_TTL_MS,
+    'leaseTtlMs',
+  );
+  const waitTimeoutMs = assertPositiveFiniteMs(
+    options?.waitTimeoutMs ?? DEFAULT_OAUTH_REFRESH_WAIT_TIMEOUT_MS,
+    'waitTimeoutMs',
+  );
+  const pollIntervalMs = assertPositiveFiniteMs(
+    options?.pollIntervalMs ?? DEFAULT_OAUTH_REFRESH_POLL_INTERVAL_MS,
+    'pollIntervalMs',
+  );
+  const now = options?.now ?? (() => new Date());
+  const sleep = options?.sleep ?? defaultSleep;
+
+  let perDbQueues = refreshQueuesByDb.get(db);
+  if (!perDbQueues) {
+    perDbQueues = new Map<DataSourceId, Promise<unknown>>();
+    refreshQueuesByDb.set(db, perDbQueues);
+  }
+
+  const previous = perDbQueues.get(source) ?? Promise.resolve();
+  let releaseQueue!: () => void;
   const current = new Promise<void>((resolve) => {
-    release = resolve;
+    releaseQueue = resolve;
   });
   const chained = previous.then(() => current, () => current);
-  refreshLocks.set(source, chained);
+  perDbQueues.set(source, chained);
 
   await previous.catch(() => undefined);
+  const ownerId = randomUUID();
+  let leaseAcquired = false;
   try {
+    await acquireRefreshLease(db, source, ownerId, {
+      leaseTtlMs,
+      waitTimeoutMs,
+      pollIntervalMs,
+      now,
+      sleep,
+    });
+    leaseAcquired = true;
     return await fn();
   } finally {
-    release();
-    if (refreshLocks.get(source) === chained) {
-      refreshLocks.delete(source);
+    if (leaseAcquired) {
+      releaseRefreshLease(db, source, ownerId);
+    }
+    releaseQueue();
+    if (perDbQueues.get(source) === chained) {
+      perDbQueues.delete(source);
+      if (perDbQueues.size === 0) {
+        refreshQueuesByDb.delete(db);
+      }
     }
   }
 }

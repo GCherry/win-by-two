@@ -123,6 +123,13 @@ export const oauthTokens = sqliteTable('oauth_tokens', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export const oauthRefreshLocks = sqliteTable('oauth_refresh_locks', {
+  source: text('source').primaryKey(),
+  ownerId: text('owner_id').notNull(),
+  acquiredAtMs: integer('acquired_at_ms').notNull(),
+  expiresAtMs: integer('expires_at_ms').notNull(),
+});
+
 export const syncState = sqliteTable('sync_state', {
   source: text('source').primaryKey(),
   status: text('status').notNull().default('disconnected'),

@@ -135,3 +135,45 @@ export async function revokeOAuthTokenBestEffort(
     // Best-effort revocation; local disconnect always succeeds.
   }
 }
+
+export const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 25_000;
+
+export function createOAuthTimeoutSignal(
+  timeoutMs = DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
+  upstream?: AbortSignal,
+): { signal: AbortSignal; cleanup: () => void } {
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new RangeError('refreshTimeoutMs must be a positive finite number');
+  }
+
+  const controller = new AbortController();
+  const onUpstreamAbort = () => {
+    controller.abort(
+      upstream?.reason ?? new DOMException('OAuth request aborted', 'AbortError'),
+    );
+  };
+
+  if (upstream) {
+    if (upstream.aborted) {
+      onUpstreamAbort();
+    } else {
+      upstream.addEventListener('abort', onUpstreamAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    controller.abort(
+      new DOMException(`OAuth request timed out after ${timeoutMs}ms`, 'TimeoutError'),
+    );
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (upstream) {
+        upstream.removeEventListener('abort', onUpstreamAbort);
+      }
+    },
+  };
+}

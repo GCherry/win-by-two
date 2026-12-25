@@ -1,4 +1,5 @@
 import type { SyncErrorCode } from '@wb2/core/types';
+import { OAuthRefreshLockTimeoutError } from '../db/oauth.js';
 
 export class GoogleSyncError extends Error {
   readonly code: SyncErrorCode;
@@ -14,8 +15,12 @@ export class GoogleSyncError extends Error {
     status?: number;
     retryable: boolean;
     requiresReconnect: boolean;
+    cause?: unknown;
   }) {
-    super(options.message ?? options.userMessage);
+    super(
+      options.message ?? options.userMessage,
+      options.cause !== undefined ? { cause: options.cause } : undefined,
+    );
     this.name = 'GoogleSyncError';
     this.code = options.code;
     this.userMessage = options.userMessage;
@@ -120,6 +125,16 @@ export function classifyGoogleHttpError(status: number, bodyText = ''): GoogleSy
 export function classifyGoogleError(err: unknown): GoogleSyncError {
   if (err instanceof GoogleSyncError) {
     return err;
+  }
+  if (err instanceof OAuthRefreshLockTimeoutError) {
+    return new GoogleSyncError({
+      code: 'upstream_error',
+      userMessage: 'Another sync is currently refreshing credentials — please retry in a moment',
+      message: err.message,
+      retryable: true,
+      requiresReconnect: false,
+      cause: err,
+    });
   }
   const detail = err instanceof Error ? err.message : String(err);
   return new GoogleSyncError({

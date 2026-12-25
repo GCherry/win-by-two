@@ -4,12 +4,16 @@ import type { Wb2Database } from '../db/client.js';
 import {
   deleteOAuthToken,
   getOAuthToken,
+  OAuthRefreshLockTimeoutError,
   upsertOAuthToken,
   withTokenRefreshLock,
   type OAuthTokenRecord,
+  type TokenRefreshLockOptions,
 } from '../db/oauth.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
 import {
+  createOAuthTimeoutSignal,
+  DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
   generatePkcePair,
   PendingOAuthStateStore,
   revokeOAuthTokenBestEffort,
@@ -29,6 +33,10 @@ import {
 export interface GoogleOAuthDeps {
   fetchFn?: ServerFetch;
   now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
+  lockOptions?: Omit<TokenRefreshLockOptions, 'now' | 'sleep'>;
+  refreshTimeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 const ACCESS_TOKEN_REFRESH_BUFFER_MS = 60 * 1000;
@@ -157,119 +165,140 @@ export async function getValidGoogleAccessToken(
   config: GoogleOAuthConfig,
   deps?: GoogleOAuthDeps,
 ): Promise<string> {
-  return withTokenRefreshLock('google-health', async () => {
-    const nowDate = deps?.now ? deps.now() : new Date();
-    const nowMs = nowDate.getTime();
-    const nowIso = nowDate.toISOString();
+  try {
+    return await withTokenRefreshLock(
+      db,
+      'google-health',
+      async () => {
+        const nowDate = deps?.now ? deps.now() : new Date();
+        const nowMs = nowDate.getTime();
+        const nowIso = nowDate.toISOString();
 
-    const token = getOAuthToken(db, 'google-health');
-    if (!token) {
-      const err = createTokenExpiredError();
-      recordSyncState(db, 'google-health', {
-        status: 'needs-reconnect',
-        lastAttemptAt: nowIso,
-        lastErrorCode: err.code,
-        lastErrorMessage: err.userMessage,
-        updatedAt: nowIso,
-      });
-      throw err;
+        const token = getOAuthToken(db, 'google-health');
+        if (!token) {
+          const err = createTokenExpiredError();
+          recordSyncState(db, 'google-health', {
+            status: 'needs-reconnect',
+            lastAttemptAt: nowIso,
+            lastErrorCode: err.code,
+            lastErrorMessage: err.userMessage,
+            updatedAt: nowIso,
+          });
+          throw err;
+        }
+
+        if (isRefreshTokenExpired(token.refreshTokenExpiresAt, nowMs)) {
+          const err = createTokenExpiredError();
+          recordSyncState(db, 'google-health', {
+            status: 'needs-reconnect',
+            lastAttemptAt: nowIso,
+            lastErrorCode: err.code,
+            lastErrorMessage: err.userMessage,
+            updatedAt: nowIso,
+          });
+          throw err;
+        }
+
+        const accessExpiresMs = token.expiresAt ? Date.parse(token.expiresAt) : Number.NaN;
+        if (
+          Number.isFinite(accessExpiresMs) &&
+          accessExpiresMs - nowMs > ACCESS_TOKEN_REFRESH_BUFFER_MS
+        ) {
+          return token.accessToken;
+        }
+
+        if (!token.refreshToken) {
+          const err = createTokenExpiredError();
+          recordSyncState(db, 'google-health', {
+            status: 'needs-reconnect',
+            lastAttemptAt: nowIso,
+            lastErrorCode: err.code,
+            lastErrorMessage: err.userMessage,
+            updatedAt: nowIso,
+          });
+          throw err;
+        }
+
+        const { signal, cleanup } = createOAuthTimeoutSignal(
+          deps?.refreshTimeoutMs ?? DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
+          deps?.signal,
+        );
+        try {
+          const fetchFn = deps?.fetchFn ?? fetch;
+          const body = new URLSearchParams({
+            client_id: config.clientId,
+            client_secret: config.clientSecret,
+            refresh_token: token.refreshToken,
+            grant_type: 'refresh_token',
+          });
+
+          let response: Response;
+          try {
+            response = await fetchFn(config.tokenUri, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: body.toString(),
+              signal,
+            });
+          } catch (err) {
+            const classified = classifyGoogleError(err);
+            recordSyncState(db, 'google-health', {
+              status: 'error',
+              lastAttemptAt: nowIso,
+              lastErrorCode: classified.code,
+              lastErrorMessage: classified.userMessage,
+              updatedAt: nowIso,
+            });
+            throw classified;
+          }
+
+          if (!response.ok) {
+            const errorText = await response.text().catch(() => '');
+            const classified = classifyGoogleHttpError(response.status, errorText);
+            recordSyncState(db, 'google-health', {
+              status: classified.requiresReconnect ? 'needs-reconnect' : 'error',
+              lastAttemptAt: nowIso,
+              lastErrorCode: classified.code,
+              lastErrorMessage: classified.userMessage,
+              updatedAt: nowIso,
+            });
+            throw classified;
+          }
+
+          const payload = (await response.json()) as GoogleTokenResponse;
+          const expiresAt =
+            typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in)
+              ? new Date(nowMs + payload.expires_in * 1000).toISOString()
+              : token.expiresAt;
+          const refreshTokenExpiresAt =
+            typeof payload.refresh_token_expires_in === 'number' &&
+            Number.isFinite(payload.refresh_token_expires_in)
+              ? new Date(nowMs + payload.refresh_token_expires_in * 1000).toISOString()
+              : token.refreshTokenExpiresAt;
+
+          const updated = upsertOAuthToken(db, {
+            source: 'google-health',
+            accessToken: payload.access_token,
+            refreshToken: payload.refresh_token ?? token.refreshToken,
+            tokenType: payload.token_type ?? token.tokenType,
+            scope: payload.scope ?? token.scope,
+            expiresAt,
+            refreshTokenExpiresAt,
+          });
+
+          return updated.accessToken;
+        } finally {
+          cleanup();
+        }
+      },
+      { ...deps?.lockOptions, now: deps?.now, sleep: deps?.sleep },
+    );
+  } catch (err) {
+    if (err instanceof OAuthRefreshLockTimeoutError) {
+      throw classifyGoogleError(err);
     }
-
-    if (isRefreshTokenExpired(token.refreshTokenExpiresAt, nowMs)) {
-      const err = createTokenExpiredError();
-      recordSyncState(db, 'google-health', {
-        status: 'needs-reconnect',
-        lastAttemptAt: nowIso,
-        lastErrorCode: err.code,
-        lastErrorMessage: err.userMessage,
-        updatedAt: nowIso,
-      });
-      throw err;
-    }
-
-    const accessExpiresMs = token.expiresAt ? Date.parse(token.expiresAt) : Number.NaN;
-    if (
-      Number.isFinite(accessExpiresMs) &&
-      accessExpiresMs - nowMs > ACCESS_TOKEN_REFRESH_BUFFER_MS
-    ) {
-      return token.accessToken;
-    }
-
-    if (!token.refreshToken) {
-      const err = createTokenExpiredError();
-      recordSyncState(db, 'google-health', {
-        status: 'needs-reconnect',
-        lastAttemptAt: nowIso,
-        lastErrorCode: err.code,
-        lastErrorMessage: err.userMessage,
-        updatedAt: nowIso,
-      });
-      throw err;
-    }
-
-    const fetchFn = deps?.fetchFn ?? fetch;
-    const body = new URLSearchParams({
-      client_id: config.clientId,
-      client_secret: config.clientSecret,
-      refresh_token: token.refreshToken,
-      grant_type: 'refresh_token',
-    });
-
-    let response: Response;
-    try {
-      response = await fetchFn(config.tokenUri, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-      });
-    } catch (err) {
-      const classified = classifyGoogleError(err);
-      recordSyncState(db, 'google-health', {
-        status: 'error',
-        lastAttemptAt: nowIso,
-        lastErrorCode: classified.code,
-        lastErrorMessage: classified.userMessage,
-        updatedAt: nowIso,
-      });
-      throw classified;
-    }
-
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
-      const classified = classifyGoogleHttpError(response.status, errorText);
-      recordSyncState(db, 'google-health', {
-        status: classified.requiresReconnect ? 'needs-reconnect' : 'error',
-        lastAttemptAt: nowIso,
-        lastErrorCode: classified.code,
-        lastErrorMessage: classified.userMessage,
-        updatedAt: nowIso,
-      });
-      throw classified;
-    }
-
-    const payload = (await response.json()) as GoogleTokenResponse;
-    const expiresAt =
-      typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in)
-        ? new Date(nowMs + payload.expires_in * 1000).toISOString()
-        : token.expiresAt;
-    const refreshTokenExpiresAt =
-      typeof payload.refresh_token_expires_in === 'number' &&
-      Number.isFinite(payload.refresh_token_expires_in)
-        ? new Date(nowMs + payload.refresh_token_expires_in * 1000).toISOString()
-        : token.refreshTokenExpiresAt;
-
-    const updated = upsertOAuthToken(db, {
-      source: 'google-health',
-      accessToken: payload.access_token,
-      refreshToken: payload.refresh_token ?? token.refreshToken,
-      tokenType: payload.token_type ?? token.tokenType,
-      scope: payload.scope ?? token.scope,
-      expiresAt,
-      refreshTokenExpiresAt,
-    });
-
-    return updated.accessToken;
-  });
+    throw err;
+  }
 }
 
 export async function disconnectGoogleHealth(
