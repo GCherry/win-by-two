@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listRepoFiles, scanRepoForDebugProbes } from './agent-guard.mjs';
+import {
+  listRepoFiles,
+  scanRepoForDebugProbes,
+  SHELL_TOOLS,
+  WRITE_TOOLS,
+} from './agent-guard.mjs';
 
 const FENCE_RE = /^\s*(?:```|~~~)/;
 const UNCHECKED_RE = /^\s*[-*]\s+\[\s\]/;
@@ -12,10 +17,11 @@ const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 const MARKDOWN_LINK_RE = /!?\[[^\]]*\]\(([^)]+)\)/g;
 const CSS_VAR_RE = /--(?:wb2|color)-[a-z0-9-]+/g;
 const YAML_KEY_RE = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/;
-const RUN_KEY_RE = /^(\s*)(?:-\s+)?run:\s*(.*)$/;
-const BLOCK_SCALAR_RE = /^[|>][+-]?(?:\s+#.*)?$/;
+const RUN_KEY_RE = /^(\s*)(-\s+)?(?:"run"|'run'|run):\s*(.*)$/;
+const BLOCK_SCALAR_RE = /^[|>](?:[+-][1-9]?|[1-9][+-]?)?(?:\s+#.*)?$/;
 const GLOSSARY_AVOID_RE = /^_Avoid_:\s*(.+)$/gm;
 const ALLOWED_SKILL_FRONTMATTER_KEYS = new Set(['name', 'description']);
+const EXPECTED_HOOK_TOOLS = new Set([...SHELL_TOOLS, ...WRITE_TOOLS]);
 
 function readIfExists(absPath) {
   if (!existsSync(absPath)) {
@@ -299,17 +305,17 @@ function checkRepoSkills(rootDir) {
 
   if (existsSync(path.join(rootDir, '.git'))) {
     try {
-      const tracked = execFileSync('git', ['ls-files', '.claude/skills', '.cursor/skills'], {
+      const tracked = execFileSync('git', ['ls-files', '-z', '.claude/skills', '.cursor/skills'], {
         cwd: rootDir,
         encoding: 'utf8',
-      }).trim();
-      if (tracked) {
-        for (const relPath of tracked.split(/\r?\n/)) {
-          errors.push(`Linked skill directory file must not be git-tracked: ${relPath}`);
-        }
+      });
+      for (const relPath of tracked.split('\0').filter(Boolean)) {
+        errors.push(`Linked skill directory file must not be git-tracked: ${relPath}`);
       }
-    } catch {
-      // Skip git ls-files check if git fails unexpectedly.
+    } catch (err) {
+      errors.push(
+        `Failed to inspect tracked files in .claude/skills and .cursor/skills via git ls-files: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
@@ -326,6 +332,13 @@ function checkDesignTokens(rootDir) {
   const errors = [];
   const designText = readIfExists(path.join(rootDir, 'DESIGN.md'));
   const cssText = readIfExists(path.join(rootDir, 'apps/web/src/styles/tokens.css'));
+
+  if (designText === null) {
+    errors.push('Missing DESIGN.md (required for token parity check).');
+  }
+  if (cssText === null) {
+    errors.push('Missing apps/web/src/styles/tokens.css (required for token parity check).');
+  }
 
   if (designText !== null && cssText !== null) {
     const designVars = new Set(designText.match(CSS_VAR_RE) ?? []);
@@ -365,14 +378,24 @@ function checkDebugProbes(rootDir) {
 function checkMarkdownLinks(rootDir) {
   const errors = [];
   const resolvedRoot = path.resolve(rootDir);
+  let realRoot = resolvedRoot;
+  try {
+    realRoot = realpathSync(resolvedRoot);
+  } catch {
+    // Keep lexical root if realpath cannot resolve rootDir.
+  }
   const mdFiles = listRepoFiles(rootDir).filter((relPath) => relPath.endsWith('.md'));
 
   for (const relPath of mdFiles) {
     const absPath = path.join(rootDir, relPath);
     let stats;
     try {
-      stats = statSync(absPath);
+      stats = lstatSync(absPath);
     } catch {
+      continue;
+    }
+    if (stats.isSymbolicLink()) {
+      errors.push(`${relPath}: symlink Markdown file rejected (refusing to follow symlinks)`);
       continue;
     }
     if (!stats.isFile()) {
@@ -391,7 +414,23 @@ function checkMarkdownLinks(rootDir) {
         errors.push(`${relPath}:${lineNo} relative link escapes repository root: "${raw}"`);
         continue;
       }
-      if (!existsSync(resolved)) {
+      let targetStats;
+      try {
+        targetStats = lstatSync(resolved);
+      } catch {
+        errors.push(`${relPath}:${lineNo} broken relative link: "${raw}"`);
+        continue;
+      }
+      if (targetStats.isSymbolicLink()) {
+        errors.push(`${relPath}:${lineNo} relative link targets a symlink: "${raw}"`);
+        continue;
+      }
+      try {
+        const realTarget = realpathSync(resolved);
+        if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${path.sep}`)) {
+          errors.push(`${relPath}:${lineNo} relative link resolves outside repository root: "${raw}"`);
+        }
+      } catch {
         errors.push(`${relPath}:${lineNo} broken relative link: "${raw}"`);
       }
     }
@@ -426,32 +465,36 @@ function checkWorkflowExpressions(rootDir) {
 
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
-        const match = RUN_KEY_RE.exec(line);
-        if (match) {
-          const rest = match[2].trim();
-          if (BLOCK_SCALAR_RE.test(rest)) {
-            inRunBlock = true;
-            runIndent = match[1].length + (line.includes('- run:') ? 2 : 0);
-          } else {
-            inRunBlock = false;
-            if (rest.includes('${{')) {
-              errors.push(`${relPath}:${i + 1} interpolates \${{ }} directly in run: (move to env:)`);
-            }
-          }
-          continue;
-        }
 
         if (inRunBlock) {
           if (!line.trim()) {
             continue;
           }
           const indent = line.match(/^(\s*)/)?.[1].length ?? 0;
-          if (indent <= runIndent) {
-            inRunBlock = false;
+          if (indent > runIndent) {
+            if (line.includes('${{')) {
+              errors.push(`${relPath}:${i + 1} interpolates \${{ }} directly in run: block (move to env:)`);
+            }
             continue;
           }
-          if (line.includes('${{')) {
-            errors.push(`${relPath}:${i + 1} interpolates \${{ }} directly in run: block (move to env:)`);
+          // Left the run block/continuation; fall through to inspect this line as YAML.
+          inRunBlock = false;
+        }
+
+        const match = RUN_KEY_RE.exec(line);
+        if (match) {
+          const rest = match[3].trim();
+          const keyIndent = match[1].length + (match[2] ? match[2].length : 0);
+          if (BLOCK_SCALAR_RE.test(rest)) {
+            inRunBlock = true;
+            runIndent = keyIndent;
+          } else {
+            if (rest.includes('${{')) {
+              errors.push(`${relPath}:${i + 1} interpolates \${{ }} directly in run: (move to env:)`);
+            }
+            // Also inspect indented continuation lines of plain/quoted multi-line run: scalars.
+            inRunBlock = true;
+            runIndent = keyIndent;
           }
         }
       }
@@ -486,7 +529,9 @@ function parseGlossaryAvoidTerms(glossaryText) {
 function checkHooksAndGlossary(rootDir) {
   const errors = [];
   const hooksRel = '.agents/hooks.json';
-  const hooksText = readIfExists(path.join(rootDir, hooksRel));
+  const hooksAbs = path.join(rootDir, hooksRel);
+  const expectedGuardAbs = path.resolve(rootDir, 'scripts/agent-guard.mjs');
+  const hooksText = readIfExists(hooksAbs);
 
   if (hooksText === null) {
     errors.push(`Missing hook configuration: ${hooksRel}`);
@@ -494,9 +539,15 @@ function checkHooksAndGlossary(rootDir) {
     try {
       const parsed = JSON.parse(hooksText);
       let foundGuard = false;
+      let foundDisabledGuard = false;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const group of Object.values(parsed)) {
+        for (const [groupName, group] of Object.entries(parsed)) {
           if (!group || typeof group !== 'object' || !Array.isArray(group.PreToolUse)) {
+            continue;
+          }
+          if (group.enabled === false) {
+            errors.push(`${hooksRel}: hook group "${groupName}" has enabled: false`);
+            foundDisabledGuard = true;
             continue;
           }
           for (const entry of group.PreToolUse) {
@@ -504,26 +555,69 @@ function checkHooksAndGlossary(rootDir) {
               continue;
             }
             for (const hook of entry.hooks) {
-              if (
-                typeof hook?.command === 'string' &&
-                hook.command.includes('scripts/agent-guard.mjs') &&
-                hook.command.includes('--hook')
-              ) {
-                foundGuard = true;
+              if (hook?.type !== 'command' || typeof hook?.command !== 'string') {
+                continue;
+              }
+              const cmdMatch = /^\s*node\s+(\S+)\s+--hook(?:\s|$)/.exec(hook.command);
+              if (!cmdMatch) {
+                continue;
+              }
+              foundGuard = true;
+              const scriptToken = cmdMatch[1].replace(/^["']|["']$/g, '');
+              const resolvedScript = path.resolve(path.dirname(hooksAbs), scriptToken);
+              let scriptStats;
+              try {
+                scriptStats = lstatSync(resolvedScript);
+              } catch {
+                errors.push(
+                  `${hooksRel}: hook command "${hook.command}" does not resolve relative to ${path.dirname(hooksRel)}/ (missing ${resolvedScript})`,
+                );
+                scriptStats = null;
+              }
+              if (scriptStats) {
+                if (scriptStats.isSymbolicLink()) {
+                  errors.push(
+                    `${hooksRel}: hook command "${hook.command}" resolves to a symlink (${resolvedScript})`,
+                  );
+                } else if (existsSync(expectedGuardAbs)) {
+                  const realScript = realpathSync(resolvedScript);
+                  const realExpected = realpathSync(expectedGuardAbs);
+                  if (realScript !== realExpected) {
+                    errors.push(
+                      `${hooksRel}: hook command "${hook.command}" resolves to "${realScript}" instead of "${realExpected}"`,
+                    );
+                  }
+                }
+              }
+
+              const matcherTokens = new Set(
+                String(entry.matcher ?? '')
+                  .split('|')
+                  .map((t) => t.trim())
+                  .filter(Boolean),
+              );
+              const missingTools = [...EXPECTED_HOOK_TOOLS].filter((t) => !matcherTokens.has(t)).sort();
+              const extraTools = [...matcherTokens].filter((t) => !EXPECTED_HOOK_TOOLS.has(t)).sort();
+              if (missingTools.length > 0 || extraTools.length > 0) {
+                errors.push(
+                  `${hooksRel}: PreToolUse matcher parity mismatch (missing: [${missingTools.join(', ')}], extra: [${extraTools.join(', ')}])`,
+                );
               }
             }
           }
         }
       }
-      if (!foundGuard) {
-        errors.push(`${hooksRel} must register a PreToolUse hook invoking "scripts/agent-guard.mjs --hook"`);
+      if (!foundGuard && !foundDisabledGuard) {
+        errors.push(`${hooksRel} must register an enabled PreToolUse hook invoking "node ../scripts/agent-guard.mjs --hook"`);
+      } else if (!foundGuard && foundDisabledGuard) {
+        errors.push(`${hooksRel} has no enabled PreToolUse hook invoking "node ../scripts/agent-guard.mjs --hook"`);
       }
     } catch {
       errors.push(`${hooksRel} is not valid JSON`);
     }
   }
 
-  if (!existsSync(path.join(rootDir, 'scripts/agent-guard.mjs'))) {
+  if (!existsSync(expectedGuardAbs)) {
     errors.push('Missing guard script: scripts/agent-guard.mjs');
   }
 

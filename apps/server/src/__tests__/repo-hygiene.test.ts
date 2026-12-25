@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -118,11 +118,12 @@ function createCleanFixture(options?: { withGit?: boolean }): string {
         'wb2-guard': {
           PreToolUse: [
             {
-              matcher: 'run_command|write_to_file',
+              matcher:
+                'run_command|bash|execute_command|shell|terminal|write_file|edit_file|write|edit|multiedit|write_to_file|replace_file_content|multi_replace_file_content',
               hooks: [
                 {
                   type: 'command',
-                  command: 'node scripts/agent-guard.mjs --hook',
+                  command: 'node ../scripts/agent-guard.mjs --hook',
                   timeout: 10,
                 },
               ],
@@ -417,7 +418,7 @@ describe('validate-repo.mjs (#63)', () => {
     expect(msg).toContain('.claude/skills/ask-wb2/SKILL.md');
   });
 
-  it('catches DESIGN.md vs tokens.css drift in both directions', async () => {
+  it('catches DESIGN.md vs tokens.css drift in both directions and missing files (B3)', async () => {
     const { validateRepo } = await loadValidator();
     const root = createCleanFixture();
     writeFiles(root, {
@@ -430,6 +431,14 @@ describe('validate-repo.mjs (#63)', () => {
     expect(msg).toContain('--wb2-bg');
     expect(msg).toContain('--color-bg');
     expect(msg).toContain('--color-ghost');
+
+    const missingDesign = createCleanFixture();
+    rmSync(path.join(missingDesign, 'DESIGN.md'));
+    expect(getCheck(validateRepo(missingDesign), 'design-tokens').status).toBe('fail');
+
+    const missingCss = createCleanFixture();
+    rmSync(path.join(missingCss, 'apps/web/src/styles/tokens.css'));
+    expect(getCheck(validateRepo(missingCss), 'design-tokens').status).toBe('fail');
   });
 
   it('catches leftover debug probes and broken relative links while ignoring fenced/inline code', async () => {
@@ -460,7 +469,37 @@ describe('validate-repo.mjs (#63)', () => {
     expect(linkCheck.errors[0]).toContain('missing.md');
   });
 
-  it('catches ${{ }} interpolation in single-line and multi-line workflow run: blocks', async () => {
+  it('rejects symlinks escaping repo root in debug probe scan and markdown links (B6)', async () => {
+    const { scanRepoForDebugProbes } = await loadGuard();
+    const { validateRepo } = await loadValidator();
+    const outsideDir = createTempDir('wb2-outside-');
+    const probeToken = '[' + 'DEBUG-OUTSIDE]';
+    const outsideCode = path.join(outsideDir, 'outside.ts');
+    const outsideMd = path.join(outsideDir, 'secret.md');
+    writeFiles(outsideDir, {
+      'outside.ts': `// ${probeToken}\n`,
+      'secret.md': '# Secret\n',
+    });
+
+    const root = createCleanFixture();
+    mkdirSync(path.join(root, 'apps/server/src'), { recursive: true });
+    mkdirSync(path.join(root, 'docs'), { recursive: true });
+    symlinkSync(outsideCode, path.join(root, 'apps/server/src/link.ts'));
+    symlinkSync(outsideMd, path.join(root, 'docs/escape.md'));
+    writeFiles(root, {
+      'docs/pointer.md': '# Pointer\n[escape](./escape.md)\n',
+    });
+
+    const probeHits = scanRepoForDebugProbes(root);
+    expect(probeHits.some((h) => h.includes('link.ts') && h.includes('symlink'))).toBe(true);
+    expect(probeHits.some((h) => h.includes('DEBUG-OUTSIDE'))).toBe(false);
+
+    const linkCheck = getCheck(validateRepo(root), 'markdown-links');
+    expect(linkCheck.status).toBe('fail');
+    expect(linkCheck.errors.join('\n')).toContain('escape.md');
+  });
+
+  it('catches ${{ }} interpolation across YAML run: forms including nested run:, |2, multi-line quoted, and -   run: (B4)', async () => {
     const { validateRepo } = await loadValidator();
     const root = createCleanFixture();
     writeFiles(root, {
@@ -475,7 +514,18 @@ describe('validate-repo.mjs (#63)', () => {
         '      - name: Multi',
         '        run: |',
         '          echo safe',
+        '          run: echo ok',
         '          echo "${{ github.head_ref }}"',
+        '      - name: Explicit indent',
+        '        run: |2',
+        '            echo "${{ github.head_ref }}"',
+        '      - name: Quoted multiline',
+        '        run: "echo',
+        '          ${{ github.event.issue.title }}"',
+        '      -   run: |',
+        '            echo "${{ github.actor }}"',
+        '      - name: Quoted key',
+        '        "run": echo "${{ github.head_ref }}"',
         '      - name: Env is allowed',
         '        env:',
         '          TITLE: ${{ github.event.issue.title }}',
@@ -486,13 +536,36 @@ describe('validate-repo.mjs (#63)', () => {
     const res = validateRepo(root);
     const check = getCheck(res, 'workflow-expressions');
     expect(check.status).toBe('fail');
-    expect(check.errors).toHaveLength(2);
+    expect(check.errors, check.errors.join('\n')).toHaveLength(6);
   });
 
-  it('validates .agents/hooks.json and activates GLOSSARY.md _Avoid_ scan when present', async () => {
+  it('blocks empty-string alias shadowing and case-variant linked skill paths in agent-guard.mjs (B5)', async () => {
+    const { evaluateHookPayload } = await loadGuard();
+
+    const shadowedCmd = evaluateHookPayload({
+      toolCall: {
+        name: 'run_command',
+        args: { CommandLine: '', command: 'git reset --hard' },
+      },
+    });
+    expect(shadowedCmd.decision).toBe('force_ask');
+    expect(shadowedCmd.reason).toContain('[DESTRUCTIVE_GIT_RESET]');
+
+    const shadowedPath = evaluateHookPayload({
+      toolCall: {
+        name: 'write_to_file',
+        args: { Path: '', TargetFile: '.Claude/skills/foo/SKILL.md' },
+      },
+    });
+    expect(shadowedPath.decision).toBe('force_ask');
+    expect(shadowedPath.reason).toContain('[SYMLINK_DIR_WRITE]');
+  });
+
+  it('validates .agents/hooks.json path resolution, enabled flag, matcher parity, and GLOSSARY.md _Avoid_ scan (B1, B2)', async () => {
     const { validateRepo } = await loadValidator();
-    const root = createCleanFixture();
-    writeFiles(root, {
+
+    const badJsonRoot = createCleanFixture();
+    writeFiles(badJsonRoot, {
       '.agents/hooks.json': '{not-json',
       'GLOSSARY.md': [
         '# Glossary',
@@ -504,12 +577,85 @@ describe('validate-repo.mjs (#63)', () => {
       ].join('\n'),
       'plans/feature-one.md': '# Feature One\nStatus: In Progress\nTrack chat session history.\n',
     });
-    const res = validateRepo(root);
+    const res = validateRepo(badJsonRoot);
     const check = getCheck(res, 'hooks-and-glossary');
     expect(check.status).toBe('fail');
     const msg = check.errors.join('\n');
     expect(msg).toContain('.agents/hooks.json');
     expect(msg).toContain('session');
+
+    const wrongCwdRoot = createCleanFixture();
+    writeFiles(wrongCwdRoot, {
+      '.agents/hooks.json': JSON.stringify({
+        'wb2-guard': {
+          PreToolUse: [
+            {
+              matcher:
+                'run_command|bash|execute_command|shell|terminal|write_file|edit_file|write|edit|multiedit|write_to_file|replace_file_content|multi_replace_file_content',
+              hooks: [{ type: 'command', command: 'node scripts/agent-guard.mjs --hook', timeout: 10 }],
+            },
+          ],
+        },
+      }),
+    });
+    const wrongCwdRes = getCheck(validateRepo(wrongCwdRoot), 'hooks-and-glossary');
+    expect(wrongCwdRes.status).toBe('fail');
+    expect(wrongCwdRes.errors.join('\n')).toContain('resolve');
+
+    const disabledRoot = createCleanFixture();
+    writeFiles(disabledRoot, {
+      '.agents/hooks.json': JSON.stringify({
+        'wb2-guard': {
+          enabled: false,
+          PreToolUse: [
+            {
+              matcher:
+                'run_command|bash|execute_command|shell|terminal|write_file|edit_file|write|edit|multiedit|write_to_file|replace_file_content|multi_replace_file_content',
+              hooks: [{ type: 'command', command: 'node ../scripts/agent-guard.mjs --hook', timeout: 10 }],
+            },
+          ],
+        },
+      }),
+    });
+    const disabledRes = getCheck(validateRepo(disabledRoot), 'hooks-and-glossary');
+    expect(disabledRes.status).toBe('fail');
+    expect(disabledRes.errors.join('\n')).toContain('enabled');
+
+    const badMatcherRoot = createCleanFixture();
+    writeFiles(badMatcherRoot, {
+      '.agents/hooks.json': JSON.stringify({
+        'wb2-guard': {
+          PreToolUse: [
+            {
+              matcher: 'run_command|write_to_file',
+              hooks: [{ type: 'command', command: 'node ../scripts/agent-guard.mjs --hook', timeout: 10 }],
+            },
+          ],
+        },
+      }),
+    });
+    const badMatcherRes = getCheck(validateRepo(badMatcherRoot), 'hooks-and-glossary');
+    expect(badMatcherRes.status).toBe('fail');
+    expect(badMatcherRes.errors.join('\n')).toContain('matcher');
+  });
+
+  it('executes the repo .agents/hooks.json command from cwd .agents/ and returns force_ask (B1)', () => {
+    const hooksConfig = JSON.parse(
+      readFileSync(path.join(REPO_ROOT, '.agents/hooks.json'), 'utf8'),
+    ) as { 'wb2-guard': { PreToolUse: Array<{ hooks: Array<{ command: string }> }> } };
+    const command = hooksConfig['wb2-guard'].PreToolUse[0]!.hooks[0]!.command;
+    const args = command.trim().split(/\s+/).slice(1);
+    const proc = spawnSync(process.execPath, args, {
+      cwd: path.join(REPO_ROOT, '.agents'),
+      input: JSON.stringify({
+        toolCall: { name: 'run_command', args: { CommandLine: 'git push -f origin main' } },
+      }),
+      encoding: 'utf8',
+    });
+    expect(proc.status, proc.stderr).toBe(0);
+    const parsed = JSON.parse(proc.stdout) as { decision: string; reason: string };
+    expect(parsed.decision).toBe('force_ask');
+    expect(parsed.reason).toContain('[FORCE_PUSH_PROTECTED]');
   });
 
   it('exits 0 on clean fixture and 1 on broken fixture via CLI', () => {

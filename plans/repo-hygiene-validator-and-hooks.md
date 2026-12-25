@@ -177,18 +177,25 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Verification Plan
 
-- `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`) → `exit 0`:
+- `pnpm verify` (`pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`) → `exit 0` (post-Round-1-review fixes `B1`–`B6`, Dec 24, 2026 06:42:27 PM PST):
   - `eslint .`: `0 errors, 12 warnings` (12 pre-existing `max-lines` warnings; fixed `no-useless-assignment` in `scripts/agent-guard.mjs:294`).
   - `typecheck` & `build`: `exit 0` across `@wb2/core`, `@wb2/server`, `@wb2/web`.
-  - `pnpm test`: `@wb2/core` `1 passed (1)` / `20 passed (20)`; `@wb2/web` `5 passed (5)` / `36 passed (36)`; `@wb2/server` `24 passed | 2 skipped (26)` / `133 passed | 2 skipped (135)` (total: **`189 passed | 2 skipped (191)`** across `30 passed | 2 skipped (32)` test files; live tests skipped offline).
+  - `pnpm test`: `@wb2/core` `1 passed (1)` / `20 passed (20)`; `@wb2/web` `5 passed (5)` / `36 passed (36)`; `@wb2/server` `24 passed | 2 skipped (26)` / `136 passed | 2 skipped (138)` including `repo-hygiene.test.ts` **`17/17`** (with live `.agents/hooks.json` command execution from `cwd: .agents/` returning `force_ask` `[FORCE_PUSH_PROTECTED]`, exit `0`; total: **`192 passed | 2 skipped (194)`** across `30 passed | 2 skipped (32)` test files; live tests skipped offline).
   - `pnpm validate:repo`: `exit 0` (`7 [PASS]`, `1 [SKIP]` — `Hooks valid; GLOSSARY.md not yet present`).
 - `node scripts/agent-guard.mjs --check-probes` → `exit 0` (`[PASS] Zero debug probes detected.`).
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two --base main` → `exit 0` (`[PASS] Zero [DEBUG-...] probes detected.`).
 - Local `actionlint v1.7.12` (SHA-256 `8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8` verified `OK`; `-shellcheck="" -pyflakes=""` locally in `/tmp/wb2-actionlint`, cleaned up via `trap`): repo workflows `exit 0`; synthetic `${{ github.event.issue.title }}` workflow rejected (`[expression]`). Full `actionlint` (with runner `shellcheck`) also runs in CI on PR.
+- Round 1 `Reviewer` (`L2`, `main...946ec98`) fixes verified Red (`6 failed | 11 passed (17)` on new regression cases) → Green (`17/17` in `repo-hygiene.test.ts`):
+  - **B1:** `.agents/hooks.json` updated to `node ../scripts/agent-guard.mjs --hook` (matches `.agents/` cwd); tested end-to-end from `cwd: .agents/`.
+  - **B2:** `checkHooksAndGlossary` now requires `hook.type === 'command'`, rejects `enabled: false` (tracking `foundDisabledGuard`), checks `matcher` parity against exported `SHELL_TOOLS ∪ WRITE_TOOLS`, rejects symlinked hook scripts via `lstatSync`, and verifies `realpathSync` target matches `scripts/agent-guard.mjs`.
+  - **B3:** `checkRepoSkills` fails closed on `git ls-files -z` errors; `checkDesignTokens` fails closed when `DESIGN.md` or `tokens.css` is missing.
+  - **B4:** `checkWorkflowExpressions` checks `indent > runIndent` before re-matching `RUN_KEY_RE`, supports explicit `[1-9]` block-scalar indent indicators, quoted `"run":`/`'run':`, `-   run:`, and indented multi-line non-block continuations.
+  - **B5:** `evaluateHookPayload` uses `pickNonEmptyString` (hoisted to module scope) instead of `??`, plus case-insensitive `SYMLINK_SKILL_RE` and tightened wording.
+  - **B6:** `scanRepoForDebugProbes` (and `listFilesViaWalk` non-git fallback) and `checkMarkdownLinks` use `lstatSync` to reject symlinks without following them and enforce `realpathSync` containment against `realpathSync(rootDir)`.
 
 #### Phase Summary
 
-Applied the minimal approved hygiene backfill (Q1), wired `pnpm validate:repo` and SHA-256-verified `actionlint v1.7.12` into `.github/workflows/ci.yml`, appended `&& pnpm validate:repo` to `pnpm verify` (Q3), and updated the `#61` `verify` assertion in `apps/server/src/__tests__/tooling-boundaries.test.ts:240`. Fixed `no-useless-assignment` in `scripts/agent-guard.mjs:294`. Full `pnpm verify`, probe scans, and local `actionlint` all exit `0`. Ready for fresh read-only `Reviewer` (`L2`), `Planner` `Acceptance Check` (`T4`), and `Release` (`T5`).
+Applied the minimal approved hygiene backfill (Q1), wired `pnpm validate:repo` and SHA-256-verified `actionlint v1.7.12` into `.github/workflows/ci.yml`, appended `&& pnpm validate:repo` to `pnpm verify` (Q3), updated the `#61` `verify` assertion in `apps/server/src/__tests__/tooling-boundaries.test.ts:240`, and resolved all 6 Round 1 `Reviewer` (`L2`) blocking findings (**B1–B6**) plus `Weak Verification Evidence` (TDD Red→Green). Full `pnpm verify`, probe scans, and local `actionlint` all exit `0`. Ready for Round 2 fresh read-only `Reviewer` (`L2` with `Narrowing Gate`), `Planner` `Acceptance Check` (`T4`), and `Release` (`T5`).
 
 ## Wave 3: Independent Review, Acceptance Check & Release <!-- serial -->
 

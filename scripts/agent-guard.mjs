@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,7 +35,7 @@ const SKIP_DIRS = new Set([
   'test-results',
 ]);
 
-const SHELL_TOOLS = new Set([
+export const SHELL_TOOLS = new Set([
   'run_command',
   'bash',
   'execute_command',
@@ -43,7 +43,7 @@ const SHELL_TOOLS = new Set([
   'terminal',
 ]);
 
-const WRITE_TOOLS = new Set([
+export const WRITE_TOOLS = new Set([
   'write_file',
   'edit_file',
   'write',
@@ -61,7 +61,7 @@ const FORCE_FLAG_RE = /--force(?:-with-lease)?\b|(?:^|\s)-[a-zA-Z]*f[a-zA-Z]*(?=
 const PROTECTED_REF_RE = /(?:^|[\s:+/])(?:main|develop|master)(?=\s|$)/;
 const PLUS_PROTECTED_RE = /(?:^|\s)\+(?:\S*:)?(?:main|develop|master)(?=\s|$)/;
 const API_MUTATING_METHOD_RE = /(?:-X|--method)(?:=|\s+)(?:PUT|PATCH|DELETE)\b/i;
-const SYMLINK_SKILL_RE = /(?:^|\/)\.(?:claude|cursor)\/skills(?:\/|$)/;
+const SYMLINK_SKILL_RE = /(?:^|\/)\.(?:claude|cursor)\/skills(?:\/|$)/i;
 const WINDOWS_DRIVE_RE = /^[A-Za-z]:/;
 
 export const COMMAND_RULES = [
@@ -147,6 +147,15 @@ export function normalizeRepoPath(rawPath, { root } = {}) {
   return normalized;
 }
 
+function pickNonEmptyString(values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value;
+    }
+  }
+  return '';
+}
+
 /**
  * Evaluate a PreToolUse hook payload and return allow or force_ask with rule disclosure.
  */
@@ -177,7 +186,7 @@ export function evaluateHookPayload(payload, { repoRoot } = {}) {
   }
 
   if (SHELL_TOOLS.has(toolName)) {
-    const cmd = String(args.CommandLine ?? args.command ?? args.cmd ?? '');
+    const cmd = pickNonEmptyString([args.CommandLine, args.command, args.cmd]);
     for (const segment of cmd.split(SEGMENT_SPLIT_RE)) {
       if (!segment.trim()) {
         continue;
@@ -191,15 +200,19 @@ export function evaluateHookPayload(payload, { repoRoot } = {}) {
   }
 
   if (WRITE_TOOLS.has(toolName)) {
-    const rawPath = String(
-      args.Path ?? args.path ?? args.file_path ?? args.TargetFile ?? args.file ?? '',
-    );
+    const rawPath = pickNonEmptyString([
+      args.Path,
+      args.path,
+      args.file_path,
+      args.TargetFile,
+      args.file,
+    ]);
     const normalized = normalizeRepoPath(rawPath, { root: repoRoot });
     const rawSlashes = rawPath.trim().replaceAll('\\', '/');
     if (SYMLINK_SKILL_RE.test(normalized) || SYMLINK_SKILL_RE.test(rawSlashes)) {
       return forceAsk(
         'SYMLINK_DIR_WRITE',
-        'Direct edits to .claude/skills or .cursor/skills violate single-source-of-truth (.agents/skills/ single source of truth).',
+        'Direct edits to .claude/skills or .cursor/skills violate the .agents/skills/ single source of truth.',
       );
     }
   }
@@ -227,7 +240,7 @@ function listFilesViaWalk(rootDir, currentDir = rootDir, out = []) {
         continue;
       }
       listFilesViaWalk(rootDir, path.join(currentDir, entry.name), out);
-    } else if (entry.isFile()) {
+    } else if (entry.isFile() || entry.isSymbolicLink()) {
       out.push(path.relative(rootDir, path.join(currentDir, entry.name)).replaceAll('\\', '/'));
     }
   }
@@ -252,6 +265,14 @@ export function listRepoFiles(rootDir) {
 
 export function scanRepoForDebugProbes(rootDir) {
   const hits = [];
+  const resolvedRoot = path.resolve(rootDir);
+  let realRoot = resolvedRoot;
+  try {
+    realRoot = realpathSync(resolvedRoot);
+  } catch {
+    // Keep lexical root if realpath cannot resolve rootDir.
+  }
+
   for (const relPath of listRepoFiles(rootDir)) {
     const ext = path.posix.extname(relPath).toLowerCase();
     if (!PROBE_CODE_EXTENSIONS.has(ext)) {
@@ -260,11 +281,25 @@ export function scanRepoForDebugProbes(rootDir) {
     const absPath = path.join(rootDir, relPath);
     let stats;
     try {
-      stats = statSync(absPath);
+      stats = lstatSync(absPath);
     } catch {
       continue;
     }
+    if (stats.isSymbolicLink()) {
+      hits.push(`${relPath}: symlink target rejected (refusing to follow symlinks in probe scan)`);
+      continue;
+    }
     if (!stats.isFile()) {
+      continue;
+    }
+    let realFile;
+    try {
+      realFile = realpathSync(absPath);
+    } catch {
+      continue;
+    }
+    if (realFile !== realRoot && !realFile.startsWith(`${realRoot}${path.sep}`)) {
+      hits.push(`${relPath}: path resolves outside repository root (refusing to read)`);
       continue;
     }
     let text;
