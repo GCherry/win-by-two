@@ -153,7 +153,7 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-Completed Dec 25, 2026 10:08:34 AM PST — Updated module-private `isLoopbackHost` in `apps/server/src/shared/oauth-common.ts` to lowercase and match `127.0.0.1`, `localhost`, `[::1]`, and `::1` with a concise WHATWG `URL.hostname` invariant comment. Targeted vitest turned Green (`13/13`), full `pnpm verify` passed (`211 passed | 2 skipped (213)` tests, `0` lint errors, `0` probe hits), and `git diff main` stayed strictly scoped to `oauth-common.ts`, `fitbod-oauth.test.ts`, `oauth-parity.test.ts`, and this plan. Ready for independent `Reviewer` (`L2`) → `Planner` `Acceptance Check` (`T4`) → `Release` (`T5`).
+Completed Dec 25, 2026 10:08:34 AM PST — Updated module-private `isLoopbackHost` in `apps/server/src/shared/oauth-common.ts` to lowercase and match `127.0.0.1`, `localhost`, `[::1]`, and `::1` with a concise WHATWG `URL.hostname` invariant comment. Targeted vitest turned Green (`13/13`), full `pnpm verify` passed (`211 passed | 2 skipped (213)` tests, `0` lint errors, `0` probe hits), and `git diff main` stayed strictly scoped to `oauth-common.ts`, `fitbod-oauth.test.ts`, `oauth-parity.test.ts`, this plan, and `plans/README.md` (Wave 0 `7b6adbc`). Ready for independent `Reviewer` (`L2`) → `Planner` `Acceptance Check` (`T4`) → `Release` (`T5`).
 
 ## Final Recap
 
