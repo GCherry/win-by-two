@@ -32,7 +32,7 @@ file per the real-work skill (Section 3).
 | Q1 | Resolved Dec 25, 2026 05:00:23 AM PST — User confirmed ("take recommendations and approve"): mark any modification, push, force-push, or deletion of `gh-pages` or `oauth-client.json` (`https://gcherry.github.io/win-by-two/oauth-client.json`, live Fitbod OAuth CIMD) as `Risk: Critical` with mandatory `Ask first: yes` in `docs/agents/project-profile.md`. |
 | Q2 | Resolved Dec 25, 2026 05:00:23 AM PST — User confirmed ("take recommendations and approve"): **Option A** — mark pure docs/plan commits (`docs/**`, `plans/**`, `README.md`, `CHANGELOG.md`) as path-exempt from forcing unrelated base-sync CI re-runs under Release `Merge Bar` condition #3, and keep `Auto-Merge: off` on `main` for all PRs. |
 | Q3 | Resolved Dec 25, 2026 05:00:23 AM PST — User confirmed ("take recommendations and approve"): **Option A** — add `- docs: \`CODING_STANDARDS.md\`, \`DESIGN.md\`` under `## Role Write-Scope Overrides` in `docs/agents/project-profile.md` (matching `chill-hq/bin/_policy.py:229-295`) and keep default Coordinator semantic model tiers. |
-| Q4 | Resolved Dec 25, 2026 05:00:23 AM PST — User confirmed ("take recommendations and approve"): **Option A** — append a concise `## Historical PRs Without a Plan File` footnote table in `plans/archive/README.md` citing PR `#43` (Issue `#42`) and PR `#45` (Issue `#16`) using GitHub URLs. |
+| Q4 | Resolved Dec 25, 2026 05:00:23 AM PST — User confirmed ("take recommendations and approve"): **Option A** — append a concise `## Historical PRs without a plan file` footnote table in `plans/archive/README.md` citing PR `#43` (Issue `#42`) and PR `#45` (Issue `#16`) using GitHub URLs. |
 | G1 | Resolved Dec 25, 2026 04:27:26 AM PST — (`Critical`) Preserve `AGENTS.md` links to `.agents/skills/ask-wb2/SKILL.md` and `.agents/skills/wb2-react/SKILL.md`, keep `CLAUDE.md` `@AGENTS.md`, keep skill YAML frontmatter strictly `name` + `description`, preserve all `41` `tokens.css` variables in `DESIGN.md`, and pass `pnpm validate:repo` (`exit 0`). |
 | G2 | Resolved Dec 25, 2026 04:27:26 AM PST — (`Critical`) Format `## Role Write-Scope Overrides` in `docs/agents/project-profile.md` strictly to `chill-hq/bin/_policy.py:229-295`'s fail-closed parser contract (valid non-read-only roles, relative paths, no `..`/absolute paths/linked skill dirs) and verify with `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role docs --root .worktrees/docs-agent-hub-and-project-profile`. |
 | G3 | Resolved Dec 25, 2026 04:27:26 AM PST — (`Critical`) Replace `AGENTS.md:5`'s inaccurate symlink wording with accurate dual-use wording matching `.gitignore:33-37` and `chill-hq/docs/agents/repo-onboarding.md:65` (`.agents/skills/{ask-wb2,wb2-react}/` are committed repo-owned skills; shared `chill-hq` skills link locally into `.claude/skills` and `.cursor/skills` via `chill-hq/bin/sync-skills.py` and are never git-tracked). |
@@ -92,7 +92,7 @@ file per the real-work skill (Section 3).
 | G4 | Critical | Document `work-started` removal on closure in `docs/agents/issue-tracker.md` | Decisions / Wave 1 |
 | G5 | Low-risk | Preserve PR `#76` `README.md` sections; add only `pnpm verify` to "Run CI Checks Locally" | Decisions / Wave 1 |
 | G6 | Low-risk | Point `DESIGN.md:4` to `apps/web/src/styles/tokens.css` and note `prototype/wb2-ui` branch | Decisions / Wave 1 |
-| G7 | Low-risk | Prune `.agents/skills/wb2-react/SKILL.md` from `57` lines to `≤ 45` lines (`writing-for-agents`) | Decisions / Wave 1 |
+| G7 | Low-risk | Prune `.agents/skills/wb2-react/SKILL.md` from `56` lines (`wc -l`) to `≤ 45` lines (`writing-for-agents`) | Decisions / Wave 1 |
 
 ### Remaining (Other → Open Questions)
 
@@ -156,32 +156,43 @@ Completed all 7 Wave 1 `Docs` edits on branch `docs/agent-hub-and-project-profil
 
 ## Wave 2: Review, Acceptance Check & PR Release <!-- serial -->
 
-**Triggered by:** Pending Wave 1
+**Triggered by:** Coordinator (`Reviewer`, `Planner`, `Release`) — Dec 25, 2026 05:06:16 AM PST
 
 ### Phase 2: Independent Review, Acceptance Check & Release
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Pending Wave 1
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Coordinator (`Reviewer`, `Planner`, `Release`) — Dec 25, 2026 05:06:16 AM PST
 
-- [ ] Complete fresh read-only `Reviewer` pass (`L2`, Standards + Spec) on `main...HEAD` with `0` blocking findings.
-- [ ] Complete read-only `Planner` `Acceptance Check` (`T4`) grading all plan checkboxes and verification items `met`.
-- [ ] Run `Release` (`pre-merge`): fill `## Final Recap` and `## Deployment Plan`, archive `plans/agent-docs-and-project-profile.md` → `plans/archive/agent-docs-and-project-profile.md`, update `plans/README.md` and `plans/archive/README.md`, push branch, open PR with `Closes #65`, sync issue checkboxes, and watch CI checks.
-- [ ] Stop at human merge gate on `main` (`Risk: High` — `AGENTS.md` + `docs/agents/project-profile.md` governance overrides).
+- [x] Complete fresh read-only `Reviewer` pass (`L2`, Standards + Spec) on `main...HEAD` with `0` blocking findings (`Round 2` `Narrowing Gate` at `642c4e9`).
+- [x] Complete read-only `Planner` `Acceptance Check` (`T4`, Run 1 at `642c4e9`) grading all plan checkboxes and verification items `met`.
+- [x] Run `Release` (`pre-merge`): fill `## Final Recap` and `## Deployment Plan`, archive `plans/agent-docs-and-project-profile.md` → `plans/archive/agent-docs-and-project-profile.md`, update `plans/README.md` and `plans/archive/README.md`, and prepare branch for PR creation with `Closes #65`, issue checkbox sync, and CI watch.
+- [x] Prepare PR for human merge gate on `main` (`Risk: High` — `AGENTS.md` + `docs/agents/project-profile.md` governance overrides; no auto-merge).
 
 #### Verification Plan
 
-- `Reviewer` `L2` verdict: `Standards: PASS`, `Spec: PASS`, `0` blocking findings.
-- `Planner` `T4` `Acceptance Check`: `ALL MET`.
-- PR CI checks green on pinned `head.sha`, `git ls-remote origin docs/agent-hub-and-project-profile` == PR `head.sha`.
+- `Reviewer` `L2` verdict (`Round 1` on `2b527c2`): `Spec: PASS`, `Standards: FAIL` (`1` blocking path bug in `docs/agents/project-profile.md:18`: `apps/server/src/db/` → `apps/server/drizzle/`, `apps/server/src/db/schema.ts`, plus non-blocking nits). Fixed in `642c4e9`.
+- `Reviewer` `L2` verdict (`Round 2` `Narrowing Gate` on `642c4e9`): `Standards: PASS`, `Spec: PASS`, `0` blocking findings (`0` `carried (same)`, `0` `carried (narrowed)`, `0` `new`).
+- `Planner` `T4` `Acceptance Check` (`Run 1` on `642c4e9`): **`ALL MET`** (all Wave 0/1 checkboxes, verification items, and Issue `#65` ACs 1–3 graded `met`).
+- `node scripts/validate-repo.mjs`: run after moving to `plans/archive/` (`exit 0` expected across `18` archived plans).
+- PR push, `git ls-remote` SHA check, issue `#65` checkbox sync, and CI check watch executed immediately after archival commit (`Release` `Mode 1 — pre-merge`).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed two-axis independent review (`L2` Round 1 caught 1 blocking migration path bug; Round 2 `Narrowing Gate` passed both `Standards` and `Spec` at `642c4e9` with `0` blocking findings), passed read-only `Planner` `Acceptance Check` (`T4` Run 1: `ALL MET`), fixed the two residual wording/count nits (`Q4` heading capitalization and `G7` `wc -l` `56` lines) during archival, and prepared this plan for archival and PR creation targeting `main` (`Auto-Merge: off`, human merge gate).
 
 ## Final Recap
 
-_(write when all phases complete)_
+- Rewrote `AGENTS.md` (`37` lines via `wc -l`) into a concise context pointer hub with accurate commands, condition-triggered links, and accurate dual-use skill linkage wording matching `.gitignore:33-37`.
+- Created `docs/agents/project-profile.md` (`36` lines via `wc -l`) locking human-approved overrides: `gh-pages` / `oauth-client.json` CIMD Ask-First guard (`Risk: Critical`), docs path-exempt base-sync rule (`Merge Bar` #3), `Auto-Merge: off` on `main`, and fail-closed `## Role Write-Scope Overrides` (`- docs: \`CODING_STANDARDS.md\`, \`DESIGN.md\``) verified by `chill-hq/bin/guard.py --role docs`.
+- Updated `docs/agents/issue-tracker.md` (`:9`) to document stripping `work-started` on PR merge or direct closure.
+- Updated `README.md` (`:143,148`) to use compound `pnpm verify` while preserving existing `Ask WB2` and `Local wb2 CLI` sections (PR `#76`).
+- Updated `DESIGN.md` (`:4`) to reference `apps/web/src/styles/tokens.css` as the live source of truth (noting historical prototype on `prototype/wb2-ui`) while preserving all `41` CSS variables.
+- Pruned `.agents/skills/wb2-react/SKILL.md` from `56` → `38` lines (`wc -l`, net `-18` lines) per `writing-for-agents`, removing stale directory caches, brittle version pins, glossary duplication, ESLint-enforced mechanical bans, and negative bullets.
+- Appended `## Historical PRs without a plan file` footnote table to `plans/archive/README.md` citing PR `#43` (`#42`) and PR `#45` (`#16`) via GitHub URLs, and indexed this archived plan.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- Reversible documentation/governance PR to `main` (two-way door via PR revert; zero application code, build, or DB schema migration changes).
+- **`Risk: High` — human merge gate:** Do not auto-merge; `main` stays `Auto-Merge: off` per `docs/agents/project-profile.md`. After PR CI checks pass green and the maintainer merges (`Closes #65`), delete branch `docs/agent-hub-and-project-profile`, remove `.worktrees/docs-agent-hub-and-project-profile`, and verify `work-started` is removed from Issue `#65`.
+- Note: `node_modules/` was absent in the cloud VM, so full `pnpm verify` (`lint`, `typecheck`, `build`, `test`) runs in PR CI alongside `validate:repo` and security checks.
+

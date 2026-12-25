@@ -4,6 +4,7 @@ Completed and abandoned `real-work` plans. Active plans live in [`../README.md`]
 
 | Plan | Issue | Summary |
 |------|-------|---------|
+| [agent-docs-and-project-profile.md](agent-docs-and-project-profile.md) | [#65](https://github.com/GCherry/win-by-two/issues/65) | Agent Context Pointer Hub (`AGENTS.md`), `docs/agents/project-profile.md`, `issue-tracker.md` Hygiene, `DESIGN.md:4` Cleanup & `wb2-react` Pruning |
 | [ask-wb2-llm-providers.md](ask-wb2-llm-providers.md) | [#21](https://github.com/GCherry/win-by-two/issues/21) | Ask WB2 In-App LLM Providers (Ollama & BYO API Key) + README Refresh |
 | [ask-wb2-panel-and-conversations.md](ask-wb2-panel-and-conversations.md) | [#20](https://github.com/GCherry/win-by-two/issues/20) | Ask WB2 Panel, Local Conversation History, and No-LLM Mode |
 | [ci-cd-pipeline.md](ci-cd-pipeline.md) | [#25](https://github.com/GCherry/win-by-two/issues/25) | CI/CD Pipeline: Quality Gates, Tests, Security & Vulnerability Scans, and Release Packaging |
