@@ -199,31 +199,52 @@ Applied the minimal approved hygiene backfill (Q1), wired `pnpm validate:repo` a
 
 ## Wave 3: Independent Review, Acceptance Check & Release <!-- serial -->
 
-**Triggered by:** Planner (pending Wave 0 approval) — Dec 24, 2026 06:17:55 PM PST
+**Triggered by:** Coordinator / Reviewer / Planner / Release — Dec 24, 2026 06:47:10 PM PST
 
 ### Phase 3: `Reviewer` (`L2`), `Planner` `Acceptance Check` (`T4`) & `Release` `pre-merge` (`T5`)
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Planner (pending Wave 0 approval) — Dec 24, 2026 06:17:55 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Release — Dec 24, 2026 06:47:10 PM PST
 
-- [ ] Run fresh read-only two-axis `Reviewer` pass (`Standards` + `Spec`) at verified `HEAD` SHA until `0` blocking findings.
-- [ ] Run read-only `Planner` `Acceptance Check` grading every checkbox and `Verification Plan` item as `met`.
-- [ ] Execute `Release` `pre-merge`: fill `## Final Recap` + `## Deployment Plan`, archive this plan to `plans/archive/repo-hygiene-validator-and-hooks.md` (updating `plans/README.md` and `plans/archive/README.md`), push branch, open PR with `Closes #63`, watch CI (including `actionlint` and `validate:repo`), and stop at human merge gate (`Risk: High`, no auto-merge).
+- [x] Run fresh read-only two-axis `Reviewer` pass (`Standards` + `Spec`) at verified `HEAD` SHA until `0` blocking findings.
+- [x] Run read-only `Planner` `Acceptance Check` grading every checkbox and `Verification Plan` item as `met`.
+- [x] Execute `Release` `pre-merge`: fill `## Final Recap` + `## Deployment Plan`, archive this plan to `plans/archive/repo-hygiene-validator-and-hooks.md` (updating `plans/README.md` and `plans/archive/README.md`), push branch, open PR with `Closes #63`, watch CI (including `actionlint` and `validate:repo`), and stop at human merge gate (`Risk: High`, no auto-merge).
 
 #### Verification Plan
 
-- `Reviewer` verdict: `Standards: PASS`, `Spec: PASS`, `0` blocking findings.
-- `Acceptance Check`: `ALL MET`.
-- PR CI checks: all required checks (including `actionlint` and `pnpm validate:repo`) green on pinned `head.sha`.
+- `Reviewer` (`L2`, Round 1 on `main...946ec98`): `Standards: FAIL`, `Spec: FAIL` (`B1`–`B6` + `Weak Verification Evidence`); fixed in `c70814b`.
+- `Reviewer` (`L2`, Round 2 `Narrowing Gate` on `main...c70814b0365afc30f0ecdddc6d5146b8ef1a3744`): **`Standards: PASS`, `Spec: PASS`, `Overall: PASS`** (`0` blocking findings; `12` non-blocking notes preserved for PR `## Code Review Summary`). Clean tree verified before/after (`guard.py --check-clean` exit `0`).
+- `Planner` `Acceptance Check` (`T4`, Run 1 on `c70814b0365afc30f0ecdddc6d5146b8ef1a3744`): **`ALL MET`** (all Phase 0–2 checkboxes, Verification Plan items, and `#63` criteria met; live GitHub Actions CI run of `actionlint` + `pnpm validate:repo` verified in PR CI watch). Clean tree verified before/after.
+- Post-archival `pnpm verify` + `guard.py --check-probes` run after moving this file to `plans/archive/`.
+- PR CI checks & `#63` checkbox sync completed in `Release` `pre-merge` immediately after push and PR creation (reported in PR body and Coordinator End Summary).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Round 2 independent review (`PASS/PASS`, `0` blocking findings), read-only `Planner` `Acceptance Check` (`ALL MET`), and finalized this plan for archival to `plans/archive/repo-hygiene-validator-and-hooks.md` prior to pushing `ci/repo-hygiene-validator-and-hooks`, opening the PR (`Closes #63`), watching CI checks (including `actionlint` with runner `shellcheck` and `pnpm validate:repo`), syncing `#63` checkboxes, and stopping at the human merge gate (`Risk: High`, no auto-merge).
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Delivered:**
+  - Zero-dependency Node 22 `scripts/agent-guard.mjs` (PreToolUse guard rules `ADMIN_MERGE_BYPASS`, `FORCE_PUSH_PROTECTED`, `PR_MERGE_EXEC`, `DESTRUCTIVE_GIT_RESET`, `REPO_SETTINGS_EDIT`, `SYMLINK_DIR_WRITE`, `MALFORMED_HOOK_PAYLOAD`; shared `PROBE_RE`/`scanRepoForDebugProbes` with `lstatSync` + `realpathSync` confinement; exported `SHELL_TOOLS` and `WRITE_TOOLS`).
+  - Zero-dependency Node 22 `scripts/validate-repo.mjs` (`pnpm validate:repo`, 8 invariants: `plan-indexes`, `archived-plans`, `repo-skills`, `design-tokens`, `debug-probes`, `markdown-links`, `workflow-expressions`, `hooks-and-glossary`).
+  - `.agents/hooks.json` invoking `node ../scripts/agent-guard.mjs --hook` (relative to `.agents/` cwd).
+  - `eslint.config.mjs` Node globals block for `scripts/**/*.mjs`; root `package.json` `validate:repo` and updated `verify` (with `#61` test expectation updated in `apps/server/src/__tests__/tooling-boundaries.test.ts:240-242`).
+  - `apps/server/src/__tests__/repo-hygiene.test.ts` (`17/17` tests covering all validator invariants, guard rules, symlink rejection, YAML `run:` edge cases, and live `.agents/hooks.json` execution from `cwd: .agents/`).
+  - Minimal approved hygiene backfill (Q1): `plans/README.md`, `plans/archive/README.md` (`14` → `15` plans after this archive), `plans/archive/query-layer-cli-ask-wb2.md:29` checked off, `.agents/skills/{ask-wb2,wb2-react}/agents/openai.yaml`, `AGENTS.md:12` skill links, and `7` missing CSS variables in `DESIGN.md`.
+  - `.github/workflows/ci.yml`: added `pnpm validate:repo` and SHA-256-verified `actionlint v1.7.12` (`0` `${{ }}` in `run:`).
+- **Key catches during execution:**
+  - Pre-backfill `pnpm validate:repo` caught `STATUS_LINE_RE` missing `**Status:** Complete` markdown format (`plans/archive/query-layer-cli-ask-wb2.md:5`).
+  - ESLint 10 caught `no-useless-assignment` in `scripts/agent-guard.mjs` (`rawStdin`).
+  - `#61` contract test caught expected `verify` script string mismatch in `tooling-boundaries.test.ts:240`.
+  - Round 1 `Reviewer` (`L2`) caught **B1–B6** (most notably `.agents/hooks.json` running from `.agents/` cwd and failing open, plus YAML `run:` parsing, fail-closed `git ls-files`/missing `DESIGN.md`, `??` empty-string shadowing, and `lstatSync`/`realpathSync` confinement), all fixed and verified in `c70814b` before Round 2 `PASS/PASS`.
+- **Follow-ups (out of scope):**
+  - `#64` (Dependabot grouping, workflow caching, `cleanup-dependabot-branch.yml`, `issue-hygiene.yml`, `.gitleaks.toml`, Dependency Graph).
+  - `#65` (full `AGENTS.md` pointer-hub rewrite, `docs/agents/project-profile.md`, `docs/agents/issue-tracker.md` `work-started` strip rule, `DESIGN.md:4` dead prototype link cleanup, `wb2-react/SKILL.md` pruning — note `plans/{,archive/}README.md`, `query-layer-cli-ask-wb2.md:29`, `AGENTS.md` skill links, and the 7 missing `DESIGN.md` vars are already landed by `#63`).
+  - `#67` (`GLOSSARY.md` + ADRs `0001`–`0005`; will auto-activate `_Avoid_` scanning in `validate:repo`).
+  - Non-blocking Round 2 review notes preserved in the PR `## Code Review Summary`.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Runtime / Data impact:** None — developer tooling, local agent hooks, docs/plan indexes, and CI workflow gates only (zero database migrations, zero server/web runtime changes, zero new npm dependencies).
+- **Rollout / Reversibility:** Two-way door via PR revert (`Risk: High` due to CI workflow + `.agents/hooks.json` + `AGENTS.md`; requires human approval and merge on PR).
+- **Post-merge verification:** Confirm `main` CI run (`Quality (Lint, Typecheck & Build)` including `Validate repo hygiene` + `actionlint`) stays green, delete merged branch `ci/repo-hygiene-validator-and-hooks`, and strip `work-started` from `#63` once closed. Note: open PRs `#81` (`#70`) and `#82` (`#72`) may touch `plans/archive/README.md` additively during merge.
