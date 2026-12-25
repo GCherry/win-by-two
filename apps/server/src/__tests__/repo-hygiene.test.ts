@@ -998,6 +998,69 @@ describe('CI, Dependabot policy, and workflow hygiene (#64)', () => {
       ].join('\n'),
     });
     expect(getCheck(validateRepo(validQuotedGroup), 'dependabot-config').status).toBe('pass');
+
+    const inlineGroupFlow = createCleanFixture();
+    writeFiles(inlineGroupFlow, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '    groups:',
+        '      major-dependencies: { patterns: ["lodash"], update-types: ["patch"] }',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    const inlineGroupCheck = getCheck(validateRepo(inlineGroupFlow), 'dependabot-config');
+    expect(inlineGroupCheck.status).toBe('fail');
+    expect(inlineGroupCheck.errors.join('\n')).toContain('inline group value');
+
+    const emptyGroup = createCleanFixture();
+    writeFiles(emptyGroup, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '    groups:',
+        '      empty-group:',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    expect(getCheck(validateRepo(emptyGroup), 'dependabot-config').status).toBe('fail');
+
+    const inlineGroupsAndCooldown = createCleanFixture();
+    writeFiles(inlineGroupsAndCooldown, {
+      '.github/dependabot.yml': [
+        'version: 2',
+        'updates:',
+        '  - package-ecosystem: "npm"',
+        '    directory: "/"',
+        '    cooldown: { default-days: 7 }',
+        '    groups: { major-dependencies: { patterns: ["*"], update-types: ["major"] } }',
+        '  - package-ecosystem: "github-actions"',
+        '    directory: "/"',
+        '    cooldown:',
+        '      default-days: 7',
+        '',
+      ].join('\n'),
+    });
+    const inlineSectionsCheck = getCheck(validateRepo(inlineGroupsAndCooldown), 'dependabot-config');
+    expect(inlineSectionsCheck.status).toBe('fail');
+    expect(inlineSectionsCheck.errors.join('\n')).toContain('inline cooldown value');
+    expect(inlineSectionsCheck.errors.join('\n')).toContain('inline groups value');
   });
 
   it('supports --only <check-id> and fails closed on missing or unknown IDs', () => {

@@ -986,6 +986,12 @@ function parseDependabotYaml(text) {
           parseErrors.push(`line ${lineNo}: empty group name in groups:`);
           continue;
         }
+        if (rawVal) {
+          parseErrors.push(
+            `line ${lineNo}: inline group value for "${key}" is unsupported; use block mapping fields`,
+          );
+          continue;
+        }
         groupIndent = indent;
         groupFieldIndent = -1;
         currentGroup = ensureGroup(key);
@@ -1034,14 +1040,28 @@ function parseDependabotYaml(text) {
     } else if (key === 'directory') {
       currentEntry.directory = unquoteYamlScalar(rawVal);
     } else if (key === 'cooldown') {
-      currentEntry.cooldown = {};
-      activeSection = 'cooldown';
-      sectionIndent = indent;
+      if (rawVal) {
+        parseErrors.push(
+          `line ${lineNo}: inline cooldown value is unsupported; use block mapping fields`,
+        );
+        activeSection = null;
+      } else {
+        currentEntry.cooldown = {};
+        activeSection = 'cooldown';
+        sectionIndent = indent;
+      }
     } else if (key === 'groups') {
-      activeSection = 'groups';
-      sectionIndent = indent;
-      currentGroup = null;
-      activeGroupListKey = null;
+      if (rawVal) {
+        parseErrors.push(
+          `line ${lineNo}: inline groups value is unsupported; use block mapping fields`,
+        );
+        activeSection = null;
+      } else {
+        activeSection = 'groups';
+        sectionIndent = indent;
+        currentGroup = null;
+        activeGroupListKey = null;
+      }
     }
   }
 
@@ -1125,7 +1145,12 @@ export function checkDependabotConfig(rootDir) {
       }
 
       const hasCatchAllMajor = groups.some(
-        (g) => !g.hasDependencyType && groupCoversAllPatterns(g) && groupCoversMajorVersionUpdates(g),
+        (g) =>
+          !g.hasDependencyType &&
+          Array.isArray(g.patterns) &&
+          g.patterns.includes('*') &&
+          !(Array.isArray(g.excludePatterns) && g.excludePatterns.length > 0) &&
+          groupCoversMajorVersionUpdates(g),
       );
       const hasProdMajor = groups.some(
         (g) =>
