@@ -8,14 +8,14 @@ Synced Fitbod **Workouts** (`workouts`) and Google Health **Activities** (`activ
 
 Automatic match windows are defined in `packages/core/src/domain/index.ts` and evaluated in [`apps/server/src/dedup/engine.ts`](../../apps/server/src/dedup/engine.ts). A cross-source overlap matches a Fitbod **Workout** and a Google Health **Activity** when start times differ by at most 15 minutes (`DEDUP_CROSS_SOURCE_START_WINDOW_MS`) and both durations are finite, non-negative, and within 20% of the longer duration (`DEDUP_CROSS_SOURCE_DURATION_TOLERANCE`). In-source cardio matches two zero-volume Fitbod **Workouts** (`totalVolumeKg === 0`) starting within 5 minutes (`DEDUP_IN_SOURCE_CARDIO_START_WINDOW_MS`).
 
-Persistent **Deduplication Overrides** (`dedup_overrides`, keyed by canonical pair hash `buildDedupOverrideId`) support `keep-both`, `prefer-primary`, `prefer-fitbod`, and `prefer-google-health`. Overrides canonicalize by `updatedAt` descending and then UTF-16 `id` ascending. Candidate edges sort in a strict total order (explicit `prefer-*` overrides first by `updatedAt` descending, then `startDiffMs` ascending, then `cross-source-overlap` before `in-source-cardio`, then canonical UTF-16 pair IDs) before constrained Union-Find merges components. Before each merge, `canMergeComponents` rejects any union that would place a `keep-both` pair in the same component, enforcing must-not-link semantics transitively across chains of any length and keeping output invariant to SQLite row order.
+Persistent **Deduplication Overrides** (`dedup_overrides`, keyed by canonical pair hash `buildDedupOverrideId`) support `keep-both`, `prefer-primary`, `prefer-fitbod`, and `prefer-google-health`. Overrides canonicalize by `updatedAt` descending and then UTF-16 `id` ascending. Candidate edges sort in a strict total order (explicit `prefer-*` overrides first by `updatedAt` descending, then `startDiffMs` ascending, then `cross-source-overlap` before `in-source-cardio`, then sorted UTF-16 endpoint record IDs `aId` and `bId`) before constrained Union-Find merges components. Before each merge, `canMergeComponents` rejects any union that would place a `keep-both` pair in the same component, enforcing must-not-link semantics transitively across chains of any length and keeping output invariant to SQLite row order.
 
 Within each connected component, `compareDefaultPrimary` selects the default primary record by preferring a Fitbod **Workout** over a Google Health **Activity**, then longer finite duration, more sets, more muscle groups, larger `raw_json`, and locale-independent UTF-16 `id` order.
 
 ## Considered options
 
-- **Destructive merging during sync:** Rejected because dropping a row loses Fitbod set detail or Google Health calories, prevents undo, and breaks re-sync idempotency.
-- **Unconstrained Union-Find skipping only direct `keep-both` edges:** Rejected because a chain `A - C - B` bypassed a `keep-both(A, B)` override and made grouping depend on database row order (fixed in PR `#81`).
+- **Destructive merging during sync.** Rejected because dropping a row loses Fitbod set detail or Google Health calories, prevents undo, and breaks re-sync idempotency.
+- **Unconstrained Union-Find skipping only direct `keep-both` edges.** Rejected because a chain `A - C - B` bypassed a `keep-both(A, B)` override and made grouping depend on database row order (fixed in PR `#81`).
 
 ## Consequences
 

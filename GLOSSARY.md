@@ -29,7 +29,7 @@ _Avoid_: chat session, Q&A session, chat thread
 ### Sync, deduplication, and authentication
 
 **Sync Source**:
-An external fitness or health provider connected to Win By Two (`fitbod` or `google-health`) with its own credentials, sync cursor, and freshness state.
+An external fitness or health provider connected to Win By Two (Fitbod or Google Health) with its own credentials, sync cursor, and freshness state.
 _Avoid_: data connector, upstream feed
 
 **Deduplication Override**:
