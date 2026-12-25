@@ -42,6 +42,44 @@ describe('Fitbod OAuth 2.1 + PKCE S256 + RFC 8707 + CIMD (unit)', () => {
     ).toBe('http://127.0.0.1:9999/token');
   });
 
+  it('allows bracketed IPv6 loopback and preserves fail-closed checks when local endpoints are opted in', () => {
+    expect(assertSafeOAuthEndpoint('http://[::1]:9999/token', 'token', true)).toBe(
+      'http://[::1]:9999/token',
+    );
+    expect(assertSafeOAuthEndpoint('http://[0:0:0:0:0:0:0:1]:9999/token', 'token', true)).toBe(
+      'http://[::1]:9999/token',
+    );
+    expect(assertSafeOAuthEndpoint('http://LOCALHOST:9999/token', 'token', true)).toBe(
+      'http://localhost:9999/token',
+    );
+
+    expect(() => assertSafeOAuthEndpoint('http://[::1]:9999/token', 'token')).toThrow(/HTTPS/);
+    expect(() => assertSafeOAuthEndpoint('http://[::1]:9999/token', 'token', false)).toThrow(
+      /HTTPS/,
+    );
+    expect(() =>
+      assertSafeOAuthEndpoint('http://user:pass@[::1]:9999/token', 'token', true),
+    ).toThrow(/credentials/);
+    expect(() => assertSafeOAuthEndpoint('ftp://[::1]:9999/token', 'token', true)).toThrow(
+      /HTTPS/,
+    );
+    expect(() => assertSafeOAuthEndpoint('http://[::2]:9999/token', 'token', true)).toThrow(
+      /HTTPS/,
+    );
+    expect(() => assertSafeOAuthEndpoint('http://[::]:9999/token', 'token', true)).toThrow(
+      /HTTPS/,
+    );
+    expect(() =>
+      assertSafeOAuthEndpoint('http://[::ffff:127.0.0.1]:9999/token', 'token', true),
+    ).toThrow(/HTTPS/);
+    expect(() =>
+      assertSafeOAuthEndpoint('http://169.254.169.254/latest', 'token', true),
+    ).toThrow(/HTTPS/);
+    expect(() =>
+      assertSafeOAuthEndpoint('http://evil.example.com/oauth/token', 'token', true),
+    ).toThrow(/HTTPS/);
+  });
+
   it('discovers RFC 9728 / RFC 8414 metadata and builds PKCE S256 + RFC 8707 + CIMD auth URL', async () => {
     const config = loadFitbodOAuthConfig();
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

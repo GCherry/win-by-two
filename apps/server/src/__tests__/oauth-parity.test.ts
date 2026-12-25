@@ -11,6 +11,7 @@ import { disconnectFitbod } from '../fitbod/oauth.js';
 import { syncFitbod } from '../fitbod/sync.js';
 import { loadGoogleOAuthConfig } from '../google/config.js';
 import { mapSyncErrorCodeToHttpStatus } from '../shared/http-errors.js';
+import { assertSafeOAuthEndpoint } from '../shared/oauth-common.js';
 
 const handles: Wb2DbHandle[] = [];
 const tempDirs: string[] = [];
@@ -350,6 +351,48 @@ describe('OAuth, sync, config, and POSIX DB parity contracts', () => {
       },
     });
     expect(localAllowed?.tokenUri).toBe('http://127.0.0.1:9999/token');
+
+    expect(assertSafeOAuthEndpoint('http://[::1]:9999/token', 'token', true)).toBe(
+      'http://[::1]:9999/token',
+    );
+    expect(() => assertSafeOAuthEndpoint('http://[::1]:9999/token', 'token')).toThrow(/HTTPS/);
+    expect(() => assertSafeOAuthEndpoint('http://[::2]:9999/token', 'token', true)).toThrow(
+      /HTTPS/,
+    );
+
+    const ipv6LocalAllowed = loadGoogleOAuthConfig({
+      env: {},
+      explicitConfig: {
+        clientId: 'id',
+        clientSecret: 'sec',
+        tokenUri: 'http://[::1]:9999/token',
+        allowInsecureLocalEndpoints: true,
+      },
+    });
+    expect(ipv6LocalAllowed?.tokenUri).toBe('http://[::1]:9999/token');
+
+    expect(() =>
+      loadGoogleOAuthConfig({
+        env: {},
+        explicitConfig: {
+          clientId: 'id',
+          clientSecret: 'sec',
+          tokenUri: 'http://[::1]:9999/token',
+        },
+      }),
+    ).toThrow(/HTTPS/);
+
+    expect(() =>
+      loadGoogleOAuthConfig({
+        env: {},
+        explicitConfig: {
+          clientId: 'id',
+          clientSecret: 'sec',
+          tokenUri: 'http://[::2]:9999/token',
+          allowInsecureLocalEndpoints: true,
+        },
+      }),
+    ).toThrow(/HTTPS/);
   });
 
   it('contains zero ../google/ imports inside apps/server/src/fitbod/', () => {
