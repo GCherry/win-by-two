@@ -126,15 +126,19 @@ pnpm wb2 sync --source fitbod --only-stale
 GitHub Actions workflows live in `.github/workflows/` and run on Node.js `22` with `pnpm` (`--frozen-lockfile`):
 
 - **CI (`.github/workflows/ci.yml`):** Runs on pull requests and pushes to `main`.
-  - `Quality (Lint, Typecheck & Build)` — `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm validate:repo`, and `actionlint` workflow linting
-  - `Unit & Integration Tests` — `pnpm test` (Vitest across `@wb2/core`, `@wb2/server`, `@wb2/web`)
-  - `E2E Tests (Playwright)` — `pnpm test:e2e` against the local dev server in headless Chromium (uploads Playwright reports/traces on failure)
+  - `Detect Changed Paths` — classifies PR diffs (including `previous_filename` on renames); docs-only PRs (`docs/**`, `plans/**`, `.agents/skills/**`, `*.md`) skip install-heavy jobs (`quality`, `test`, `e2e`)
+  - `Repo Hygiene & Workflow Lint` — standalone check (`node scripts/validate-repo.mjs` + SHA-verified `actionlint 1.7.12`) running on all PRs and pushes without `pnpm install`
+  - `Quality (Lint, Typecheck & Build)` — `pnpm lint`, `pnpm typecheck`, and `pnpm build` (skipped on docs-only PRs)
+  - `Unit & Integration Tests` — `pnpm test` (Vitest across `@wb2/core`, `@wb2/server`, `@wb2/web`; skipped on docs-only PRs)
+  - `E2E Tests (Playwright)` — `pnpm test:e2e` against the local dev server in headless Chromium with `~/.cache/ms-playwright` cached by OS and `@playwright/test` version (`install-deps chromium` on cache hits; skipped on docs-only PRs; uploads reports/traces on failure)
 - **Security (`.github/workflows/security.yml`):** Runs on pull requests, pushes to `main`, and every Monday at `08:00 UTC`.
+  - `Detect Changed Paths` — skips `audit`, `dependency-review`, and `codeql` on docs-only PRs while keeping secret scanning active
   - `Dependency Audit` — `pnpm audit --prod --audit-level=high` (blocking) plus full workspace advisory summary
-  - `PR Dependency Review` — `actions/dependency-review-action` (`fail-on-severity: high`) on pull requests (automatically enforced once **Dependency graph** is enabled in GitHub **Settings → Code security and analysis**)
-  - `CodeQL SAST (JavaScript / TypeScript)` — static security analysis (`security-extended`)
-  - `Secret Scan (Gitleaks)` — full-history secret detection to guard `.env`, `client_secret.json`, OAuth tokens, and personal health exports
-- **Dependabot (`.github/dependabot.yml`):** Weekly grouped updates for workspace `npm` packages and `github-actions`.
+  - `PR Dependency Review` — fail-closed `actions/dependency-review-action` (`fail-on-severity: high`) on non-docs pull requests (requires GitHub **Dependency graph** enabled)
+  - `CodeQL SAST (JavaScript / TypeScript)` — static security analysis (`security-extended`; skipped on docs-only PRs)
+  - `Secret Scan (Gitleaks)` — full-history secret detection using `.gitleaks.toml` (extends default rules with WB2 guards for `client_secret*.json` and `.env` secrets; runs on all PRs and pushes)
+- **Dependabot (`.github/dependabot.yml`):** Weekly grouped updates for workspace `npm` packages (separate `production-dependencies`, `development-dependencies`, and `major-dependencies` groups; `open-pull-requests-limit: 5`; `cooldown: 7d` default / `14d` major) and `github-actions` (`cooldown: 7d`). Enforced by `pnpm validate:dependabot` and `pnpm validate:repo`.
+- **Automated Hygiene (`.github/workflows/cleanup-dependabot-branch.yml` & `.github/workflows/issue-hygiene.yml`):** Automatically deletes closed unmerged `dependabot/*` branches and strips `work-started` from closed issues.
 - **Release (`.github/workflows/release.yml`):** On `v*` tags (or manual `workflow_dispatch`), re-runs full verification, packages compiled `@wb2/core`, `@wb2/server`, and `@wb2/web` bundles into `wb2-<version>.tar.gz` with a `.sha256` checksum, and publishes a GitHub Release on tags.
 
 ### Run CI Checks Locally
@@ -142,24 +146,26 @@ GitHub Actions workflows live in `.github/workflows/` and run on Node.js `22` wi
 ```bash
 pnpm install --frozen-lockfile
 pnpm verify
+pnpm validate:dependabot
 pnpm audit --prod --audit-level=high
 pnpm test:e2e
 ```
 
-`pnpm verify` runs `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo`.
+`pnpm verify` runs `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm validate:repo` (which includes the `dependabot-config` policy check).
 Run opt-in live Fitbod and Google Health smoke tests locally with `pnpm test:live` (requires connected local OAuth tokens in SQLite).
 
 ### Recommended `main` Branch Protection Checks
 
-Configure branch protection or a ruleset on `main` requiring pull requests and these status checks before merge:
+Configure branch protection or a ruleset on `main` requiring pull requests and these status checks before merge (note that path-gated jobs skip cleanly on docs-only PRs, so only mark ungated checks as always-required unless configuring merge-group/conditional rules):
 
+- `Repo Hygiene & Workflow Lint`
+- `Secret Scan (Gitleaks)`
 - `Quality (Lint, Typecheck & Build)`
 - `Unit & Integration Tests`
 - `E2E Tests (Playwright)`
 - `Dependency Audit`
 - `PR Dependency Review`
 - `CodeQL SAST (JavaScript / TypeScript)`
-- `Secret Scan (Gitleaks)`
 
 ## Documentation
 

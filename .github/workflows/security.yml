@@ -17,8 +17,56 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+      - name: Classify pull request changes
+        id: filter
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          CHANGED_FILES_COUNT: ${{ github.event.pull_request.changed_files || 0 }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ] || [ -z "$PR_NUMBER" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$CHANGED_FILES_COUNT" =~ ^[0-9]+$ ]] || [ "$CHANGED_FILES_COUNT" -le 0 ] || [ "$CHANGED_FILES_COUNT" -gt 3000 ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          FILES="$(gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+          if [ -z "$FILES" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          DOCS_ONLY="true"
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              docs/* | plans/* | .agents/skills/* | *.md) ;;
+              *)
+                DOCS_ONLY="false"
+                break
+                ;;
+            esac
+          done <<< "$FILES"
+          echo "docs_only=${DOCS_ONLY}" >> "$GITHUB_OUTPUT"
+
   audit:
     name: Dependency Audit
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -52,41 +100,23 @@ jobs:
 
   dependency-review:
     name: PR Dependency Review
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Check Dependency Graph availability
-        id: dep_graph
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/dependency-graph/sbom")
-          if [ "$STATUS" = "200" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          elif [ "$STATUS" = "403" ] || [ "$STATUS" = "404" ]; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::GitHub Dependency Graph is not enabled on ${GITHUB_REPOSITORY}. Enable it at https://github.com/${GITHUB_REPOSITORY}/settings/security_analysis to enforce PR Dependency Review."
-            echo "Dependency Graph is not yet enabled on \`${GITHUB_REPOSITORY}\`. Enable it in [Code security and analysis](https://github.com/${GITHUB_REPOSITORY}/settings/security_analysis) to enforce blocking PR Dependency Review." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::error::Unexpected HTTP ${STATUS} checking Dependency Graph availability."
-            exit 1
-          fi
-
       - name: Review dependency changes
-        if: steps.dep_graph.outputs.enabled == 'true'
         uses: actions/dependency-review-action@v5
         with:
           fail-on-severity: high
 
   codeql:
     name: CodeQL SAST (JavaScript / TypeScript)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
