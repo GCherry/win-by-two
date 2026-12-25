@@ -17,7 +17,7 @@ In [`apps/server/src/google/errors.ts`](../../apps/server/src/google/errors.ts),
 
 ## Consequences
 
-- Future Google Drive or Sheets export (`#22`, with re-auth design tracked in `#47`) must manage a separate OAuth consent flow and a dedicated **Sync Source** token entry (`google-drive`) alongside `google-health`.
+- Future Google Drive or Sheets export (`#22`, boundary shipped in `#47`) uses a separate OAuth consent flow and stores its token under `OAuthTokenSource` (`'google-drive'`) in `oauth_tokens` / `oauth_refresh_locks` rather than extending `DataSourceId` (**Sync Source**) or writing to `sync_state`.
 - Offline `.xlsx` export stays unaffected because it reads local SQLite data without Google OAuth.
 
 See [google-health-api.md](../integrations/google-health-api.md) for the full scope list and endpoint rules.

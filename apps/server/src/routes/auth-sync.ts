@@ -14,6 +14,7 @@ import {
   buildGoogleAuthUrl,
   disconnectGoogleHealth,
   exchangeGoogleAuthCode,
+  revokePoisonedGoogleHealthTokenIfNeeded,
 } from '../google/oauth.js';
 import { syncGoogleHealth } from '../google/sync.js';
 import { mapSyncErrorCodeToHttpStatus, readOptionalJsonObject } from '../shared/http-errors.js';
@@ -40,7 +41,7 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
     });
   });
 
-  app.get('/auth/google/start', (c) => {
+  app.get('/auth/google/start', async (c) => {
     const googleConfig = resolveGoogleConfig();
     if (!googleConfig) {
       return c.json(
@@ -50,6 +51,23 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
         },
         503,
       );
+    }
+
+    // Refuse automatic revocation on cross-site, embedded, or non-navigation fetches (CSRF DoS defense).
+    const secFetchSite = c.req.header('sec-fetch-site')?.trim().toLowerCase();
+    const secFetchMode = c.req.header('sec-fetch-mode')?.trim().toLowerCase();
+    const secFetchDest = c.req.header('sec-fetch-dest')?.trim().toLowerCase();
+    const isEmbeddedDest =
+      secFetchDest === 'iframe' || secFetchDest === 'object' || secFetchDest === 'embed';
+    if (
+      secFetchSite !== 'cross-site' &&
+      !isEmbeddedDest &&
+      (secFetchMode === undefined || secFetchMode === 'navigate')
+    ) {
+      await revokePoisonedGoogleHealthTokenIfNeeded(dbHandle.db, googleConfig, {
+        fetchFn: options?.fetchFn,
+        now: getNow,
+      });
     }
 
     const returnPath = c.req.query('returnTo');
@@ -234,6 +252,33 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
           oauth: 'fitbod',
           status: 'error',
           reason: 'invalid_state',
+        }),
+        302,
+      );
+    }
+
+    // RFC 9207 §2.4: reject duplicate, mismatched, or missing required issuer before exchanging the code.
+    const issValues = c.req.queries('iss') ?? [];
+    const callbackIss = issValues[0];
+    if (
+      pending.expectedIssuer !== undefined &&
+      (issValues.length > 1 ||
+        (pending.requireIssuerParam && !callbackIss) ||
+        (callbackIss !== undefined && callbackIss !== pending.expectedIssuer))
+    ) {
+      const nowIso = getNow().toISOString();
+      recordSyncState(dbHandle.db, 'fitbod', {
+        status: 'needs-reconnect',
+        lastAttemptAt: nowIso,
+        lastErrorCode: 'auth_revoked',
+        lastErrorMessage: 'Fitbod OAuth issuer mismatch — Reconnect required',
+        updatedAt: nowIso,
+      });
+      return c.redirect(
+        buildWebRedirectUrl(fitbodConfig.webAppUrl, pending.returnPath, {
+          oauth: 'fitbod',
+          status: 'error',
+          reason: 'invalid_issuer',
         }),
         302,
       );

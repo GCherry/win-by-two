@@ -6,9 +6,20 @@ import type { HealthResponse } from '@wb2/core/types';
 import { createApp } from '../app.js';
 import { createDb, type Wb2DbHandle } from '../db/client.js';
 import { getOAuthToken, upsertOAuthToken } from '../db/oauth.js';
-import { dailyHealthMetrics } from '../db/schema.js';
-import { GOOGLE_HEALTH_SCOPES, loadGoogleOAuthConfig } from '../google/config.js';
-import { getValidGoogleAccessToken } from '../google/oauth.js';
+import { dailyHealthMetrics, syncState } from '../db/schema.js';
+import {
+  GOOGLE_DRIVE_SCOPES,
+  GOOGLE_HEALTH_SCOPES,
+  loadGoogleOAuthConfig,
+} from '../google/config.js';
+import {
+  buildGoogleAuthUrl,
+  disconnectGoogleToken,
+  exchangeGoogleAuthCode,
+  getValidGoogleAccessToken,
+} from '../google/oauth.js';
+import { PendingOAuthStateStore } from '../shared/oauth-common.js';
+import { recordSyncState } from '../shared/sync-state.js';
 
 const TEST_CONFIG = {
   clientId: 'test-client-id.apps.googleusercontent.com',
@@ -310,5 +321,219 @@ describe('Google OAuth config, loopback flow, refresh, expiry, and disconnect', 
     const cachedRows = dbHandle.db.select().from(dailyHealthMetrics).all();
     expect(cachedRows).toHaveLength(1);
     expect(cachedRows[0]?.steps).toBe(9420);
+  });
+
+  it('parameterizes Google OAuth helpers for google-drive without polluting sync_state or /api/health', async () => {
+    const dbHandle = makeDb();
+    const fixedNow = new Date('2026-12-15T12:00:00.000Z');
+    const fullConfig = loadGoogleOAuthConfig({ explicitConfig: TEST_CONFIG })!;
+    const stateStore = new PendingOAuthStateStore();
+
+    upsertOAuthToken(dbHandle.db, {
+      source: 'google-health',
+      accessToken: 'ya29.health',
+      refreshToken: '1//health-refresh',
+      scope: GOOGLE_HEALTH_SCOPES.join(' '),
+      expiresAt: '2026-12-15T13:00:00.000Z',
+    });
+
+    const { url, state } = buildGoogleAuthUrl(fullConfig, stateStore, {
+      scopes: GOOGLE_DRIVE_SCOPES,
+      redirectUri: 'http://127.0.0.1:8765/auth/google-drive/callback',
+      returnPath: '/export',
+      nowMs: fixedNow.getTime(),
+    });
+    const authUrl = new URL(url);
+    expect(authUrl.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/drive.file');
+    expect(authUrl.searchParams.get('include_granted_scopes')).toBeNull();
+    expect(authUrl.searchParams.get('redirect_uri')).toBe(
+      'http://127.0.0.1:8765/auth/google-drive/callback',
+    );
+
+    const pending = stateStore.consume(state, fixedNow.getTime())!;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const target = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (target.includes('oauth2.googleapis.com/token')) {
+        return new Response(
+          JSON.stringify({
+            access_token: 'ya29.drive-initial',
+            refresh_token: '1//drive-refresh',
+            expires_in: 3599,
+            scope: 'https://www.googleapis.com/auth/drive.file',
+            token_type: 'Bearer',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('', { status: 200 });
+    });
+
+    await exchangeGoogleAuthCode(
+      dbHandle.db,
+      fullConfig,
+      { code: 'drive-code', pending },
+      {
+        source: 'google-drive',
+        scopes: GOOGLE_DRIVE_SCOPES,
+        fetchFn: fetchMock as typeof fetch,
+        now: () => fixedNow,
+      },
+    );
+
+    expect(getOAuthToken(dbHandle.db, 'google-drive')?.accessToken).toBe('ya29.drive-initial');
+    expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.health');
+    expect(dbHandle.db.select().from(syncState).all()).toHaveLength(0);
+
+    const validDriveToken = await getValidGoogleAccessToken(dbHandle.db, fullConfig, {
+      source: 'google-drive',
+      fetchFn: fetchMock as typeof fetch,
+      now: () => fixedNow,
+    });
+    expect(validDriveToken).toBe('ya29.drive-initial');
+
+    const app = createApp({ dbHandle, googleOAuthConfig: TEST_CONFIG, now: () => fixedNow });
+    const health = (await (await app.request('/api/health')).json()) as HealthResponse;
+    expect(health.sources.map((s) => s.source)).toEqual(['fitbod', 'google-health']);
+
+    await disconnectGoogleToken(dbHandle.db, fullConfig, {
+      source: 'google-drive',
+      fetchFn: fetchMock as typeof fetch,
+      now: () => fixedNow,
+    });
+    expect(getOAuthToken(dbHandle.db, 'google-drive')).toBeNull();
+    expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.health');
+    expect(dbHandle.db.select().from(syncState).all()).toHaveLength(0);
+  });
+
+  it('sets google-health sync_state to syncing immediately on exchange before background auto-sync finishes', async () => {
+    const dbHandle = makeDb();
+    const fixedNow = new Date('2026-12-15T12:00:00.000Z');
+    const fullConfig = loadGoogleOAuthConfig({ explicitConfig: TEST_CONFIG })!;
+    const stateStore = new PendingOAuthStateStore();
+    const { state } = buildGoogleAuthUrl(fullConfig, stateStore, { nowMs: fixedNow.getTime() });
+    const pending = stateStore.consume(state, fixedNow.getTime())!;
+
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'ya29.syncing-test',
+          refresh_token: '1//syncing-refresh',
+          expires_in: 3599,
+          token_type: 'Bearer',
+        }),
+        { status: 200 },
+      ),
+    );
+
+    await exchangeGoogleAuthCode(
+      dbHandle.db,
+      fullConfig,
+      { code: 'code-syncing', pending },
+      { fetchFn: fetchMock as typeof fetch, now: () => fixedNow },
+    );
+
+    const rows = dbHandle.db.select().from(syncState).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.source).toBe('google-health');
+    expect(rows[0]?.status).toBe('syncing');
+  });
+
+  it('auto-revokes poisoned DISALLOWED_OAUTH_SCOPES tokens on same-site navigate /auth/google/start only', async () => {
+    const dbHandle = makeDb();
+    const fixedNow = new Date('2026-12-15T12:00:00.000Z');
+    const revokeSpy = vi.fn(async () => new Response('', { status: 200 }));
+    const app = createApp({
+      dbHandle,
+      googleOAuthConfig: TEST_CONFIG,
+      fetchFn: revokeSpy as typeof fetch,
+      now: () => fixedNow,
+    });
+
+    const seedPoisoned = () => {
+      upsertOAuthToken(dbHandle.db, {
+        source: 'google-health',
+        accessToken: 'ya29.bad',
+        refreshToken: '1//poisoned-refresh',
+      });
+      recordSyncState(dbHandle.db, 'google-health', {
+        status: 'needs-reconnect',
+        lastErrorCode: 'auth_revoked',
+        lastErrorMessage:
+          'Disallowed OAuth scope (403/DISALLOWED_OAUTH_SCOPES) — Disconnect & Reconnect required',
+        updatedAt: fixedNow.toISOString(),
+      });
+    };
+
+    // 1. Cross-site request must NOT revoke
+    seedPoisoned();
+    const crossSiteRes = await app.request('/auth/google/start', {
+      headers: { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate' },
+    });
+    expect(crossSiteRes.status).toBe(302);
+    expect(revokeSpy).not.toHaveBeenCalled();
+    expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.bad');
+
+    // 2. Non-navigate or embedded iframe request must NOT revoke
+    const nonNavRes = await app.request('/auth/google/start', {
+      headers: { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'no-cors' },
+    });
+    expect(nonNavRes.status).toBe(302);
+    expect(revokeSpy).not.toHaveBeenCalled();
+    expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.bad');
+
+    const iframeRes = await app.request('/auth/google/start', {
+      headers: {
+        'Sec-Fetch-Site': 'same-origin',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'iframe',
+      },
+    });
+    expect(iframeRes.status).toBe(302);
+    expect(revokeSpy).not.toHaveBeenCalled();
+    expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.bad');
+
+    // 3. Same-origin navigate with DISALLOWED_OAUTH_SCOPES auto-revokes (with bounded timeout signal) and deletes token
+    const navRes = await app.request('/auth/google/start', {
+      headers: { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'navigate' },
+    });
+    expect(navRes.status).toBe(302);
+    expect(revokeSpy).toHaveBeenCalledTimes(1);
+    const revokeInit = (revokeSpy.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(revokeInit?.signal).toBeInstanceOf(AbortSignal);
+    expect(getOAuthToken(dbHandle.db, 'google-health')).toBeNull();
+
+    // 4. Healthy state ignores ?reset=1 (no unauthenticated revocation)
+    revokeSpy.mockClear();
+    upsertOAuthToken(dbHandle.db, {
+      source: 'google-health',
+      accessToken: 'ya29.healthy',
+      refreshToken: '1//healthy-refresh',
+    });
+    recordSyncState(dbHandle.db, 'google-health', {
+      status: 'connected',
+      lastErrorCode: null,
+      lastErrorMessage: null,
+      updatedAt: fixedNow.toISOString(),
+    });
+    const resetRes = await app.request('/auth/google/start?reset=1', {
+      headers: { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'navigate' },
+    });
+    expect(resetRes.status).toBe(302);
+    expect(revokeSpy).not.toHaveBeenCalled();
+    expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.healthy');
+
+    // 5. 401/invalid_grant does NOT auto-revoke
+    recordSyncState(dbHandle.db, 'google-health', {
+      status: 'needs-reconnect',
+      lastErrorCode: 'auth_revoked',
+      lastErrorMessage: 'Auth revoked (401/invalid_grant) — Reconnect required',
+      updatedAt: fixedNow.toISOString(),
+    });
+    const invalidGrantRes = await app.request('/auth/google/start', {
+      headers: { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'navigate' },
+    });
+    expect(invalidGrantRes.status).toBe(302);
+    expect(revokeSpy).not.toHaveBeenCalled();
+    expect(getOAuthToken(dbHandle.db, 'google-health')?.accessToken).toBe('ya29.healthy');
   });
 });

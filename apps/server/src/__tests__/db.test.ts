@@ -182,6 +182,56 @@ describe('Atomic OAuth token storage', () => {
     }
   });
 
+  it('stores and locks google-drive tokens independently from fitbod and google-health', async () => {
+    const handle = createDb(makeTempDbPath());
+    try {
+      upsertOAuthToken(handle.db, {
+        source: 'google-health',
+        accessToken: 'health-acc',
+        refreshToken: 'health-ref',
+      });
+      upsertOAuthToken(handle.db, {
+        source: 'google-drive',
+        accessToken: 'drive-acc',
+        refreshToken: 'drive-ref',
+        scope: 'https://www.googleapis.com/auth/drive.file',
+      });
+
+      expect(getOAuthToken(handle.db, 'google-health')?.accessToken).toBe('health-acc');
+      expect(getOAuthToken(handle.db, 'google-drive')?.accessToken).toBe('drive-acc');
+
+      const order: string[] = [];
+      await Promise.all([
+        withTokenRefreshLock(
+          handle.db,
+          'google-drive',
+          async () => {
+            order.push('drive-start-1');
+            await new Promise((r) => setTimeout(r, 15));
+            order.push('drive-end-1');
+          },
+          { now: () => new Date(BASE_NOW_MS) },
+        ),
+        withTokenRefreshLock(
+          handle.db,
+          'google-drive',
+          async () => {
+            order.push('drive-start-2');
+            order.push('drive-end-2');
+          },
+          { now: () => new Date(BASE_NOW_MS) },
+        ),
+      ]);
+      expect(order).toEqual(['drive-start-1', 'drive-end-1', 'drive-start-2', 'drive-end-2']);
+
+      deleteOAuthToken(handle.db, 'google-drive');
+      expect(getOAuthToken(handle.db, 'google-drive')).toBeNull();
+      expect(getOAuthToken(handle.db, 'google-health')?.accessToken).toBe('health-acc');
+    } finally {
+      handle.close();
+    }
+  });
+
   it('rejects non-positive or non-finite lock options fail-closed', async () => {
     const handle = createDb(makeTempDbPath());
     try {

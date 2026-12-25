@@ -298,7 +298,7 @@ describe('SettingsView', () => {
 
     expect(await screen.findByRole('link', { name: /Connect Google Health/i })).toHaveAttribute(
       'href',
-      '/auth/google/start?returnTo=/',
+      '/auth/google/start?returnTo=%2F%3Fnav%3Dsettings',
     );
   });
 
@@ -413,7 +413,7 @@ describe('SettingsView', () => {
 
     expect(await screen.findByRole('link', { name: /Connect Fitbod MCP/i })).toHaveAttribute(
       'href',
-      '/auth/fitbod/start?returnTo=/',
+      '/auth/fitbod/start?returnTo=%2F%3Fnav%3Dsettings',
     );
   });
 

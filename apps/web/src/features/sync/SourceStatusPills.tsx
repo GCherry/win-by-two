@@ -2,11 +2,13 @@ import {
   formatSyncFreshness,
   getRefreshTokenRemainingHours,
 } from '@wb2/core/domain';
-import type { SyncSourceStatus } from '@wb2/core/types';
+import type { NavDestination, SyncSourceStatus } from '@wb2/core/types';
 import { Clock } from 'lucide-react';
+import { buildOAuthStartHref } from './oauth-links.js';
 
 export interface SourceStatusPillsProps {
   sources: readonly SyncSourceStatus[];
+  activeNav?: NavDestination;
 }
 
 function getStatusDotClass(src: SyncSourceStatus): string {
@@ -32,7 +34,10 @@ function getStatusText(src: SyncSourceStatus): string {
   return 'Setup';
 }
 
-export function SourceStatusPills({ sources }: SourceStatusPillsProps) {
+export function SourceStatusPills({
+  sources,
+  activeNav = 'dashboard',
+}: SourceStatusPillsProps) {
   return (
     <div
       aria-label="Data source sync status"
@@ -55,7 +60,7 @@ export function SourceStatusPills({ sources }: SourceStatusPillsProps) {
             <span className="font-semibold text-ink num">{getStatusText(src)}</span>
             {src.expiringSoon && (
               <a
-                href={`/auth/${src.source === 'google-health' ? 'google' : src.source}/start?returnTo=/`}
+                href={buildOAuthStartHref(src.source, activeNav)}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-2-soft text-accent-2 font-bold num hover:opacity-90"
                 title="Refresh token expires within 24 hours — click to reconnect"
               >

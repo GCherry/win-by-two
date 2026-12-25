@@ -17,6 +17,10 @@ export type NavDestination =
 
 export type DataSourceId = 'fitbod' | 'google-health';
 
+// Token/lock storage key for OAuth credentials; intentionally separate from DataSourceId
+// so export-only integrations (e.g. Google Drive/Sheets) never leak into Sync Source status/sync.
+export type OAuthTokenSource = DataSourceId | 'google-drive';
+
 export type SyncConnectionState =
   | 'connected'
   | 'syncing'
