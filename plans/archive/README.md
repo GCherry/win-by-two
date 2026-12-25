@@ -14,6 +14,7 @@ Completed and abandoned `real-work` plans. Active plans live in [`../README.md`]
 | [integration-live-smoke-and-contract-invariants.md](integration-live-smoke-and-contract-invariants.md) | [#62](https://github.com/GCherry/win-by-two/issues/62) | Integration Live Smoke Tests & Offline API Contract Invariants |
 | [main-cockpit-dashboard.md](main-cockpit-dashboard.md) | [#17](https://github.com/GCherry/win-by-two/issues/17) | Main Cockpit Dashboard (Overview Rings, Daily Targets, Dual-Wave Chart, Focus Cards & Right Rail) |
 | [oauth-cross-process-refresh-lock.md](oauth-cross-process-refresh-lock.md) | [#72](https://github.com/GCherry/win-by-two/issues/72) | Cross-Process SQLite OAuth Refresh-Token Lock |
+| [oauth-ipv6-loopback.md](oauth-ipv6-loopback.md) | [#71](https://github.com/GCherry/win-by-two/issues/71) | Fix IPv6 Loopback Matching (`'[::1]'`) in OAuth Endpoint Guard |
 | [query-dashboard-parity-and-boundary-fixes.md](query-dashboard-parity-and-boundary-fixes.md) | [#60](https://github.com/GCherry/win-by-two/issues/60) | Query-Dashboard Formula Parity & UI/CLI Boundary Fixes |
 | [query-layer-cli-ask-wb2.md](query-layer-cli-ask-wb2.md) | [#19](https://github.com/GCherry/win-by-two/issues/19) | Cache-First Typed Read-Only Query Layer, `wb2` Local CLI, and `ask-wb2` Repo Skill |
 | [repo-hygiene-validator-and-hooks.md](repo-hygiene-validator-and-hooks.md) | [#63](https://github.com/GCherry/win-by-two/issues/63) | Repo Hygiene Validator (`pnpm validate:repo`), `actionlint` Workflow Gate & `.agents/hooks.json` Guard |
