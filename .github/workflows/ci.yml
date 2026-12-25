@@ -15,8 +15,86 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+      - name: Classify pull request changes
+        id: filter
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          CHANGED_FILES_COUNT: ${{ github.event.pull_request.changed_files || 0 }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ] || [ -z "$PR_NUMBER" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$CHANGED_FILES_COUNT" =~ ^[0-9]+$ ]] || [ "$CHANGED_FILES_COUNT" -le 0 ] || [ "$CHANGED_FILES_COUNT" -gt 3000 ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          FILES="$(gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+          if [ -z "$FILES" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          DOCS_ONLY="true"
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              docs/* | plans/* | .agents/skills/* | *.md) ;;
+              *)
+                DOCS_ONLY="false"
+                break
+                ;;
+            esac
+          done <<< "$FILES"
+          echo "docs_only=${DOCS_ONLY}" >> "$GITHUB_OUTPUT"
+
+  hygiene:
+    name: Repo Hygiene & Workflow Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Validate repo hygiene
+        run: node scripts/validate-repo.mjs
+
+      - name: Lint GitHub Actions workflows (actionlint)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          ARCHIVE="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
+          echo "${ACTIONLINT_SHA256}  ${TMP_DIR}/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}" actionlint
+          "${TMP_DIR}/actionlint"
+
   quality:
     name: Quality (Lint, Typecheck & Build)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,25 +122,10 @@ jobs:
       - name: Build workspaces
         run: pnpm build
 
-      - name: Validate repo hygiene
-        run: pnpm validate:repo
-
-      - name: Lint GitHub Actions workflows (actionlint)
-        env:
-          ACTIONLINT_VERSION: "1.7.12"
-          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-        run: |
-          set -euo pipefail
-          TMP_DIR="$(mktemp -d)"
-          trap 'rm -rf "$TMP_DIR"' EXIT
-          ARCHIVE="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
-          echo "${ACTIONLINT_SHA256}  ${TMP_DIR}/${ARCHIVE}" | sha256sum -c -
-          tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}" actionlint
-          "${TMP_DIR}/actionlint"
-
   test:
     name: Unit & Integration Tests
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -86,6 +149,8 @@ jobs:
 
   e2e:
     name: E2E Tests (Playwright)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -111,8 +176,26 @@ jobs:
       - name: Build @wb2/core
         run: pnpm --filter @wb2/core build
 
-      - name: Install Playwright Chromium
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          VERSION="$(pnpm --filter @wb2/web exec node -p "require('@playwright/test/package.json').version")"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright Chromium and OS deps (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm --filter @wb2/web exec playwright install --with-deps chromium
+
+      - name: Install Playwright OS deps (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @wb2/web exec playwright install-deps chromium
 
       - name: Run Playwright E2E tests
         run: pnpm --filter @wb2/web exec playwright test --reporter=list,html
