@@ -137,6 +137,47 @@ describe('dedup boundary rules', () => {
     ).toBe(false);
   });
 
+  it('rejects NaN, non-finite, and negative durationSec in isCrossSourceOverlap', () => {
+    const invalidPairs: Array<[number, number]> = [
+      [Number.NaN, 1800],
+      [1800, Number.NaN],
+      [Number.NaN, Number.NaN],
+      [Number.POSITIVE_INFINITY, 1800],
+      [1800, Number.POSITIVE_INFINITY],
+      [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY],
+      [Number.NEGATIVE_INFINITY, 1800],
+      [1800, Number.NEGATIVE_INFINITY],
+      [-1, 0],
+      [0, -1],
+      [-100, -100],
+      [-100, 100],
+      [100, -100],
+    ];
+
+    for (const [workoutDur, activityDur] of invalidPairs) {
+      expect(
+        isCrossSourceOverlap(
+          { startedAtMs: baseMs, durationSec: workoutDur },
+          { startedAtMs: baseMs, durationSec: activityDur },
+        ),
+        `expected false for durationSec (${workoutDur}, ${activityDur})`,
+      ).toBe(false);
+    }
+
+    expect(
+      isCrossSourceOverlap(
+        { startedAtMs: baseMs, durationSec: 0 },
+        { startedAtMs: baseMs, durationSec: 0 },
+      ),
+    ).toBe(true);
+    expect(
+      isCrossSourceOverlap(
+        { startedAtMs: baseMs, durationSec: 3000 },
+        { startedAtMs: baseMs + 60_000, durationSec: 3600 },
+      ),
+    ).toBe(true);
+  });
+
   it('matches in-source cardio duplicates only when both have totalVolumeKg === 0 and ±5m start', () => {
     expect(
       isInSourceCardioDuplicate(
@@ -562,4 +603,285 @@ describe('dedup engine & API routes', () => {
       expect(res.status, `expected 400 for ?${query}`).toBe(400);
     }
   });
+
+  it('prevents transitive keep-both bypass across 3 overlapping records (A — C — B)', async () => {
+    seedWorkout(dbHandle, {
+      id: 'fitbod:kb3:A',
+      startedAt: '2026-12-16T10:00:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 0,
+      muscleGroupsJson: JSON.stringify(['Cardio']),
+    });
+    seedWorkout(dbHandle, {
+      id: 'fitbod:kb3:B',
+      startedAt: '2026-12-16T10:02:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 0,
+      muscleGroupsJson: JSON.stringify(['Cardio']),
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:kb3:C',
+      startedAt: '2026-12-16T10:00:10.000Z',
+      durationSec: 1800,
+      name: 'Morning Run',
+    });
+
+    const putRes = await app.request('/api/dedup/overrides', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        primaryRecordId: 'fitbod:kb3:A',
+        secondaryRecordId: 'fitbod:kb3:B',
+        action: 'keep-both',
+      }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const feedRes = await app.request('/api/workouts-activities?range=7D&includeDuplicates=true');
+    expect(feedRes.status).toBe(200);
+    const feed = (await feedRes.json()) as UnifiedFeedResponse;
+    const recA = feed.items.find((i) => i.id === 'fitbod:kb3:A');
+    const recB = feed.items.find((i) => i.id === 'fitbod:kb3:B');
+    const recC = feed.items.find((i) => i.id === 'google-health:kb3:C');
+
+    expect(recA).toBeDefined();
+    expect(recB).toBeDefined();
+    expect(recC).toBeDefined();
+    if (recA!.dedupGroupId !== null && recB!.dedupGroupId !== null) {
+      expect(recA!.dedupGroupId).not.toBe(recB!.dedupGroupId);
+    }
+    expect(recA!.isDuplicate).toBe(false);
+    expect(recB!.isDuplicate).toBe(false);
+    expect(recC!.dedupGroupId).toBe(recA!.dedupGroupId);
+    expect(recC!.dedupGroupId).not.toBeNull();
+    expect(recC!.isDuplicate).toBe(true);
+    expect(recB!.dedupGroupId).toBeNull();
+  });
+
+  it('prevents transitive keep-both bypass across a 4-record chain (A — C — D — B)', async () => {
+    seedWorkout(dbHandle, {
+      id: 'fitbod:kb4:A',
+      startedAt: '2026-12-16T10:00:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 3000,
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:kb4:C',
+      startedAt: '2026-12-16T10:08:00.000Z',
+      durationSec: 1800,
+      name: 'Circuit',
+    });
+    seedWorkout(dbHandle, {
+      id: 'fitbod:kb4:D',
+      startedAt: '2026-12-16T10:18:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 0,
+      muscleGroupsJson: JSON.stringify(['Cardio']),
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:kb4:B',
+      startedAt: '2026-12-16T10:25:00.000Z',
+      durationSec: 1800,
+      name: 'Cooldown',
+    });
+
+    const putRes = await app.request('/api/dedup/overrides', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        primaryRecordId: 'fitbod:kb4:A',
+        secondaryRecordId: 'google-health:kb4:B',
+        action: 'keep-both',
+      }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const workoutRows = dbHandle.db.select().from(workouts).all();
+    const activityRows = dbHandle.db.select().from(activities).all();
+    const recA = workoutRows.find((w) => w.id === 'fitbod:kb4:A');
+    const recD = workoutRows.find((w) => w.id === 'fitbod:kb4:D');
+    const recC = activityRows.find((a) => a.id === 'google-health:kb4:C');
+    const recB = activityRows.find((a) => a.id === 'google-health:kb4:B');
+
+    expect(recA).toBeDefined();
+    expect(recB).toBeDefined();
+    expect(recC).toBeDefined();
+    expect(recD).toBeDefined();
+    if (recA!.dedupGroupId !== null && recB!.dedupGroupId !== null) {
+      expect(recA!.dedupGroupId).not.toBe(recB!.dedupGroupId);
+    }
+    expect(recA!.dedupGroupId).toBe(buildDedupGroupId(['fitbod:kb4:A', 'google-health:kb4:C']));
+    expect(recA!.isDuplicate).toBe(false);
+    expect(recC!.dedupGroupId).toBe(recA!.dedupGroupId);
+    expect(recC!.isDuplicate).toBe(true);
+    // D (7m from B) groups with B separately from {A, C}; D wins default Fitbod-over-Google primary
+    expect(recD!.dedupGroupId).toBe(buildDedupGroupId(['fitbod:kb4:D', 'google-health:kb4:B']));
+    expect(recD!.isDuplicate).toBe(false);
+    expect(recB!.dedupGroupId).toBe(recD!.dedupGroupId);
+    expect(recB!.isDuplicate).toBe(true);
+  });
+
+  it('produces permutation-invariant keep-both clustering across insertion orders', async () => {
+    const seedAndCompute = async (order: Array<'A' | 'B' | 'C'>) => {
+      const handle = createDb(':memory:');
+      try {
+        const localApp = createApp({
+          dbHandle: handle,
+          now: () => new Date('2026-12-19T08:00:00.000Z'),
+        });
+        for (const key of order) {
+          if (key === 'A') {
+            seedWorkout(handle, {
+              id: 'fitbod:perm:A',
+              startedAt: '2026-12-16T10:00:00.000Z',
+              durationSec: 1800,
+              totalVolumeKg: 0,
+              muscleGroupsJson: JSON.stringify(['Cardio']),
+            });
+          } else if (key === 'B') {
+            seedWorkout(handle, {
+              id: 'fitbod:perm:B',
+              startedAt: '2026-12-16T10:02:00.000Z',
+              durationSec: 1800,
+              totalVolumeKg: 0,
+              muscleGroupsJson: JSON.stringify(['Cardio']),
+            });
+          } else {
+            seedActivity(handle, {
+              id: 'google-health:perm:C',
+              startedAt: '2026-12-16T10:00:10.000Z',
+              durationSec: 1800,
+              name: 'Morning Run',
+            });
+          }
+        }
+        const putRes = await localApp.request('/api/dedup/overrides', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            primaryRecordId: 'fitbod:perm:A',
+            secondaryRecordId: 'fitbod:perm:B',
+            action: 'keep-both',
+          }),
+        });
+        expect(putRes.status).toBe(200);
+
+        const workoutRows = handle.db.select().from(workouts).all();
+        const activityRows = handle.db.select().from(activities).all();
+        const rows = [
+          ...workoutRows.map((r) => [r.id, { dedupGroupId: r.dedupGroupId, isDuplicate: r.isDuplicate }] as const),
+          ...activityRows.map((r) => [r.id, { dedupGroupId: r.dedupGroupId, isDuplicate: r.isDuplicate }] as const),
+        ].sort(([idA], [idB]) => (idA < idB ? -1 : idA > idB ? 1 : 0));
+        return Object.fromEntries(rows);
+      } finally {
+        handle.close();
+      }
+    };
+
+    const p1 = await seedAndCompute(['A', 'B', 'C']);
+    const p2 = await seedAndCompute(['B', 'A', 'C']);
+    const p3 = await seedAndCompute(['C', 'B', 'A']);
+
+    expect(p2).toEqual(p1);
+    expect(p3).toEqual(p1);
+    expect(p1['fitbod:perm:A']?.isDuplicate).toBe(false);
+    expect(p1['fitbod:perm:B']?.isDuplicate).toBe(false);
+    expect(p1['fitbod:perm:B']?.dedupGroupId).toBeNull();
+    expect(p1['google-health:perm:C']?.dedupGroupId).toBe(p1['fitbod:perm:A']?.dedupGroupId);
+  });
+
+  it('prioritizes explicit prefer-* override edge when combined with keep-both(A, B)', async () => {
+    seedWorkout(dbHandle, {
+      id: 'fitbod:pref:A',
+      startedAt: '2026-12-16T10:00:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 0,
+      muscleGroupsJson: JSON.stringify(['Cardio']),
+    });
+    seedWorkout(dbHandle, {
+      id: 'fitbod:pref:B',
+      startedAt: '2026-12-16T10:02:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 0,
+      muscleGroupsJson: JSON.stringify(['Cardio']),
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:pref:C',
+      startedAt: '2026-12-16T10:00:10.000Z',
+      durationSec: 1800,
+      name: 'Morning Run',
+    });
+
+    const keepBothRes = await app.request('/api/dedup/overrides', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        primaryRecordId: 'fitbod:pref:A',
+        secondaryRecordId: 'fitbod:pref:B',
+        action: 'keep-both',
+      }),
+    });
+    expect(keepBothRes.status).toBe(200);
+
+    const preferRes = await app.request('/api/dedup/overrides', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        primaryRecordId: 'fitbod:pref:B',
+        secondaryRecordId: 'google-health:pref:C',
+        action: 'prefer-google-health',
+      }),
+    });
+    expect(preferRes.status).toBe(200);
+
+    const feedRes = await app.request('/api/workouts-activities?range=7D&includeDuplicates=true');
+    expect(feedRes.status).toBe(200);
+    const feed = (await feedRes.json()) as UnifiedFeedResponse;
+    const recA = feed.items.find((i) => i.id === 'fitbod:pref:A');
+    const recB = feed.items.find((i) => i.id === 'fitbod:pref:B');
+    const recC = feed.items.find((i) => i.id === 'google-health:pref:C');
+
+    expect(recA?.dedupGroupId).toBeNull();
+    expect(recA?.isDuplicate).toBe(false);
+    expect(recB?.dedupGroupId).toBe(buildDedupGroupId(['fitbod:pref:B', 'google-health:pref:C']));
+    expect(recB?.isDuplicate).toBe(true);
+    expect(recC?.dedupGroupId).toBe(buildDedupGroupId(['fitbod:pref:B', 'google-health:pref:C']));
+    expect(recC?.isDuplicate).toBe(false);
+  });
+
+  it('breaks equal primary-selection ties by UTF-16 code-unit order instead of localeCompare', () => {
+    const rawA = JSON.stringify({ id: 'a' });
+    const rawB = JSON.stringify({ id: 'B' });
+    expect(rawA.length).toBe(rawB.length);
+
+    seedWorkout(dbHandle, {
+      id: 'fitbod:a',
+      startedAt: '2026-12-16T10:00:00.000Z',
+      endedAt: '2026-12-16T10:30:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 0,
+      muscleGroupsJson: JSON.stringify([]),
+      rawJson: rawA,
+    });
+    seedWorkout(dbHandle, {
+      id: 'fitbod:B',
+      startedAt: '2026-12-16T10:00:00.000Z',
+      endedAt: '2026-12-16T10:30:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 0,
+      muscleGroupsJson: JSON.stringify([]),
+      rawJson: rawB,
+    });
+
+    recomputeDeduplication(dbHandle.db);
+
+    const workoutRows = dbHandle.db.select().from(workouts).all();
+    const recUpper = workoutRows.find((w) => w.id === 'fitbod:B');
+    const recLower = workoutRows.find((w) => w.id === 'fitbod:a');
+    expect(recUpper?.isDuplicate).toBe(false);
+    expect(recLower?.isDuplicate).toBe(true);
+    expect(recUpper?.dedupGroupId).toBe(buildDedupGroupId(['fitbod:B', 'fitbod:a']));
+    expect(recLower?.dedupGroupId).toBe(buildDedupGroupId(['fitbod:B', 'fitbod:a']));
+  });
 });
+
