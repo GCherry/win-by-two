@@ -4,6 +4,7 @@ Completed and abandoned `real-work` plans. Active plans live in [`../README.md`]
 
 | Plan | Issue | Summary |
 |------|-------|---------|
+| [agent-docs-and-project-profile.md](agent-docs-and-project-profile.md) | [#65](https://github.com/GCherry/win-by-two/issues/65) | Agent Context Pointer Hub (`AGENTS.md`), `docs/agents/project-profile.md`, `issue-tracker.md` Hygiene, `DESIGN.md:4` Cleanup & `wb2-react` Pruning |
 | [ask-wb2-llm-providers.md](ask-wb2-llm-providers.md) | [#21](https://github.com/GCherry/win-by-two/issues/21) | Ask WB2 In-App LLM Providers (Ollama & BYO API Key) + README Refresh |
 | [ask-wb2-panel-and-conversations.md](ask-wb2-panel-and-conversations.md) | [#20](https://github.com/GCherry/win-by-two/issues/20) | Ask WB2 Panel, Local Conversation History, and No-LLM Mode |
 | [ci-cd-pipeline.md](ci-cd-pipeline.md) | [#25](https://github.com/GCherry/win-by-two/issues/25) | CI/CD Pipeline: Quality Gates, Tests, Security & Vulnerability Scans, and Release Packaging |
@@ -21,3 +22,10 @@ Completed and abandoned `real-work` plans. Active plans live in [`../README.md`]
 | [tooling-boundaries-and-verify.md](tooling-boundaries-and-verify.md) | [#61](https://github.com/GCherry/win-by-two/issues/61) | Tooling Boundaries, `@wb2/source` Resolution & Compound `verify` |
 | [wb2-workspace-shell.md](wb2-workspace-shell.md) | [#12](https://github.com/GCherry/win-by-two/issues/12) | Initialize WB2 React + TypeScript Workspace, App Shell, DESIGN.md, and `wb2-react` Skill |
 | [workouts-biometrics-feed.md](workouts-biometrics-feed.md) | [#18](https://github.com/GCherry/win-by-two/issues/18) | Workouts & Biometrics Feed with Set-by-Set Drill-Down |
+
+## Historical PRs without a plan file
+
+| PR | Issue | Summary |
+|----|-------|---------|
+| [PR #43](https://github.com/GCherry/win-by-two/pull/43) | [#42](https://github.com/GCherry/win-by-two/issues/42) | Fitbod resumable backfill checkpointing, cache skip, `Retry-After`, and pacing |
+| [PR #45](https://github.com/GCherry/win-by-two/pull/45) | [#16](https://github.com/GCherry/win-by-two/issues/16) | Lossless cross-source and in-source deduplication engine with override controls |
