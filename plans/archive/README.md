@@ -22,7 +22,7 @@ Completed and abandoned `real-work` plans. Active plans live in [`../README.md`]
 | [wb2-workspace-shell.md](wb2-workspace-shell.md) | [#12](https://github.com/GCherry/win-by-two/issues/12) | Initialize WB2 React + TypeScript Workspace, App Shell, DESIGN.md, and `wb2-react` Skill |
 | [workouts-biometrics-feed.md](workouts-biometrics-feed.md) | [#18](https://github.com/GCherry/win-by-two/issues/18) | Workouts & Biometrics Feed with Set-by-Set Drill-Down |
 
-## Historical PRs Without a Plan File
+## Historical PRs without a plan file
 
 | PR | Issue | Summary |
 |----|-------|---------|
