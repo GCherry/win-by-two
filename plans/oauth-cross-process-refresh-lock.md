@@ -34,7 +34,7 @@ file per the real-work skill (Section 3).
 | G3 | Resolved Dec 24, 2026 06:17:53 PM PST — Set `sqlite.pragma('busy_timeout = 5000')` explicitly in `apps/server/src/db/client.ts` alongside `journal_mode = WAL` and `foreign_keys = ON`. Treat transient `SQLITE_BUSY` / `SQLITE_LOCKED` errors during lease-acquire polling as contention and retry after `pollIntervalMs` until `waitTimeoutMs`. |
 | G4 | Resolved Dec 24, 2026 06:17:53 PM PST — Replace module-global `refreshLocks` `Map<DataSourceId, Promise<unknown>>` in `apps/server/src/db/oauth.ts` with a `WeakMap<Wb2Database, Map<DataSourceId, Promise<unknown>>>` layered outside the SQLite lease. Callers sharing one `db` handle serialize with zero polling jitter; distinct `Wb2Database` handles or separate OS processes bypass the in-process queue and coordinate through `oauth_refresh_locks`. |
 | G5 | Resolved Dec 24, 2026 06:17:53 PM PST — Change internal signature to `withTokenRefreshLock<T>(db: Wb2Database, source: DataSourceId, fn: () => Promise<T>, options?: TokenRefreshLockOptions): Promise<T>` (3 call sites: `fitbod/oauth.ts:301`, `google/oauth.ts:160`, `db.test.ts:147,152`) with injectable `now?: () => Date`, `sleep?: (ms: number) => Promise<void>`, `leaseTtlMs`, `waitTimeoutMs`, and `pollIntervalMs`. Thread optional `sleep` (and optional lock options for tests) through `FitbodOAuthDeps` and `GoogleOAuthDeps`. |
-| G6 | Resolved Dec 24, 2026 06:17:53 PM PST — Bound Fitbod and Google token-refresh `fetchFn` calls (`apps/server/src/fitbod/oauth.ts:362`, `apps/server/src/google/oauth.ts:220`) with a default timeout signal (`25_000` ms `< leaseTtlMs = 30_000` ms, overridable via optional `refreshTimeoutMs` or skipped if caller passes a custom signal) so a hung token endpoint aborts before the lease expires; verify existing mock `fetchFn` tests stay compatible. |
+| G6 | Resolved Dec 24, 2026 06:17:53 PM PST — Bound Fitbod and Google token-refresh `fetchFn` calls (`apps/server/src/fitbod/oauth.ts`, `apps/server/src/google/oauth.ts`) with a default timeout signal (`25_000` ms `< leaseTtlMs = 30_000` ms, overridable via optional `refreshTimeoutMs` while keeping the timeout active and forwarding any caller `upstream` `signal`) so a hung token endpoint aborts before the lease expires; verify existing mock `fetchFn` tests stay compatible. |
 
 ## Decisions (confirmed)
 
@@ -46,7 +46,7 @@ file per the real-work skill (Section 3).
 | SQLite `busy_timeout` & contention retries (`G3`) | Set `sqlite.pragma('busy_timeout = 5000')` in `apps/server/src/db/client.ts` alongside `journal_mode = WAL` and `foreign_keys = ON`. Treat transient `SQLITE_BUSY` / `SQLITE_LOCKED` during acquire polling as contention and retry after `pollIntervalMs` until `waitTimeoutMs`. |
 | Per-DB in-process fast-path queue (`G4`) | Replace global `refreshLocks` `Map<DataSourceId, Promise<unknown>>` in `apps/server/src/db/oauth.ts` with `WeakMap<Wb2Database, Map<DataSourceId, Promise<unknown>>>` layered outside the SQLite lease. Shared-handle callers serialize without polling jitter; separate handles and OS processes coordinate through `oauth_refresh_locks`. |
 | Signature & testability (`G5`) | Update `withTokenRefreshLock<T>(db: Wb2Database, source: DataSourceId, fn: () => Promise<T>, options?: TokenRefreshLockOptions): Promise<T>` (internal seam: `fitbod/oauth.ts:301`, `google/oauth.ts:160`, `db.test.ts:147,152`) with injectable `now?: () => Date`, `sleep?: (ms: number) => Promise<void>`, `leaseTtlMs`, `waitTimeoutMs`, and `pollIntervalMs`. Thread optional `sleep` (and optional lock tuning for tests) through `FitbodOAuthDeps` and `GoogleOAuthDeps`. |
-| Bounded refresh HTTP timeout (`G6`) | Bound Fitbod and Google refresh `fetchFn` calls (`apps/server/src/fitbod/oauth.ts:362`, `apps/server/src/google/oauth.ts:220`) with a default timeout signal (`25_000` ms `< leaseTtlMs = 30_000` ms, overridable via optional `refreshTimeoutMs` or skipped if caller passes a custom signal) so a hung token endpoint aborts before lease expiry. |
+| Bounded refresh HTTP timeout (`G6`) | Bound Fitbod and Google refresh `fetchFn` calls (`apps/server/src/fitbod/oauth.ts`, `apps/server/src/google/oauth.ts`) with a default timeout signal (`25_000` ms `< leaseTtlMs = 30_000` ms, overridable via optional `refreshTimeoutMs` while keeping the timeout active and forwarding any caller `upstream` `signal`) so a hung token endpoint aborts before lease expiry. |
 | Scope exclusions | Leave `#71` (IPv6 `[::1]` loopback), `#47` (Google Cloud verification / multi-token OAuth UX strategy), `#70` (dedup transitive `keep-both`), `plans/README.md` (`#65`/`#63`), and cross-process sync-run orchestration out of scope. |
 
 ## Grill
@@ -117,7 +117,7 @@ Completed Dec 24, 2026 06:30:15 PM PST — Verified `#72` against `main` (`05f84
 
 ### Phase 1: `oauth_refresh_locks` Table, `busy_timeout` & `withTokenRefreshLock`
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Agent (`Engineering`) — Dec 24, 2026 06:30:15 PM PST
 
 - [x] Add `oauthRefreshLocks` table (`oauth_refresh_locks`: `source`, `owner_id`, `acquired_at_ms`, `expires_at_ms`) to `apps/server/src/db/schema.ts`.
