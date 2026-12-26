@@ -5,6 +5,12 @@ import {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { activities, dedupOverrides, personalRecords, workouts, workoutSets } from '../db/schema.js';
+import {
+  compareTimestampsAsc,
+  parseTimestampMs,
+  toUtcDateFromTimestamp,
+} from '../domain/window.js';
+import { compareUtf16 } from '../shared/sort.js';
 import type { DedupInputRecord } from './core.js';
 
 export type PersonalRecordRow = typeof personalRecords.$inferSelect;
@@ -23,13 +29,13 @@ export function matchPersonalRecordsForWorkout(
   exerciseNamesLower: ReadonlySet<string>,
   allPrs: readonly PersonalRecordRow[],
 ): PersonalRecordRow[] {
-  const workoutDate = workout.startedAt.slice(0, 10);
-  const startMs = Date.parse(workout.startedAt);
-  const endMs = Date.parse(workout.endedAt);
-  const hasStartWindow = Number.isFinite(startMs);
+  const workoutDate = toUtcDateFromTimestamp(workout.startedAt);
+  const startMs = parseTimestampMs(workout.startedAt);
+  const endMs = parseTimestampMs(workout.endedAt);
+  const hasStartWindow = startMs !== null;
   const windowStartMs = hasStartWindow ? startMs - PR_MATCH_WINDOW_PAD_MS : NaN;
   const windowEndMs = hasStartWindow
-    ? Math.max(startMs, Number.isFinite(endMs) ? endMs : startMs) + PR_MATCH_WINDOW_PAD_MS
+    ? Math.max(startMs, endMs ?? startMs) + PR_MATCH_WINDOW_PAD_MS
     : NaN;
 
   const matched = new Map<string, PersonalRecordRow>();
@@ -45,11 +51,12 @@ export function matchPersonalRecordsForWorkout(
     if (!exerciseNamesLower.has(exerciseLower)) {
       continue;
     }
-    const sameUtcDate = pr.achievedAt.slice(0, 10) === workoutDate;
-    const achievedMs = Date.parse(pr.achievedAt);
+    const prDate = toUtcDateFromTimestamp(pr.achievedAt);
+    const sameUtcDate = workoutDate !== null && prDate !== null && prDate === workoutDate;
+    const achievedMs = parseTimestampMs(pr.achievedAt);
     const withinTimeWindow =
       hasStartWindow &&
-      Number.isFinite(achievedMs) &&
+      achievedMs !== null &&
       achievedMs >= windowStartMs &&
       achievedMs <= windowEndMs;
     if (sameUtcDate || withinTimeWindow) {
@@ -59,10 +66,10 @@ export function matchPersonalRecordsForWorkout(
 
   return [...matched.values()].sort(
     (a, b) =>
-      b.achievedAt.localeCompare(a.achievedAt) ||
-      a.exerciseName.localeCompare(b.exerciseName) ||
-      a.metricType.localeCompare(b.metricType) ||
-      a.id.localeCompare(b.id),
+      compareTimestampsAsc(b.achievedAt, a.achievedAt) ||
+      compareUtf16(a.exerciseName, b.exerciseName) ||
+      compareUtf16(a.metricType, b.metricType) ||
+      compareUtf16(a.id, b.id),
   );
 }
 
@@ -163,7 +170,7 @@ export function loadInternalRecordsWithExercises(db: Wb2Database): {
       setsCount: setCounts.get(w.id) ?? 0,
       dedupGroupId: w.dedupGroupId,
       isDuplicate: w.isDuplicate,
-      startedAtMs: Date.parse(w.startedAt),
+      startedAtMs: parseTimestampMs(w.startedAt) ?? Number.NaN,
       rawJsonLength: w.rawJson.length,
     });
   }
@@ -184,7 +191,7 @@ export function loadInternalRecordsWithExercises(db: Wb2Database): {
       setsCount: 0,
       dedupGroupId: a.dedupGroupId,
       isDuplicate: a.isDuplicate,
-      startedAtMs: Date.parse(a.startedAt),
+      startedAtMs: parseTimestampMs(a.startedAt) ?? Number.NaN,
       rawJsonLength: a.rawJson.length,
     });
   }

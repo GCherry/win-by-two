@@ -1,6 +1,9 @@
 import type { DataSourceId, QueryName, RollupPeriod, TimeRange, UnitSystem } from '@wb2/core/types';
 import type { MuscleWindowKey } from '../domain/muscle-load.js';
 import { getSqlPaddedIsoWindowBounds } from '../domain/window.js';
+import { compareUtf16 } from '../shared/sort.js';
+
+export { compareUtf16 };
 
 export interface QueryCatalogEntry {
   name: QueryName;
@@ -95,10 +98,6 @@ export function roundTo(value: number, decimals = 1): number {
   return Math.round(value * factor) / factor;
 }
 
-export function compareUtf16(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 export function parseStringArray(json: string): string[] {
   try {
     const parsed = JSON.parse(json);
@@ -130,9 +129,28 @@ export function parseNumberRecord(json: string): Record<string, number> {
 }
 
 export function averageOrNull(values: readonly number[], decimals = 1): number | null {
-  if (values.length === 0) return null;
-  const sum = values.reduce((acc, v) => acc + v, 0);
-  return roundTo(sum / values.length, decimals);
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (finite.length === 0) return null;
+  const sum = finite.reduce((acc, v) => acc + v, 0);
+  return roundTo(sum / finite.length, decimals);
+}
+
+export function minFinite(values: readonly number[]): number | null {
+  let min: number | null = null;
+  for (const v of values) {
+    if (!Number.isFinite(v)) continue;
+    if (min === null || v < min) min = v;
+  }
+  return min;
+}
+
+export function maxFinite(values: readonly number[]): number | null {
+  let max: number | null = null;
+  for (const v of values) {
+    if (!Number.isFinite(v)) continue;
+    if (max === null || v > max) max = v;
+  }
+  return max;
 }
 
 export function clampLimit(limit: number | undefined, fallback: number, max = 500): number {

@@ -1,6 +1,8 @@
 import { MUSCLE_NEGLECTED_THRESHOLD_PCT } from '@wb2/core/domain';
 import type { MuscleLoadItem, MuscleLoadSource, TimeRange } from '@wb2/core/types';
 import { extractMuscleLoadFromWorkoutRawJson } from '../fitbod/parsers.js';
+import { compareUtf16 } from '../shared/sort.js';
+import { compareTimestampsAsc } from './window.js';
 
 export interface RawMuscleLoadEntry {
   muscleGroup: string;
@@ -38,8 +40,8 @@ function roundTo(value: number, decimals = 1): number {
   return Math.round(value * factor) / factor;
 }
 
-function compareUtf16(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+function finiteNonNegative(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 function parseStringArray(json: string): string[] {
@@ -95,14 +97,21 @@ export function finalizeMuscleLoadItems(
     return { source: 'none', allItems: [], neglectedItems: [], neglected: null };
   }
 
-  const hasVolume = rawItems.some((item) => item.volumeKg > 0);
-  const hasSets = rawItems.some((item) => item.setsCount > 0);
-  const useHint = !hasVolume && !hasSets && rawItems.some((item) => (item.percentageHint ?? 0) > 0);
+  const sanitized = rawItems.map((item) => ({
+    muscleGroup: item.muscleGroup,
+    volumeKg: finiteNonNegative(item.volumeKg),
+    setsCount: finiteNonNegative(item.setsCount),
+    percentageHint: finiteNonNegative(item.percentageHint),
+  }));
 
-  const sorted = [...rawItems].sort((a, b) => {
+  const hasVolume = sanitized.some((item) => item.volumeKg > 0);
+  const hasSets = sanitized.some((item) => item.setsCount > 0);
+  const useHint = !hasVolume && !hasSets && sanitized.some((item) => item.percentageHint > 0);
+
+  const sorted = [...sanitized].sort((a, b) => {
     if (useHint) {
       return (
-        (b.percentageHint ?? 0) - (a.percentageHint ?? 0) ||
+        b.percentageHint - a.percentageHint ||
         compareUtf16(a.muscleGroup, b.muscleGroup)
       );
     }
@@ -116,14 +125,14 @@ export function finalizeMuscleLoadItems(
   });
 
   const topMetric = useHint
-    ? (sorted[0]!.percentageHint ?? 0)
+    ? sorted[0]!.percentageHint
     : hasVolume
       ? sorted[0]!.volumeKg
       : sorted[0]!.setsCount;
 
   const allItems: MuscleLoadItem[] = sorted.map((entry) => {
     const metricVal = useHint
-      ? (entry.percentageHint ?? 0)
+      ? entry.percentageHint
       : hasVolume
         ? entry.volumeKg
         : entry.setsCount;
@@ -163,8 +172,8 @@ function aggregateWorkoutsMuscleLoad(
       for (const [group, stats] of fromRaw.entries()) {
         const prev = aggregate.get(group) ?? { volumeKg: 0, setsCount: 0 };
         aggregate.set(group, {
-          volumeKg: prev.volumeKg + stats.volumeKg,
-          setsCount: prev.setsCount + stats.setsCount,
+          volumeKg: prev.volumeKg + finiteNonNegative(stats.volumeKg),
+          setsCount: prev.setsCount + finiteNonNegative(stats.setsCount),
         });
       }
       continue;
@@ -172,8 +181,8 @@ function aggregateWorkoutsMuscleLoad(
 
     const fallbackGroups = parseStringArray(w.muscleGroupsJson);
     if (fallbackGroups.length > 0) {
-      const volShare = w.totalVolumeKg / fallbackGroups.length;
-      const setsShare = (setCountsByWorkoutId.get(w.id) ?? 0) / fallbackGroups.length;
+      const volShare = finiteNonNegative(w.totalVolumeKg) / fallbackGroups.length;
+      const setsShare = finiteNonNegative(setCountsByWorkoutId.get(w.id)) / fallbackGroups.length;
       for (const group of fallbackGroups) {
         const prev = aggregate.get(group) ?? { volumeKg: 0, setsCount: 0 };
         aggregate.set(group, {
@@ -201,7 +210,7 @@ function selectLatestSnapshotRows(
   }
   let latestCapturedAt = matching[0]!.capturedAt;
   for (let i = 1; i < matching.length; i += 1) {
-    if (compareUtf16(matching[i]!.capturedAt, latestCapturedAt) > 0) {
+    if (compareTimestampsAsc(matching[i]!.capturedAt, latestCapturedAt) > 0) {
       latestCapturedAt = matching[i]!.capturedAt;
     }
   }
@@ -215,16 +224,21 @@ function finalizeSnapshotRows(
   windowKey: MuscleWindowKey,
   rows: readonly MuscleLoadSnapshotInput[],
 ): ComputedMuscleLoad {
-  const maxRawPct = Math.max(0, ...rows.map((r) => r.percentage));
+  let maxRawPct = 0;
+  for (const row of rows) {
+    if (Number.isFinite(row.percentage) && row.percentage > maxRawPct) {
+      maxRawPct = row.percentage;
+    }
+  }
   const scaleFactor = maxRawPct > 0 && maxRawPct <= 1 ? 100 : 1;
   const source: MuscleLoadSource = windowKey === '52w' ? 'snapshot-52w' : 'snapshot-4w';
   const finalized = finalizeMuscleLoadItems(
     source,
     rows.map((row) => ({
       muscleGroup: row.muscleGroup,
-      volumeKg: row.volumeKg,
-      setsCount: row.setsCount,
-      percentageHint: row.percentage * scaleFactor,
+      volumeKg: finiteNonNegative(row.volumeKg),
+      setsCount: finiteNonNegative(row.setsCount),
+      percentageHint: finiteNonNegative(row.percentage) * scaleFactor,
     })),
   );
   return { windowKey, ...finalized };
@@ -247,7 +261,8 @@ export function computeMuscleLoad(options: ComputeMuscleLoadOptions): ComputedMu
   const defaultWindowKey: MuscleWindowKey =
     options.range === '7D' || options.range === '30D' ? '4w' : '52w';
   const validExplicitKey: MuscleWindowKey | undefined =
-    options.explicitWindowKey === '4w' || options.explicitWindowKey === '52w'
+    options.explicitWindowKey !== undefined &&
+    VALID_MUSCLE_WINDOW_KEYS.includes(options.explicitWindowKey)
       ? options.explicitWindowKey
       : undefined;
   const resolvedWindowKey: MuscleWindowKey = validExplicitKey ?? defaultWindowKey;

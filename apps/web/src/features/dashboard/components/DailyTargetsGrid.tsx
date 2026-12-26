@@ -40,8 +40,12 @@ function baselineStatusBadge(range: BiometricBaselineRange): {
   }
 }
 
+const isFinitePos = (v: number | null): v is number =>
+  v !== null && Number.isFinite(v) && v > 0;
+const isFiniteVal = (v: number | null): v is number => v !== null && Number.isFinite(v);
+
 function formatRangeBounds(range: BiometricBaselineRange, unitSuffix: string): string | null {
-  if (range.min === null || range.max === null) {
+  if (!isFiniteVal(range.min) || !isFiniteVal(range.max)) {
     return null;
   }
   const derivedMatch = /^derived-(\d+d)$/.exec(range.source);
@@ -51,13 +55,9 @@ function formatRangeBounds(range: BiometricBaselineRange, unitSuffix: string): s
 
 export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps) {
   const { sleep, recovery, body, calories } = dailyTargets;
-  const sleepTargetSec = sleep.targetSec !== null && sleep.targetSec > 0 ? sleep.targetSec : null;
-  const bodyTargetWeightKg =
-    body.targetWeightKg !== null && body.targetWeightKg > 0 ? body.targetWeightKg : null;
-  const targetDailyKcal =
-    calories.targetDailyKcal !== null && calories.targetDailyKcal > 0
-      ? calories.targetDailyKcal
-      : null;
+  const sleepTargetSec = isFinitePos(sleep.targetSec) ? sleep.targetSec : null;
+  const bodyTargetWeightKg = isFinitePos(body.targetWeightKg) ? body.targetWeightKg : null;
+  const targetDailyKcal = isFinitePos(calories.targetDailyKcal) ? calories.targetDailyKcal : null;
 
   const hrvBadge = baselineStatusBadge(recovery.hrvRange);
   const rhrBadge = baselineStatusBadge(recovery.rhrRange);
@@ -66,9 +66,9 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
 
   const sleepStagesSummary = (() => {
     const parts: string[] = [];
-    if (sleep.avgDeepSec !== null) parts.push(`Deep ${formatDuration(sleep.avgDeepSec)}`);
-    if (sleep.avgRemSec !== null) parts.push(`REM ${formatDuration(sleep.avgRemSec)}`);
-    if (sleep.avgLightSec !== null) parts.push(`Light ${formatDuration(sleep.avgLightSec)}`);
+    if (isFiniteVal(sleep.avgDeepSec)) parts.push(`Deep ${formatDuration(sleep.avgDeepSec)}`);
+    if (isFiniteVal(sleep.avgRemSec)) parts.push(`REM ${formatDuration(sleep.avgRemSec)}`);
+    if (isFiniteVal(sleep.avgLightSec)) parts.push(`Light ${formatDuration(sleep.avgLightSec)}`);
     return parts.length > 0 ? parts.join(' · ') : null;
   })();
 
@@ -90,10 +90,12 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
         </div>
         <div className="space-y-1">
           <div className="stat-num text-2xl text-ink" data-testid="daily-sleep-value">
-            {sleep.avgDurationSec !== null ? formatDuration(sleep.avgDurationSec) : '—'}
+            {isFiniteVal(sleep.avgDurationSec) ? formatDuration(sleep.avgDurationSec) : '—'}
           </div>
           <div className="text-[11px] text-muted num">
-            {sleep.avgEfficiencyPct !== null ? `${sleep.avgEfficiencyPct.toFixed(1)}% eff` : 'No efficiency'}
+            {isFiniteVal(sleep.avgEfficiencyPct)
+              ? `${sleep.avgEfficiencyPct.toFixed(1)}% eff`
+              : 'No efficiency'}
             {sleepTargetSec !== null ? ` · Goal ${formatSleepHours(sleepTargetSec)}` : ''}
           </div>
           {sleepStagesSummary ? (
@@ -119,7 +121,7 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
         </div>
         <div className="space-y-1.5">
           <div className="stat-num text-2xl text-ink" data-testid="daily-hrv-rhr-value">
-            {recovery.latestHrvMs !== null ? (
+            {isFiniteVal(recovery.latestHrvMs) ? (
               <>
                 {recovery.latestHrvMs.toFixed(0)}
                 <span className="text-[11px] font-semibold text-muted ml-0.5">ms</span>
@@ -129,7 +131,7 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
             )}
             <span className="text-xs font-semibold text-muted">
               {' / '}
-              {recovery.latestRhrBpm !== null ? (
+              {isFiniteVal(recovery.latestRhrBpm) ? (
                 <>
                   {recovery.latestRhrBpm.toFixed(0)}
                   <span className="text-[11px] ml-0.5">bpm</span>
@@ -185,13 +187,13 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
         </div>
         <div className="space-y-1">
           <div className="stat-num text-2xl text-ink" data-testid="daily-weight-value">
-            {body.latestWeightKg !== null ? formatWeight(body.latestWeightKg, units) : '—'}
+            {isFiniteVal(body.latestWeightKg) ? formatWeight(body.latestWeightKg, units) : '—'}
           </div>
           <div className="text-[11px] text-muted num">
-            {body.latestBodyFatPct !== null
+            {isFiniteVal(body.latestBodyFatPct)
               ? `${formatBodyFat(body.latestBodyFatPct)} body fat`
               : 'No body fat yet'}
-            {body.weightDeltaKg !== null
+            {isFiniteVal(body.weightDeltaKg)
               ? ` · ${formatWeightDelta(body.weightDeltaKg, units)}`
               : ''}
           </div>
@@ -216,10 +218,10 @@ export function DailyTargetsGrid({ dailyTargets, units }: DailyTargetsGridProps)
         </div>
         <div className="space-y-1">
           <div className="stat-num text-2xl text-ink" data-testid="daily-calories-value">
-            {calories.avgDailyKcal !== null ? formatCount(calories.avgDailyKcal) : '—'}
+            {isFiniteVal(calories.avgDailyKcal) ? formatCount(calories.avgDailyKcal) : '—'}
           </div>
           <div className="text-[11px] text-muted num">
-            {calories.avgDailyKcal !== null
+            {isFiniteVal(calories.avgDailyKcal)
               ? `avg kcal/day (${calories.daysCount}d)`
               : 'Sync Google Health for calories'}
           </div>

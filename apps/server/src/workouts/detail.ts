@@ -2,7 +2,6 @@ import { asc, eq } from 'drizzle-orm';
 import { TIME_RANGES } from '@wb2/core/domain';
 import type {
   ActivityDetailResponse,
-  ActivitySessionMetrics,
   PersonalRecordItem,
   TimeRange,
   WorkoutDetailResponse,
@@ -22,9 +21,11 @@ import {
   type PersonalRecordRow,
 } from '../dedup/engine.js';
 import { computeSetVolumeKg } from '../domain/muscle-load.js';
+import { DATE_PREFIX_RE, parseDatePrefix } from '../domain/window.js';
 import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
+import { extractActivitySessionMetrics } from '../google/parsers.js';
 
-export const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
+export { DATE_PREFIX_RE, extractActivitySessionMetrics, parseDatePrefix };
 export const POSITIVE_INT_RE = /^\d+$/;
 export const MAX_PR_LIMIT = 1000;
 export const DEFAULT_PR_LIMIT = 200;
@@ -42,48 +43,6 @@ export class WorkoutsQueryError extends Error {
 export function roundTo(value: number, decimals = 2): number {
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
-}
-
-export function parseDatePrefix(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const match = DATE_PREFIX_RE.exec(raw);
-  return match ? match[0] : null;
-}
-
-export function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-export function asString(value: unknown): string | null {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-  return null;
-}
-
-export function asFiniteNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-  return null;
-}
-
-export function safeParseJson(raw: string | null | undefined): Record<string, unknown> | null {
-  if (!raw) return null;
-  try {
-    return asRecord(JSON.parse(raw));
-  } catch {
-    return null;
-  }
 }
 
 export function parseTimeRange(rawRange?: string | null): TimeRange {
@@ -251,57 +210,6 @@ export function getWorkoutDetail(db: Wb2Database, workoutId: string): WorkoutDet
     setsCount: setRows.length,
     exercises,
     prs: matchedPrItems,
-  };
-}
-
-export function extractActivitySessionMetrics(rawJson: string): ActivitySessionMetrics {
-  const root = safeParseJson(rawJson);
-  if (!root) {
-    return {
-      exerciseType: null,
-      avgHeartRateBpm: null,
-      maxHeartRateBpm: null,
-      activeZoneMinutes: null,
-      steps: null,
-      elevationGainM: null,
-    };
-  }
-
-  const inner = asRecord(root.exercise) ?? root;
-  const metricsSummary = asRecord(inner.metricsSummary) ?? asRecord(inner.metrics);
-
-  const elevationGainDirect = asFiniteNumber(
-    metricsSummary?.elevationGainMeters ?? inner.elevationGainM ?? inner.elevationGainMeters,
-  );
-  const elevationGainMm = asFiniteNumber(
-    metricsSummary?.elevationGainMillimeters ?? inner.elevationGainMillimeters,
-  );
-  const elevationGainM =
-    elevationGainDirect !== null
-      ? elevationGainDirect
-      : elevationGainMm !== null
-        ? roundTo(elevationGainMm / 1000, 2)
-        : null;
-
-  return {
-    exerciseType: asString(inner.exerciseType ?? inner.activityType ?? root.exerciseType),
-    avgHeartRateBpm: asFiniteNumber(
-      metricsSummary?.averageHeartRateBeatsPerMinute ??
-        metricsSummary?.avgHeartRateBpm ??
-        inner.averageHeartRate ??
-        inner.avgHeartRateBpm,
-    ),
-    maxHeartRateBpm: asFiniteNumber(
-      metricsSummary?.maxHeartRateBeatsPerMinute ??
-        metricsSummary?.maxHeartRateBpm ??
-        inner.maxHeartRate ??
-        inner.maxHeartRateBpm,
-    ),
-    activeZoneMinutes: asFiniteNumber(
-      metricsSummary?.activeZoneMinutes ?? inner.activeZoneMinutes,
-    ),
-    steps: asFiniteNumber(metricsSummary?.steps ?? inner.steps),
-    elevationGainM,
   };
 }
 

@@ -10,7 +10,12 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { personalRecords } from '../db/schema.js';
-import { parseDatePrefix, resolveUtcDateWindow } from '../domain/window.js';
+import {
+  compareTimestampsAsc,
+  resolveUtcDateWindow,
+  toUtcDateFromTimestamp,
+} from '../domain/window.js';
+import { compareUtf16 } from '../shared/sort.js';
 import { computeDedupState, toPublicRecord, type ComputedDedupState, type DedupInputRecord } from './core.js';
 import {
   DedupValidationError,
@@ -31,6 +36,8 @@ export interface UnifiedFeedQueryOptions {
   from?: string;
   to?: string;
   limit?: number;
+  /** Internal server-only option for uncapped aggregation (never parsed from HTTP). */
+  uncapped?: boolean;
   now?: Date;
 }
 
@@ -165,8 +172,8 @@ function buildUnifiedFeedItem(
   }
   keptBothLinks.sort(
     (a, b) =>
-      b.linkedRecord.startedAt.localeCompare(a.linkedRecord.startedAt) ||
-      a.override.id.localeCompare(b.override.id),
+      compareTimestampsAsc(b.linkedRecord.startedAt, a.linkedRecord.startedAt) ||
+      compareUtf16(a.override.id, b.override.id),
   );
 
   const prCount =
@@ -232,26 +239,31 @@ export function queryUnifiedFeed(
     ? (() => {
         let earliestDate: string | undefined;
         for (const rec of records) {
-          const datePrefix = parseDatePrefix(rec.startedAt);
-          if (datePrefix && (!earliestDate || datePrefix < earliestDate)) {
-            earliestDate = datePrefix;
+          const recDate = toUtcDateFromTimestamp(rec.startedAt);
+          if (recDate && (!earliestDate || recDate < earliestDate)) {
+            earliestDate = recDate;
           }
         }
         return resolveUtcDateWindow(options.range, options.now ?? new Date(), earliestDate);
       })()
     : null;
 
+  const hasFromBound = fromMs !== null && Number.isFinite(fromMs);
+  const hasToBound = toMs !== null && Number.isFinite(toMs);
   const filtered = records.filter((rec) => {
     if (dateWindow) {
-      const recDate = parseDatePrefix(rec.startedAt);
+      const recDate = toUtcDateFromTimestamp(rec.startedAt);
       if (!recDate || recDate < dateWindow.windowStartDate || recDate > dateWindow.windowEndDate) {
         return false;
       }
     }
-    if (fromMs !== null && Number.isFinite(fromMs) && rec.startedAtMs < fromMs) {
+    if ((hasFromBound || hasToBound) && !Number.isFinite(rec.startedAtMs)) {
       return false;
     }
-    if (toMs !== null && Number.isFinite(toMs) && rec.startedAtMs > toMs) {
+    if (hasFromBound && rec.startedAtMs < fromMs) {
+      return false;
+    }
+    if (hasToBound && rec.startedAtMs > toMs) {
       return false;
     }
     if (sourceFilter !== 'all' && rec.source !== sourceFilter) {
@@ -267,14 +279,14 @@ export function queryUnifiedFeed(
   }).length;
   const hiddenDuplicates = totalRaw - totalDeduplicated;
 
-  const visible = filtered
+  const sortedVisible = filtered
     .filter((rec) => {
       if (includeDuplicates) return true;
       const state = computed.assignments.get(rec.id);
       return !(state?.isDuplicate ?? false);
     })
-    .sort((a, b) => b.startedAtMs - a.startedAtMs || a.id.localeCompare(b.id))
-    .slice(0, limit);
+    .sort((a, b) => b.startedAtMs - a.startedAtMs || compareUtf16(a.id, b.id));
+  const visible = options?.uncapped ? sortedVisible : sortedVisible.slice(0, limit);
 
   const items: UnifiedFeedItem[] = visible.map((rec) =>
     buildUnifiedFeedItem(rec, computed, byId, groupById, exerciseNamesByWorkoutId, allPrs),
