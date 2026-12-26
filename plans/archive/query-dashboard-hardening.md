@@ -16,7 +16,7 @@ file per the real-work skill (Section 3).
 
 **Branch:** `fix/query-dashboard-hardening` off `main` (`dce0fda`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md).
 
 **Related skills:** `coordinator`, `real-work`, `tdd`, `code-review`, `wb2-react`.
 
