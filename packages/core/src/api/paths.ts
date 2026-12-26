@@ -84,3 +84,10 @@ export function buildBiometricsPath(params?: BiometricsQueryParams): string {
   }
   return '/api/biometrics';
 }
+
+export const XLSX_MIME_TYPE =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+export const GOOGLE_DRIVE_EXPORT_STATUS_PATH = '/api/export/google-drive/status';
+export const GOOGLE_DRIVE_DISCONNECT_PATH = '/auth/google-drive/disconnect';
+export const EXPORT_XLSX_PATH = '/api/export/xlsx';
+export const EXPORT_GOOGLE_SHEETS_PATH = '/api/export/google-sheets';

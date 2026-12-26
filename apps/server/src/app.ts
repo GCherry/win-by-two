@@ -10,6 +10,7 @@ import { registerAskAndLlmRoutes } from './routes/ask-llm.js';
 import { registerAuthAndSyncRoutes } from './routes/auth-sync.js';
 import type { AppRouteContext } from './routes/context.js';
 import { registerDataRoutes } from './routes/data.js';
+import { registerExportRoutes } from './routes/export.js';
 
 export interface CreateAppOptions {
   dbPath?: string;
@@ -129,6 +130,7 @@ export function createApp(options?: CreateAppOptions) {
   registerDataRoutes(app, ctx);
   registerAuthAndSyncRoutes(app, ctx);
   registerAskAndLlmRoutes(app, ctx);
+  registerExportRoutes(app, ctx);
 
   return app;
 }

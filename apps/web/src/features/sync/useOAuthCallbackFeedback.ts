@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { healthQueryOptions } from '@wb2/core/hooks';
-import type { DataSourceId } from '@wb2/core/types';
+import { healthQueryOptions, wb2Keys } from '@wb2/core/hooks';
+import type { OAuthTokenSource } from '@wb2/core/types';
 import { useEffect, useRef, useState } from 'react';
 import { wb2Client } from '../../app/providers.js';
 import type { OAuthCallbackFeedback } from './OAuthFeedbackBanner.js';
@@ -38,16 +38,29 @@ function parseOAuthCallbackFromUrl(): ParsedOAuthUrl {
   const rawSource = params.get('oauth');
   const rawStatus = params.get('status');
   const rawReason = params.get('reason');
-  const hasNav = params.has('nav');
+  const hasAuxParams = params.has('nav') || params.has('export');
 
-  const source: DataSourceId | null =
-    rawSource === 'google-health' || rawSource === 'fitbod' ? rawSource : null;
+  const source: OAuthTokenSource | null =
+    rawSource === 'google-health' || rawSource === 'fitbod' || rawSource === 'google-drive'
+      ? rawSource
+      : null;
 
   if (!source) {
-    return { feedback: null, hasParamsToStrip: hasNav };
+    return { feedback: null, hasParamsToStrip: hasAuxParams };
   }
 
   if (rawStatus === 'connected') {
+    if (source === 'google-drive') {
+      return {
+        feedback: {
+          source,
+          status: 'connected',
+          phase: 'synced',
+          message: 'Connected — ready to export to Google Sheets.',
+        },
+        hasParamsToStrip: true,
+      };
+    }
     return {
       feedback: {
         source,
@@ -101,18 +114,28 @@ export function useOAuthCallbackFeedback(invalidateSyncedData: () => Promise<voi
     params.delete('status');
     params.delete('reason');
     params.delete('nav');
+    params.delete('export');
     const nextSearch = params.toString();
     const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
     window.history.replaceState({}, '', nextUrl);
 
     if (initial.feedback) {
-      void invalidateRef.current();
+      if (initial.feedback.source === 'google-drive') {
+        void queryClient.invalidateQueries({ queryKey: wb2Keys.googleDriveExportStatus() });
+      } else {
+        void invalidateRef.current();
+      }
     }
-  }, [initial]);
+  }, [initial, queryClient]);
 
   useEffect(() => {
     const target = initial.feedback;
-    if (!target || target.status !== 'connected' || dismissedRef.current) {
+    if (
+      !target ||
+      target.status !== 'connected' ||
+      target.source === 'google-drive' ||
+      dismissedRef.current
+    ) {
       return;
     }
 

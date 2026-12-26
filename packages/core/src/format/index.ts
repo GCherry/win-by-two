@@ -276,3 +276,35 @@ export function formatElevation(elevationGainM: number, units: UnitSystem): stri
   return `${formatCount(elevationGainM)} m`;
 }
 
+export function metersToDisplayDistance(distanceM: number, units: UnitSystem): number {
+  const raw = units === 'imperial' ? metersToMiles(distanceM) : distanceM / 1000;
+  return Math.round(raw * 100) / 100;
+}
+
+export function convertPersonalRecordNumericValue(
+  value: number,
+  prUnit: string,
+  units: UnitSystem,
+): { value: number; unit: string } {
+  const normalized = prUnit.trim().toLowerCase();
+  if (normalized === 'kg') {
+    return {
+      value: kgToDisplayWeight(value, units),
+      unit: units === 'imperial' ? 'lb' : 'kg',
+    };
+  }
+  if (normalized === 'm') {
+    return {
+      value: metersToDisplayDistance(value, units),
+      unit: units === 'imperial' ? 'mi' : 'km',
+    };
+  }
+  if (normalized === 's' || normalized === 'sec') {
+    return { value: Math.round(value * 10) / 10, unit: 'sec' };
+  }
+  if (normalized === 'reps') {
+    return { value: Math.round(value), unit: 'reps' };
+  }
+  return { value, unit: prUnit.trim() || '' };
+}
+

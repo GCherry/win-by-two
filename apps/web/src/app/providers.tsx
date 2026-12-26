@@ -49,10 +49,13 @@ export interface ShellContextValue {
   workoutsTab: WorkoutsTab;
   setWorkoutsTab: (tab: WorkoutsTab) => void;
   isAskDrawerOpen: boolean;
+  isExportModalOpen: boolean;
   activeConversationId: string | null;
   askStreamState: AskStreamState | null;
   openAskDrawer: (conversationId?: string | null) => void;
   closeAskDrawer: () => void;
+  openExportModal: () => void;
+  closeExportModal: () => void;
   startAskStream: (prompt: string, conversationId?: string | null) => Promise<void>;
   stopAskStream: () => void;
   submitQuickAsk: (prompt: string) => void;
@@ -135,10 +138,18 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
     if (typeof window === 'undefined') {
       return 'dashboard';
     }
-    return parseNavDestinationParam(new URLSearchParams(window.location.search).get('nav')) ?? 'dashboard';
+    const parsed = parseNavDestinationParam(new URLSearchParams(window.location.search).get('nav'));
+    return parsed === 'export-excel' ? 'dashboard' : (parsed ?? 'dashboard');
   });
   const [workoutsTab, setWorkoutsTab] = useState<WorkoutsTab>('feed');
   const [isAskDrawerOpen, setIsAskDrawerOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    const params = new URLSearchParams(window.location.search);
+    return params.get('export') === 'open' || params.get('nav') === 'export-excel';
+  });
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [askStreamState, setAskStreamState] = useState<AskStreamState | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -158,10 +169,22 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setActiveNav = (dest: NavDestination) => {
+    if (dest === 'export-excel') {
+      setIsExportModalOpen(true);
+      return;
+    }
     setActiveNavState(dest);
     if (dest === 'ask-wb2') {
       setIsAskDrawerOpen(false);
     }
+  };
+
+  const openExportModal = () => {
+    setIsExportModalOpen(true);
+  };
+
+  const closeExportModal = () => {
+    setIsExportModalOpen(false);
   };
 
   const openAskDrawer = (conversationId?: string | null) => {
@@ -359,10 +382,13 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
         workoutsTab,
         setWorkoutsTab,
         isAskDrawerOpen,
+        isExportModalOpen,
         activeConversationId,
         askStreamState,
         openAskDrawer,
         closeAskDrawer,
+        openExportModal,
+        closeExportModal,
         startAskStream,
         stopAskStream,
         submitQuickAsk,

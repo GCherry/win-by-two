@@ -7,11 +7,17 @@ export interface Wb2StreamReader {
   cancel?(): Promise<unknown>;
 }
 
+export interface Wb2FetchHeaders {
+  get(name: string): string | null;
+}
+
 export interface Wb2FetchResponse {
   readonly ok: boolean;
   readonly status: number;
   json(): Promise<unknown>;
   text?(): Promise<string>;
+  arrayBuffer?(): Promise<ArrayBuffer>;
+  readonly headers?: Wb2FetchHeaders;
   readonly body?: { getReader(): Wb2StreamReader } | null;
 }
 
@@ -24,15 +30,24 @@ export interface Wb2FetchInit {
 
 export type Wb2Fetch = (input: string, init?: Wb2FetchInit) => Promise<Wb2FetchResponse>;
 
+export interface Wb2ApiErrorOptions {
+  code?: string;
+  requiresReconnect?: boolean;
+}
+
 export class Wb2ApiError extends Error {
   readonly status: number;
   readonly path: string;
+  readonly code?: string;
+  readonly requiresReconnect?: boolean;
 
-  constructor(status: number, path: string, message?: string) {
+  constructor(status: number, path: string, message?: string, options?: Wb2ApiErrorOptions) {
     super(message ?? `WB2 API request failed (${status}) for ${path}`);
     this.name = 'Wb2ApiError';
     this.status = status;
     this.path = path;
+    this.code = options?.code;
+    this.requiresReconnect = options?.requiresReconnect;
   }
 }
 
@@ -112,15 +127,56 @@ export function createUtf8Decoder(): {
   };
 }
 
-export async function extractApiErrorMessage(response: Wb2FetchResponse): Promise<string | undefined> {
+export interface ExtractedApiErrorDetails {
+  message?: string;
+  code?: string;
+  requiresReconnect?: boolean;
+}
+
+export async function extractApiErrorDetails(
+  response: Wb2FetchResponse,
+): Promise<ExtractedApiErrorDetails> {
   try {
-    const parsed = (await response.json()) as { error?: unknown } | null;
-    if (parsed && typeof parsed === 'object' && typeof parsed.error === 'string') {
-      const trimmed = parsed.error.trim();
-      return trimmed.length > 0 ? trimmed : undefined;
+    const parsed = (await response.json()) as {
+      error?: unknown;
+      code?: unknown;
+      requiresReconnect?: unknown;
+    } | null;
+    if (parsed && typeof parsed === 'object') {
+      const message =
+        typeof parsed.error === 'string' && parsed.error.trim().length > 0
+          ? parsed.error.trim()
+          : undefined;
+      const code =
+        typeof parsed.code === 'string' && parsed.code.trim().length > 0
+          ? parsed.code.trim()
+          : undefined;
+      const requiresReconnect =
+        typeof parsed.requiresReconnect === 'boolean' ? parsed.requiresReconnect : undefined;
+      return { message, code, requiresReconnect };
     }
   } catch {
     // Response may be plain text or empty; fall back to default status message.
   }
-  return undefined;
+  return {};
+}
+
+export async function extractApiErrorMessage(response: Wb2FetchResponse): Promise<string | undefined> {
+  return (await extractApiErrorDetails(response)).message;
+}
+
+export function parseContentDispositionFilename(
+  header: string | null | undefined,
+  fallback: string,
+): string {
+  if (!header) {
+    return fallback;
+  }
+  const quoted = /filename="([^"]+)"/i.exec(header);
+  const unquoted = /filename=([^;\s]+)/i.exec(header);
+  const candidate = (quoted?.[1] ?? unquoted?.[1] ?? '').trim();
+  const sanitized = candidate
+    .replace(/[^A-Za-z0-9._-]/g, '-')
+    .replace(/^-+/, '');
+  return sanitized.length > 0 ? sanitized : fallback;
 }

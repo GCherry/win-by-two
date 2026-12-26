@@ -5,6 +5,7 @@ import type {
   ByoLlmProviderId,
   CreateConversationInput,
   DataSourceId,
+  ExportWorkbookRequest,
   LlmProviderId,
   SyncTriggerMode,
   TimeRange,
@@ -51,6 +52,7 @@ export const wb2Keys = {
   ollamaModelsAll: () => [...wb2Keys.all, 'ollama-models'] as const,
   ollamaModels: (baseUrl?: string) =>
     [...wb2Keys.ollamaModelsAll(), baseUrl?.trim() || 'default'] as const,
+  googleDriveExportStatus: () => [...wb2Keys.all, 'google-drive-export-status'] as const,
 };
 
 export function healthQueryOptions(client: Wb2Client) {
@@ -272,5 +274,32 @@ export function ollamaModelsQueryOptions(
 export function testLlmConnectionMutationOptions(client: Wb2Client) {
   return {
     mutationFn: (input?: { provider?: LlmProviderId }) => client.testLlmConnection(input),
+  };
+}
+
+export function googleDriveExportStatusQueryOptions(client: Wb2Client) {
+  return queryOptions({
+    queryKey: wb2Keys.googleDriveExportStatus(),
+    queryFn: ({ signal }) => client.getGoogleDriveExportStatus({ signal }),
+    staleTime: 30_000,
+    retry: 1,
+  });
+}
+
+export function disconnectGoogleDriveMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: () => client.disconnectGoogleDrive(),
+  };
+}
+
+export function exportXlsxMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (input: ExportWorkbookRequest) => client.exportXlsx(input),
+  };
+}
+
+export function exportGoogleSheetsMutationOptions(client: Wb2Client) {
+  return {
+    mutationFn: (input: ExportWorkbookRequest) => client.exportGoogleSheets(input),
   };
 }

@@ -23,6 +23,9 @@ Local-first fitness tracker and query UI combining **Fitbod MCP** and the **Goog
   - **In-app LLM providers (optional):** Connect local **Ollama** (with `/api/tags` model auto-discovery and automatic structured snapshot fallback when a model lacks tool calling) or a **BYO API Key** provider (**Gemini**, **Anthropic**, **OpenAI**, or **OpenAI-compatible**). Responses stream live via SSE (`POST /api/ask/stream`) over 8 typed read-only SQLite query tools, render a collapsible **"Data used"** provenance block on each assistant reply (queried tools, date window, per-source freshness, provider/model, and fallback mode), and handle partial-source states gracefully when one integration is disconnected or expired.
 - **Resilient Sync:**
   - Parallel per-source sync with stale-only auto-sync on app open (`> 60m`), resumable checkpointed Fitbod backfill with cache skipping and `Retry-After` pacing, Google Health `dailyRollUp` / `reconcile` sync, proactive `≤ 24h` expiry badges, and non-blocking reconnect banners for 7-day OAuth expiry.
+- **Excel (`.xlsx`) & Google Sheets Export:**
+  - Accessible **Export** modal (from both the Top Bar and Left Icon Rail) powered by a shared server-side `exceljs` 6-tab workbook builder (`Summary Report`, `Daily Rollup`, `Workouts`, `Workout Sets`, `Activities`, `PRs`) with `Full Workbook` and `Shareable Report` presets, custom tab selection, active/custom date ranges, active Settings units, native Excel numeric/date types, AutoFilter, frozen headers, formula-injection neutralization, and per-Sync Source freshness metadata (100% **No-LLM** native).
+  - Always-available offline `.xlsx` downloads from the local SQLite cache plus optional one-click **Export to Google Sheets** via an isolated `google-drive` OAuth flow (`drive.file` scope, strictly separated from Google Health API `v4`).
 
 ## Local Setup
 
@@ -79,8 +82,11 @@ Optional `.env` overrides (see `.env.example`):
 
 - `GOOGLE_CLIENT_SECRET_PATH` (default: `./client_secret.json`)
 - `GOOGLE_REDIRECT_URI` (default: `http://127.0.0.1:8765/auth/google/callback`, follows `PORT`)
+- `GOOGLE_DRIVE_REDIRECT_URI` (optional; defaults to `GOOGLE_REDIRECT_URI`, dispatching strictly on server OAuth state for Google Sheets export)
 - `WB2_WEB_URL` (default: `http://127.0.0.1:5173`)
 - `WB2_LIVE_GOOGLE_TEST=1` to opt into the live Google Health integration test
+
+To use one-click **Export to Google Sheets**, also enable **Google Drive API** in **APIs & Services -> Library** in your Google Cloud project and connect Google Drive inside the **Export** modal or **Settings -> Export Integrations** (uses a separate `drive.file` token). Offline `.xlsx` download requires no Google API or OAuth connection.
 
 ### Ask WB2 In-App LLM Setup (Optional)
 

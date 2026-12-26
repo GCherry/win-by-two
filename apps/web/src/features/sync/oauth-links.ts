@@ -19,3 +19,20 @@ export function buildOAuthStartHref(source: DataSourceId, activeNav: NavDestinat
     activeNav === 'dashboard' ? '/' : encodeURIComponent(`/?nav=${activeNav}`);
   return `/auth/${segment}/start?returnTo=${encodedReturnTo}`;
 }
+
+export function buildGoogleDriveOAuthStartHref(
+  activeNav: NavDestination,
+  openExportModalOnReturn = true,
+): string {
+  const safeNav = activeNav === 'export-excel' ? 'dashboard' : activeNav;
+  const params = new URLSearchParams();
+  if (safeNav !== 'dashboard') {
+    params.set('nav', safeNav);
+  }
+  if (openExportModalOnReturn) {
+    params.set('export', 'open');
+  }
+  const qs = params.toString();
+  const returnPath = qs ? `/?${qs}` : '/';
+  return `/auth/google-drive/start?returnTo=${encodeURIComponent(returnPath)}`;
+}

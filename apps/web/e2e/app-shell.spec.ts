@@ -277,22 +277,75 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
   test('navigates across all 5 Icon Rail destinations', async ({ page }) => {
     await page.goto('/');
 
-    const destinations = [
+    const viewDestinations = [
       'Workouts & Biometrics',
       'Ask WB2',
-      'Export Excel',
       'Settings',
       'Dashboard',
     ];
 
-    for (const label of destinations) {
+    for (const label of viewDestinations) {
       await page.getByRole('button', { name: label }).click();
       await expect(page.getByRole('heading', { level: 1, name: label })).toBeVisible();
       if (label === 'Settings') {
         await expect(page.getByTestId('source-card-fitbod')).toBeVisible();
         await expect(page.getByTestId('source-card-google-health')).toBeVisible();
+        await expect(page.getByTestId('export-card-google-drive')).toBeVisible();
       }
     }
+
+    // Export Excel opens the overlay modal without leaving Dashboard
+    await page.getByRole('button', { name: 'Export Excel' }).click();
+    const modal = page.getByTestId('export-modal');
+    await expect(modal).toBeVisible();
+    await expect(modal.getByRole('heading', { level: 1, name: 'Export Workbook' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+  });
+
+  test('opens Export modal from Top Bar and downloads .xlsx offline even when Drive is disconnected', async ({
+    page,
+  }) => {
+    await page.route('**/api/export/google-drive/status', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          source: 'google-drive',
+          label: 'Google Drive',
+          state: 'disconnected',
+          oauthConfigured: true,
+          refreshTokenExpiresAt: null,
+          expiringSoon: false,
+          detail: 'Not connected yet',
+        }),
+      });
+    });
+
+    await page.route('**/api/export/xlsx', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers: {
+          'Content-Disposition': 'attachment; filename="wb2-shareable-report-7d-2026-12-25.xlsx"',
+        },
+        body: Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+      });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const modal = page.getByTestId('export-modal');
+    await expect(modal).toBeVisible();
+    await modal.getByRole('button', { name: 'Shareable Report (3 tabs)' }).click();
+    await expect(modal.getByRole('button', { name: 'Export to Google Sheets' })).toBeDisabled();
+
+    const downloadPromise = page.waitForEvent('download');
+    await modal.getByRole('button', { name: 'Download .xlsx' }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe('wb2-shareable-report-7d-2026-12-25.xlsx');
+    await expect(modal.getByText('Downloaded wb2-shareable-report-7d-2026-12-25.xlsx')).toBeVisible();
   });
 
   test('renders embedded Dashboard feed, lazy Workout drill-down, dedup drawer, and Workouts & Biometrics tabs', async ({

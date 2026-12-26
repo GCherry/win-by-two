@@ -13,7 +13,6 @@ import { GoogleSyncError } from '../google/errors.js';
 import {
   buildGoogleAuthUrl,
   disconnectGoogleHealth,
-  exchangeGoogleAuthCode,
   revokePoisonedGoogleHealthTokenIfNeeded,
 } from '../google/oauth.js';
 import { syncGoogleHealth } from '../google/sync.js';
@@ -21,6 +20,7 @@ import { mapSyncErrorCodeToHttpStatus, readOptionalJsonObject } from '../shared/
 import { recordSyncState } from '../shared/sync-state.js';
 import { runParallelSync } from '../sync/orchestrator.js';
 import { buildWebRedirectUrl, type AppRouteContext } from './context.js';
+import { handleGoogleOAuthCallback } from './google-callback.js';
 
 export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void {
   const {
@@ -78,105 +78,7 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
     return c.redirect(url, 302);
   });
 
-  app.get('/auth/google/callback', async (c) => {
-    const googleConfig = resolveGoogleConfig();
-    if (!googleConfig) {
-      return c.json(
-        {
-          error: 'Google OAuth credentials not configured (.env or client_secret.json)',
-          code: 'missing_credentials',
-        },
-        503,
-      );
-    }
-
-    const oauthError = c.req.query('error');
-    const state = c.req.query('state');
-    if (oauthError) {
-      const validPending = state ? googleStateStore.consume(state, getNow().getTime()) : null;
-      if (validPending) {
-        const nowIso = getNow().toISOString();
-        recordSyncState(dbHandle.db, 'google-health', {
-          status: 'needs-reconnect',
-          lastAttemptAt: nowIso,
-          lastErrorCode: 'auth_revoked',
-          lastErrorMessage: `Google OAuth denied (${oauthError}) — Reconnect required`,
-          updatedAt: nowIso,
-        });
-      }
-      return c.redirect(
-        buildWebRedirectUrl(googleConfig.webAppUrl, validPending?.returnPath ?? '/', {
-          oauth: 'google-health',
-          status: 'error',
-          reason: oauthError,
-        }),
-        302,
-      );
-    }
-
-    const code = c.req.query('code');
-    if (!code || !state) {
-      return c.json({ error: 'Missing OAuth code or state parameter' }, 400);
-    }
-
-    const pending = googleStateStore.consume(state, getNow().getTime());
-    if (!pending) {
-      return c.redirect(
-        buildWebRedirectUrl(googleConfig.webAppUrl, '/', {
-          oauth: 'google-health',
-          status: 'error',
-          reason: 'invalid_state',
-        }),
-        302,
-      );
-    }
-
-    try {
-      const { returnPath } = await exchangeGoogleAuthCode(
-        dbHandle.db,
-        googleConfig,
-        { code, pending },
-        {
-          fetchFn: options?.fetchFn,
-          now: getNow,
-        },
-      );
-
-      // Trigger automatic sync immediately after OAuth callback without blocking browser redirect
-      const syncPromise = syncGoogleHealth(dbHandle.db, googleConfig, {
-        fetchFn: options?.fetchFn,
-        now: getNow,
-        sleep: options?.sleep,
-      }).catch(() => undefined);
-      options?.onAutoSyncScheduled?.(syncPromise);
-
-      return c.redirect(
-        buildWebRedirectUrl(googleConfig.webAppUrl, returnPath, {
-          oauth: 'google-health',
-          status: 'connected',
-        }),
-        302,
-      );
-    } catch (err) {
-      const message =
-        err instanceof GoogleSyncError ? err.userMessage : 'Google OAuth callback failed';
-      const nowIso = getNow().toISOString();
-      recordSyncState(dbHandle.db, 'google-health', {
-        status: 'needs-reconnect',
-        lastAttemptAt: nowIso,
-        lastErrorCode: err instanceof GoogleSyncError ? err.code : 'auth_revoked',
-        lastErrorMessage: message,
-        updatedAt: nowIso,
-      });
-      return c.redirect(
-        buildWebRedirectUrl(googleConfig.webAppUrl, pending.returnPath, {
-          oauth: 'google-health',
-          status: 'error',
-        }),
-        302,
-      );
-    }
-  });
+  app.get('/auth/google/callback', (c) => handleGoogleOAuthCallback(c, ctx));
 
   app.post('/auth/google/disconnect', async (c) => {
     const googleConfig = resolveGoogleConfig();

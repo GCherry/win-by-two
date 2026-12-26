@@ -4,7 +4,6 @@ import {
   THEME_PALETTES,
   TIME_RANGES,
 } from '@wb2/core/domain';
-import { formatTimeRangeLabel, formatWeight } from '@wb2/core/format';
 import {
   healthQueryOptions,
   triggerParallelSyncMutationOptions,
@@ -27,6 +26,7 @@ import { useEffect, useRef } from 'react';
 import { AskWb2View } from '../features/ask-wb2/AskWb2View.js';
 import { AskWb2Drawer } from '../features/ask-wb2/components/AskWb2Drawer.js';
 import { DashboardView } from '../features/dashboard/DashboardView.js';
+import { ExportModal } from '../features/export/ExportModal.js';
 import { SettingsView } from '../features/settings/SettingsView.js';
 import { OAuthFeedbackBanner } from '../features/sync/OAuthFeedbackBanner.js';
 import { ReconnectBanner } from '../features/sync/ReconnectBanner.js';
@@ -96,6 +96,8 @@ export function AppShell() {
   const {
     activeNav,
     setActiveNav,
+    isExportModalOpen,
+    openExportModal,
     palette,
     setPalette,
     mode,
@@ -109,7 +111,6 @@ export function AppShell() {
   const queryClient = useQueryClient();
   const healthQuery = useQuery(healthQueryOptions(wb2Client));
   const sources = healthQuery.data?.sources ?? DEFAULT_SOURCES;
-  const activeItem = NAV_ITEMS.find((item) => item.id === activeNav) ?? NAV_ITEMS[0]!;
 
   const invalidateSyncedData = async () => {
     await Promise.all([
@@ -191,14 +192,17 @@ export function AppShell() {
         <ul className="flex flex-col items-center gap-2 w-full px-2">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = item.id === activeNav;
+            const isExportItem = item.id === 'export-excel';
+            const isActive = isExportItem ? isExportModalOpen : item.id === activeNav;
             return (
               <li key={item.id} className="w-full flex justify-center">
                 <button
                   type="button"
                   aria-label={item.label}
-                  aria-current={isActive ? 'page' : undefined}
-                  onClick={() => setActiveNav(item.id)}
+                  aria-current={!isExportItem && isActive ? 'page' : undefined}
+                  aria-haspopup={isExportItem ? 'dialog' : undefined}
+                  aria-expanded={isExportItem ? isExportModalOpen : undefined}
+                  onClick={() => (isExportItem ? openExportModal() : setActiveNav(item.id))}
                   className={`min-h-11 min-w-11 w-12 h-12 rounded-xl flex items-center justify-center transition ${
                     isActive
                       ? 'bg-accent text-accent-ink shadow-sm'
@@ -367,7 +371,9 @@ export function AppShell() {
             {/* Export Button */}
             <button
               type="button"
-              onClick={() => setActiveNav('export-excel')}
+              aria-haspopup="dialog"
+              aria-expanded={isExportModalOpen}
+              onClick={openExportModal}
               className="min-h-9 px-3 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -389,47 +395,20 @@ export function AppShell() {
 
         {/* Main Content Area */}
         <main id="main-content" tabIndex={-1} className="flex-1 p-6 space-y-6">
-          {activeNav === 'dashboard' ? (
-            <DashboardView />
-          ) : activeNav === 'workouts-biometrics' ? (
+          {activeNav === 'workouts-biometrics' ? (
             <WorkoutsBiometricsView />
           ) : activeNav === 'ask-wb2' ? (
             <AskWb2View />
           ) : activeNav === 'settings' ? (
             <SettingsView />
           ) : (
-            <section className="rounded-[18px] border border-line bg-surface p-6 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h1 className="display-type text-3xl text-ink">{activeItem.label}</h1>
-                <span className="text-xs font-semibold px-3 py-1 rounded-full bg-surface-2 text-ink num">
-                  {formatTimeRangeLabel(timeRange)} · {units === 'imperial' ? 'US Imperial' : 'Metric'}
-                </span>
-              </div>
-              <p className="text-sm text-muted max-w-2xl">{activeItem.description}</p>
-              <div className="pt-2 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="rounded-xl border border-line bg-surface-2 p-4">
-                  <div className="text-xs uppercase tracking-wider text-muted">Active Window</div>
-                  <div className="stat-num text-2xl text-ink mt-1">{timeRange}</div>
-                </div>
-                <div className="rounded-xl border border-line bg-surface-2 p-4">
-                  <div className="text-xs uppercase tracking-wider text-muted">Sample Weight Unit</div>
-                  <div className="stat-num text-2xl text-ink mt-1">
-                    {formatWeight(100, units)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-line bg-surface-2 p-4">
-                  <div className="text-xs uppercase tracking-wider text-muted">Theme</div>
-                  <div className="stat-num text-lg text-ink mt-1">
-                    {palette === 'mint-gold-black' ? 'Mint · Gold' : 'Gold · Black'} ({mode})
-                  </div>
-                </div>
-              </div>
-            </section>
+            <DashboardView />
           )}
         </main>
       </div>
 
       <AskWb2Drawer />
+      <ExportModal />
     </div>
   );
 }

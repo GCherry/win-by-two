@@ -7,6 +7,7 @@ export interface PendingAuthEntry {
   redirectUri: string;
   returnPath: string;
   expiresAtMs: number;
+  tokenSource?: 'google-health' | 'google-drive';
   expectedIssuer?: string;
   requireIssuerParam?: boolean;
 }

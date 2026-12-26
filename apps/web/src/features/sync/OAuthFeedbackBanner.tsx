@@ -1,10 +1,10 @@
-import type { DataSourceId } from '@wb2/core/types';
+import type { OAuthTokenSource } from '@wb2/core/types';
 import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 
 export type OAuthFeedbackPhase = 'syncing' | 'synced' | 'error';
 
 export interface OAuthCallbackFeedback {
-  source: DataSourceId;
+  source: OAuthTokenSource;
   status: 'connected' | 'error';
   phase: OAuthFeedbackPhase;
   message: string;
@@ -15,8 +15,10 @@ export interface OAuthFeedbackBannerProps {
   onDismiss: () => void;
 }
 
-function getSourceLabel(source: DataSourceId): string {
-  return source === 'google-health' ? 'Google Health' : 'Fitbod MCP';
+function getSourceLabel(source: OAuthTokenSource): string {
+  if (source === 'google-health') return 'Google Health';
+  if (source === 'google-drive') return 'Google Drive';
+  return 'Fitbod MCP';
 }
 
 export function OAuthFeedbackBanner({ feedback, onDismiss }: OAuthFeedbackBannerProps) {
