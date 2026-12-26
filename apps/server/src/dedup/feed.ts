@@ -248,6 +248,8 @@ export function queryUnifiedFeed(
       })()
     : null;
 
+  const hasFromBound = fromMs !== null && Number.isFinite(fromMs);
+  const hasToBound = toMs !== null && Number.isFinite(toMs);
   const filtered = records.filter((rec) => {
     if (dateWindow) {
       const recDate = toUtcDateFromTimestamp(rec.startedAt);
@@ -255,10 +257,13 @@ export function queryUnifiedFeed(
         return false;
       }
     }
-    if (fromMs !== null && Number.isFinite(fromMs) && rec.startedAtMs < fromMs) {
+    if ((hasFromBound || hasToBound) && !Number.isFinite(rec.startedAtMs)) {
       return false;
     }
-    if (toMs !== null && Number.isFinite(toMs) && rec.startedAtMs > toMs) {
+    if (hasFromBound && rec.startedAtMs < fromMs) {
+      return false;
+    }
+    if (hasToBound && rec.startedAtMs > toMs) {
       return false;
     }
     if (sourceFilter !== 'all' && rec.source !== sourceFilter) {

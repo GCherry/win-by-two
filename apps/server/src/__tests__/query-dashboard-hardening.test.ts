@@ -20,8 +20,12 @@ import {
 } from '../db/schema.js';
 import { matchPersonalRecordsForWorkout, queryUnifiedFeed } from '../dedup/engine.js';
 import { computeMuscleLoad, finalizeMuscleLoadItems } from '../domain/muscle-load.js';
+import { isPreferredSleepSession } from '../domain/sleep.js';
 import {
+  compareTimestampsAsc,
   getSqlPaddedIsoWindowBounds,
+  parseDatePrefix,
+  parseTimestampMs,
   QueryWindowValidationError,
   resolveQueryWindow,
   toUtcDateFromTimestamp,
@@ -705,5 +709,221 @@ describe('query & dashboard hardening (#79)', () => {
       .values({ id: 'ss-1', overallScore: 80, muscleScoresJson: '{}', capturedAt: '2026-12-18T10:00:00Z', rawJson: '{}' })
       .run();
     expect(queryPersonalRecords(db, { range: '7D', limit: 10, now: NOW }).exercises).toEqual(['Apple', 'bench']);
+  });
+
+  it('B1: rejects rollover dates with trailing timezone suffixes and invalid non-standard date prefixes', async () => {
+    const dbHandle = openMemDb();
+    const rolloverSamples = [
+      '2026-02-30Z',
+      '2026-02-30z',
+      '2026-02-30t10:00:00z',
+      '2026-02-29Z',
+      '2026-04-31Z',
+    ];
+    for (const sample of rolloverSamples) {
+      expect(parseTimestampMs(sample)).toBeNull();
+      expect(toUtcDateFromTimestamp(sample)).toBeNull();
+      expect(() => resolveQueryWindow({ from: sample }, '7D', NOW)).toThrow(
+        QueryWindowValidationError,
+      );
+      expect(() => resolveQueryWindow({ to: sample }, '7D', NOW)).toThrow(
+        QueryWindowValidationError,
+      );
+      const cliFrom = await runCli(['query', 'recent-training', '--from', sample], {
+        dbHandle,
+        now: () => NOW,
+      });
+      expect(cliFrom.exitCode).toBe(1);
+      const cliTo = await runCli(['query', 'recent-training', '--to', sample], {
+        dbHandle,
+        now: () => NOW,
+      });
+      expect(cliTo.exitCode).toBe(1);
+      const llmRes = executeReadOnlyQueryTool(
+        dbHandle.db,
+        'recent-training',
+        { from: sample },
+        { range: '7D', units: 'metric', now: NOW },
+      );
+      expect(llmRes.ok).toBe(false);
+    }
+    expect(parseDatePrefix('2026-99-99x')).toBeNull();
+  });
+
+  it('B2: returns 0 for equal-instant cross-offset timestamps so id tie-breakers agree across engines', () => {
+    expect(compareTimestampsAsc('2026-12-18T07:00:00Z', '2026-12-18T09:00:00+02:00')).toBe(0);
+    expect(
+      isPreferredSleepSession(
+        { id: 'sleep-a', endedAt: '2026-12-18T09:00:00+02:00', durationSec: 28800 },
+        { id: 'sleep-z', endedAt: '2026-12-18T07:00:00Z', durationSec: 28800 },
+      ),
+    ).toBe(true);
+    expect(
+      isPreferredSleepSession(
+        { id: 'sleep-z', endedAt: '2026-12-18T07:00:00Z', durationSec: 28800 },
+        { id: 'sleep-a', endedAt: '2026-12-18T09:00:00+02:00', durationSec: 28800 },
+      ),
+    ).toBe(false);
+
+    const { db } = openMemDb();
+    db.insert(sleepSessions)
+      .values([
+        {
+          id: 'sleep-z',
+          startedAt: '2026-12-17T23:00:00Z',
+          endedAt: '2026-12-18T07:00:00Z',
+          durationSec: 28800,
+          deepSec: null,
+          lightSec: null,
+          remSec: null,
+          awakeSec: null,
+          efficiency: 88,
+          rawJson: '{}',
+          updatedAt: NOW_ISO,
+        },
+        {
+          id: 'sleep-a',
+          startedAt: '2026-12-18T01:00:00+02:00',
+          endedAt: '2026-12-18T09:00:00+02:00',
+          durationSec: 28800,
+          deepSec: null,
+          lightSec: null,
+          remSec: null,
+          awakeSec: null,
+          efficiency: 94,
+          rawJson: '{}',
+          updatedAt: NOW_ISO,
+        },
+      ])
+      .run();
+
+    const rec = queryRecovery(db, { range: '7D', now: NOW });
+    const bio = queryBiometrics(db, { range: '7D', now: NOW });
+    const exportReq = validateExportWorkbookRequest({ preset: 'full', range: '7D' }, 'metric', '7D');
+    const exp = loadExportData(db, exportReq, { now: NOW });
+    expect(rec.data.daily.find((d) => d.date === '2026-12-18')?.sleepEfficiencyPct).toBe(94);
+    expect(bio.days.find((d) => d.date === '2026-12-18')?.sleepEfficiencyPct).toBe(94);
+    expect(exp.dailyRollup.find((d) => d.date === '2026-12-18')?.sleepEfficiencyPct).toBe(94);
+
+    db.insert(bodyMeasurements)
+      .values([
+        {
+          id: 'bm-z',
+          measuredAt: '2026-12-19T10:00:00Z',
+          weightKg: 82.5,
+          bodyFatPct: null,
+          source: 'google-health',
+          rawJson: '{}',
+          updatedAt: NOW_ISO,
+        },
+        {
+          id: 'bm-a',
+          measuredAt: '2026-12-19T12:00:00+02:00',
+          weightKg: 80.1,
+          bodyFatPct: null,
+          source: 'google-health',
+          rawJson: '{}',
+          updatedAt: NOW_ISO,
+        },
+      ])
+      .run();
+
+    const rollup = queryRollup(db, { range: '7D', period: 'weekly', now: NOW });
+    const dash = queryDashboard(db, { range: '7D', now: NOW });
+    const trends = queryBodyTrends(db, { range: '7D', now: NOW });
+    const expBody = loadExportData(db, exportReq, { now: NOW });
+    const bioBody = queryBiometrics(db, { range: '7D', now: NOW });
+    expect(rollup.data.buckets[0]?.latestWeightKg).toBe(82.5);
+    expect(dash.dailyTargets.body.latestWeightKg).toBe(82.5);
+    expect(trends.data.weight.latest).toBe(82.5);
+    expect(expBody.dailyRollup.find((d) => d.date === '2026-12-19')?.weightKg).toBe(82.5);
+    expect(bioBody.days.find((d) => d.date === '2026-12-19')?.weightKg).toBe(82.5);
+  });
+
+  it('drops malformed startedAt from bounded feed queries and malformed PR timestamps from same-day matching', () => {
+    const { db } = openMemDb();
+    db.insert(activities)
+      .values([
+        {
+          id: 'act-good',
+          externalId: 'act-good',
+          source: 'google-health',
+          type: 'run',
+          name: 'Valid Run',
+          startedAt: '2026-12-18T08:00:00Z',
+          endedAt: '2026-12-18T08:30:00Z',
+          durationSec: 1800,
+          distanceM: 5000,
+          caloriesKcal: 350,
+          avgHrBpm: null,
+          isDuplicate: false,
+          rawJson: '{}',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+        {
+          id: 'act-bad',
+          externalId: 'act-bad',
+          source: 'google-health',
+          type: 'run',
+          name: 'Bad Timestamp Run',
+          startedAt: 'not-a-timestamp',
+          endedAt: 'not-a-timestamp',
+          durationSec: 900,
+          distanceM: 2000,
+          caloriesKcal: 150,
+          avgHrBpm: null,
+          isDuplicate: false,
+          rawJson: '{}',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+        {
+          id: 'act-rollover',
+          externalId: 'act-rollover',
+          source: 'google-health',
+          type: 'run',
+          name: 'Rollover Run',
+          startedAt: '2026-02-30Z',
+          endedAt: '2026-02-30Z',
+          durationSec: 900,
+          distanceM: 2000,
+          caloriesKcal: 150,
+          avgHrBpm: null,
+          isDuplicate: false,
+          rawJson: '{}',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ])
+      .run();
+
+    const balance = queryActivityBalance(db, {
+      from: '2026-12-15',
+      to: '2026-12-19',
+      now: NOW,
+    });
+    expect(balance.data.googleActivitiesCount).toBe(1);
+    expect(balance.data.googleDistanceM).toBe(5000);
+    expect(balance.data.googleCaloriesKcal).toBe(350);
+
+    const matched = matchPersonalRecordsForWorkout(
+      { id: 'w-1', startedAt: '2026-12-19T10:00:00Z', endedAt: '2026-12-19T11:00:00Z' },
+      new Set(['bench press']),
+      [
+        {
+          id: 'pr-bad',
+          workoutId: null,
+          exerciseName: 'Bench Press',
+          metricType: 'max_weight',
+          value: 100,
+          unit: 'kg',
+          achievedAt: '2026-12-19bad-timestamp',
+          rawJson: '{}',
+          updatedAt: NOW_ISO,
+        },
+      ],
+    );
+    expect(matched).toEqual([]);
   });
 });

@@ -683,9 +683,12 @@ describe('DashboardView', () => {
     expect(screen.getByTestId('daily-weight-value')).toHaveTextContent('—');
     expect(screen.getByTestId('daily-calories-value')).toHaveTextContent('—');
     expect(container.textContent).not.toMatch(/\b(?:NaN|Infinity)\b/);
-    for (const circle of container.querySelectorAll('circle[stroke-dashoffset]')) {
+    const circles = container.querySelectorAll('circle[stroke-dashoffset]');
+    expect(circles.length).toBe(3);
+    for (const circle of circles) {
       expect(circle.getAttribute('stroke-dashoffset')).not.toBe('NaN');
       expect(circle.getAttribute('stroke-dashoffset')).not.toBe('Infinity');
+      expect(circle.getAttribute('stroke-dashoffset')).not.toBe('-Infinity');
     }
   });
 });

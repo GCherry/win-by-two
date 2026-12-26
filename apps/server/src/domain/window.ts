@@ -4,7 +4,7 @@ import { compareUtf16 } from '../shared/sort.js';
 
 export const DAY_MS = 86_400_000;
 export const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
-const LEADING_CALENDAR_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/;
+const CALENDAR_DATE_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})/;
 export const MAX_LOOKBACK_DAYS = 3650;
 export const BASELINE_LOOKBACK_MIN_DAYS = 7;
 export const BASELINE_LOOKBACK_MAX_DAYS = 365;
@@ -19,9 +19,9 @@ export class QueryWindowValidationError extends Error {
 }
 
 function isValidCalendarDatePrefix(trimmed: string): boolean {
-  const match = LEADING_CALENDAR_DATE_RE.exec(trimmed);
+  const match = CALENDAR_DATE_PREFIX_RE.exec(trimmed);
   if (!match) {
-    return true;
+    return false;
   }
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -99,7 +99,7 @@ export function parseTimestampMs(raw: string | null | undefined): number | null 
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (LEADING_CALENDAR_DATE_RE.test(trimmed) && !isValidCalendarDatePrefix(trimmed)) {
+  if (DATE_PREFIX_RE.test(trimmed) && !isValidCalendarDatePrefix(trimmed)) {
     return null;
   }
   const ms = Date.parse(trimmed);
@@ -116,13 +116,13 @@ export function toUtcDateFromTimestamp(raw: string | null | undefined): string |
 }
 
 /**
- * Compares two timestamp strings chronologically by parsed epoch ms, falling back
- * to UTF-16 ordering for ties or unparseable values.
+ * Compares two timestamp strings chronologically by parsed epoch ms, returning `0` on
+ * equal instants and falling back to UTF-16 ordering only when both are unparseable.
  */
 export function compareTimestampsAsc(a: string, b: string): number {
   const aMs = parseTimestampMs(a);
   const bMs = parseTimestampMs(b);
-  if (aMs !== null && bMs !== null && aMs !== bMs) {
+  if (aMs !== null && bMs !== null) {
     return aMs - bMs;
   }
   if (aMs !== null && bMs === null) return -1;

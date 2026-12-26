@@ -169,26 +169,26 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 - `pnpm verify && pnpm exec eslint . --max-warnings 0 && ! rg -n "\.localeCompare\(" apps/server/src/ --glob "!__tests__/**"`: **exit code `0`** (`FULL_VERIFY_OK`).
   - `packages/core`: `3 passed (3)` test files, `32 passed (32)` tests.
-  - `apps/server`: `32 passed | 2 skipped (34)` test files, `202 passed | 2 skipped (204)` tests (live smoke tests `google.live.test.ts` and `fitbod.live.test.ts` skipped as designed — hermetic default).
+  - `apps/server`: `32 passed | 2 skipped (34)` test files, `205 passed | 2 skipped (207)` tests (live smoke tests `google.live.test.ts` and `fitbod.live.test.ts` skipped as designed — hermetic default).
   - `apps/web`: `6 passed (6)` test files, `44 passed (44)` tests.
   - `pnpm validate:repo`: 9/9 checks PASS (`plan-indexes`, `archived-plans`, `repo-skills`, `design-tokens`, `debug-probes`, `markdown-links`, `workflow-expressions`, `hooks-and-glossary`, `dependabot-config`).
   - `pnpm exec eslint . --max-warnings 0`: exit `0` (0 errors, 0 warnings).
 
 #### Phase Summary
 
-Added `Number.isFinite` guards across `OverviewHeroCard.tsx` and `DailyTargetsGrid.tsx`, created `query-dashboard-hardening.test.ts` plus unit tests in `google-parsers.test.ts` and `DashboardView.test.tsx` (rendering Dashboard cards directly to pass raw `NaN`/`Infinity`/`-Infinity` props without JSON serialization), fixed a missing `updatedAt` column on the initial `personalRecords` fixture, and verified `pnpm verify` + strict ESLint + zero production `.localeCompare(`.
+Added `Number.isFinite` guards across `OverviewHeroCard.tsx` and `DailyTargetsGrid.tsx`, created `query-dashboard-hardening.test.ts` plus unit tests in `google-parsers.test.ts` and `DashboardView.test.tsx` (rendering Dashboard cards directly to pass raw `NaN`/`Infinity`/`-Infinity` props without JSON serialization), fixed a missing `updatedAt` column on the initial `personalRecords` fixture, and verified `pnpm verify` + strict ESLint + zero production `.localeCompare(`. Following Reviewer Round 1 (`f1d37f4`), closed `B1` (rollover-suffix rejection in `parseTimestampMs`/`parseDatePrefix` via `CALENDAR_DATE_PREFIX_RE` and `DATE_PREFIX_RE`), closed `B2` (returning `0` on equal epoch ms in `compareTimestampsAsc` so downstream `id` tie-breakers agree across cross-offset timestamps), hardened `dedup/feed.ts` (drop non-finite `startedAtMs` when `from`/`to` bounds are set), dropped `parseDatePrefix` fallback and adopted `parseTimestampMs` in `dedup/records.ts`, tightened `DashboardView.test.tsx` (`circles.length === 3` and `not.toBe('-Infinity')`), added 3 regression tests (`205 passed | 2 skipped`), and re-verified `FULL_VERIFY_OK`.
 
 ## Final Recap
 
 Resolved all 10 findings tracked in [Issue #79](https://github.com/GCherry/win-by-two/issues/79) on `fix/query-dashboard-hardening` off `main@dce0fda`:
 
-- **F4:** Added `toUtcDateFromTimestamp` in `domain/window.ts`, replaced `parseDatePrefix(...) ?? today` across Dashboard/Export/Query/Dedup/Workouts, and documented the Q1 same-day UTC cutoff contract in `docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`.
-- **F6:** Added calendar-rollover validation in `parseTimestampMs`, strict `parseQueryWindowBoundMs`, fail-closed `resolveQueryWindow` (`QueryWindowValidationError`), upfront CLI validation, and structured `{ ok: false }` handling in `executeReadOnlyQueryTool`.
+- **F4:** Added `toUtcDateFromTimestamp` in `domain/window.ts`, replaced `parseDatePrefix(...) ?? today` across Dashboard/Export/Query/Dedup/Workouts, dropped `parseDatePrefix` fallback in `dedup/records.ts`, and documented the Q1 same-day UTC cutoff contract in `docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`.
+- **F6:** Added calendar-rollover validation (including trailing timezone suffixes such as `2026-02-30Z`) in `parseTimestampMs`/`parseDatePrefix`, strict `parseQueryWindowBoundMs`, fail-closed `resolveQueryWindow` (`QueryWindowValidationError`), upfront CLI validation, and structured `{ ok: false }` handling in `executeReadOnlyQueryTool`.
 - **F7:** Guarded all 5 `min(...)` SQLite queries in `findEarliestCachedDate` with `GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'`.
 - **F8:** Consolidated `extractGooglePersonalRange` and `extractActivitySessionMetrics` into `apps/server/src/google/parsers.ts` with re-exports in `domain/biometric-baseline.ts` and `workouts/detail.ts`.
 - **F9:** Added `queryInChunks` (500) and `queryInDualChunks` (250/250) in `apps/server/src/db/chunks.ts` and adopted them across Dashboard, Query, and Export.
 - **F10:** Added `buildDisjointDateWindowSql` (`or(...)` for distant `?month=`) and filtered `muscleBalanceSnapshots` queries with `VALID_MUSCLE_WINDOW_KEYS`.
-- **F11/F15:** Added `compareTimestampsAsc` and `domain/sleep.ts` (`isPreferredSleepSession`), `topExercises` UTF-16 tie-break, loop-based `minFinite`/`maxFinite`, and `Number.isFinite` guards across Dashboard, Muscle Load, and Query engines.
+- **F11/F15:** Added `compareTimestampsAsc` (returning `0` on equal instants so cross-offset `id` tie-breakers match across engines) and `domain/sleep.ts` (`isPreferredSleepSession`), `topExercises` UTF-16 tie-break, loop-based `minFinite`/`maxFinite`, `Number.isFinite` guards across Dashboard, Muscle Load, and Query engines, and non-finite `startedAtMs` filtering for bounded `queryUnifiedFeed` calls.
 - **F12:** Added internal `uncapped?: boolean` option to `queryUnifiedFeed` (leaving `/api/workouts-activities` capped at `<= 1000`) and used it in `queryActivityBalance` so totals are uncapped.
 - **F14:** Replaced all remaining production `.localeCompare(` calls in `apps/server/src/` with UTF-16 ordering (`compareUtf16` / `compareTimestampsAsc`).
 - **F16:** Added `Number.isFinite` guards to `OverviewHeroCard.tsx` and `DailyTargetsGrid.tsx`, deduplicated `compareUtf16` into `apps/server/src/shared/sort.ts`, and reused `VALID_MUSCLE_WINDOW_KEYS` / `BASELINE_LOOKBACK_MIN_DAYS` / `BASELINE_LOOKBACK_MAX_DAYS` / `clampLookbackDays`.
