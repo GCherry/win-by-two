@@ -1113,13 +1113,14 @@ describe('CI, Dependabot policy, and workflow hygiene (#64)', () => {
       path.join(REPO_ROOT, '.github/workflows/cleanup-dependabot-branch.yml'),
       'utf8',
     );
-    expect(cleanupWf).toContain('pull_request_target:');
+    expect(cleanupWf).not.toContain('pull_request_target');
+    expect(cleanupWf).toContain('schedule:');
+    expect(cleanupWf).toContain('workflow_dispatch:');
     expect(cleanupWf).toContain('permissions: {}');
-    expect(cleanupWf).toContain('github.event.pull_request.merged == false');
-    expect(cleanupWf).toContain('github.event.pull_request.head.repo.full_name == github.repository');
-    expect(cleanupWf).toContain("github.event.pull_request.user.login == 'dependabot[bot]'");
-    expect(cleanupWf).toContain("startsWith(github.event.pull_request.head.ref, 'dependabot/')");
     expect(cleanupWf).toContain('contents: write');
+    expect(cleanupWf).toContain('pull-requests: read');
+    expect(cleanupWf).toContain('dependabot[bot]');
+    expect(cleanupWf).toContain('git/matching-refs/heads/dependabot/');
     expect(cleanupWf).toContain('Reference does not exist');
     expect(cleanupWf).not.toContain('actions/checkout');
 

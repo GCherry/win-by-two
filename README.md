@@ -138,7 +138,7 @@ GitHub Actions workflows live in `.github/workflows/` and run on Node.js `22` wi
   - `CodeQL SAST (JavaScript / TypeScript)` — static security analysis (`security-extended`; skipped on docs-only PRs)
   - `Secret Scan (Gitleaks)` — full-history secret detection using `.gitleaks.toml` (extends default rules with WB2 guards for `client_secret*.json` and `.env` secrets; runs on all PRs and pushes)
 - **Dependabot (`.github/dependabot.yml`):** Weekly grouped updates for workspace `npm` packages (separate `production-dependencies`, `development-dependencies`, and `major-dependencies` groups; `open-pull-requests-limit: 5`; `cooldown: 7d` default / `14d` major) and `github-actions` (`cooldown: 7d`). Enforced by `pnpm validate:dependabot` and `pnpm validate:repo`.
-- **Automated Hygiene (`.github/workflows/cleanup-dependabot-branch.yml` & `.github/workflows/issue-hygiene.yml`):** Automatically deletes closed unmerged `dependabot/*` branches and strips `work-started` from closed issues.
+- **Automated Hygiene (`.github/workflows/cleanup-dependabot-branch.yml` & `.github/workflows/issue-hygiene.yml`):** Daily `schedule` (`06:15 UTC`) + manual `workflow_dispatch` sweep deletes closed `dependabot/*` branches with no open PR (avoiding `pull_request_target` on public repos), and `issue-hygiene.yml` strips `work-started` from closed issues.
 - **Release (`.github/workflows/release.yml`):** On `v*` tags (or manual `workflow_dispatch`), re-runs full verification, packages compiled `@wb2/core`, `@wb2/server`, and `@wb2/web` bundles into `wb2-<version>.tar.gz` with a `.sha256` checksum, and publishes a GitHub Release on tags.
 
 ### Run CI Checks Locally
