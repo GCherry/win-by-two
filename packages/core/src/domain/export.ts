@@ -133,11 +133,18 @@ export function buildExportFilename(
       : preset === 'shareable'
         ? 'shareable-report'
         : 'custom-export';
-  const sanitize = (raw: string) =>
-    raw
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+  const sanitize = (raw: string) => {
+    const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    let start = 0;
+    let end = slug.length;
+    while (start < end && slug[start] === '-') {
+      start += 1;
+    }
+    while (end > start && slug[end - 1] === '-') {
+      end -= 1;
+    }
+    return slug.slice(start, end);
+  };
   const rangeSlug = sanitize(rangeLabel) || 'export';
   const dateSlug = sanitize(exportedDate) || 'date';
   return `wb2-${presetSlug}-${rangeSlug}-${dateSlug}.xlsx`;

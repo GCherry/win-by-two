@@ -69,6 +69,9 @@ describe('@wb2/core export domain, format, api, and hooks', () => {
     expect(buildExportFilename('shareable', customLabel, '2026-12-25')).toBe(
       'wb2-shareable-report-2026-12-01-to-2026-12-25-2026-12-25.xlsx',
     );
+    expect(buildExportFilename('full', `${'-'.repeat(500)}7D${'-'.repeat(500)}`, '---')).toBe(
+      'wb2-full-workbook-7d-date.xlsx',
+    );
     expect(parseContentDispositionFilename('attachment; filename="wb2-test.xlsx"', 'fallback.xlsx')).toBe(
       'wb2-test.xlsx',
     );
