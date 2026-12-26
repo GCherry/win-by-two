@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  extractActivitySessionMetrics,
+  extractGooglePersonalRange,
   parseDailyBiometricPoint,
   parseDailyRollUpPoint,
   parseExerciseDataPoint,
@@ -123,5 +125,62 @@ describe('Google Health parsers boundary validation (#73 & G3)', () => {
         },
       }),
     ).toBeNull();
+  });
+
+  it('extracts Google personal baseline ranges and activity session metrics from google/parsers.ts (#79 F8)', () => {
+    expect(
+      extractGooglePersonalRange(
+        JSON.stringify({
+          'daily-heart-rate-variability': {
+            dailyHeartRateVariability: {
+              personalRange: { lowerBound: 48.24, upperBound: 68.76 },
+            },
+          },
+        }),
+        'daily-heart-rate-variability',
+      ),
+    ).toEqual({ min: 48.2, max: 68.8 });
+
+    expect(
+      extractGooglePersonalRange(
+        JSON.stringify({ personalRange: { lowerBound: 70, upperBound: 50 } }),
+        'daily-resting-heart-rate',
+      ),
+    ).toBeNull();
+
+    expect(extractGooglePersonalRange('{not-json', 'daily-resting-heart-rate')).toBeNull();
+
+    expect(
+      extractActivitySessionMetrics(
+        JSON.stringify({
+          exercise: {
+            exerciseType: 'RUNNING',
+            metricsSummary: {
+              averageHeartRateBeatsPerMinute: 152,
+              maxHeartRateBeatsPerMinute: '178',
+              activeZoneMinutes: 34,
+              steps: 4200,
+              elevationGainMillimeters: 123456,
+            },
+          },
+        }),
+      ),
+    ).toEqual({
+      exerciseType: 'RUNNING',
+      avgHeartRateBpm: 152,
+      maxHeartRateBpm: 178,
+      activeZoneMinutes: 34,
+      steps: 4200,
+      elevationGainM: 123.46,
+    });
+
+    expect(extractActivitySessionMetrics('invalid')).toEqual({
+      exerciseType: null,
+      avgHeartRateBpm: null,
+      maxHeartRateBpm: null,
+      activeZoneMinutes: null,
+      steps: null,
+      elevationGainM: null,
+    });
   });
 });

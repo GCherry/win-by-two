@@ -1,8 +1,52 @@
 import { TIME_RANGES } from '@wb2/core/domain';
 import type { QueryWindow, TimeRange } from '@wb2/core/types';
+import { compareUtf16 } from '../shared/sort.js';
 
 export const DAY_MS = 86_400_000;
 export const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
+const LEADING_CALENDAR_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/;
+export const MAX_LOOKBACK_DAYS = 3650;
+export const BASELINE_LOOKBACK_MIN_DAYS = 7;
+export const BASELINE_LOOKBACK_MAX_DAYS = 365;
+
+export class QueryWindowValidationError extends Error {
+  readonly status = 400;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'QueryWindowValidationError';
+  }
+}
+
+function isValidCalendarDatePrefix(trimmed: string): boolean {
+  const match = LEADING_CALENDAR_DATE_RE.exec(trimmed);
+  if (!match) {
+    return true;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    year < 1 ||
+    year > 9999 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  dt.setUTCFullYear(year);
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
 
 export function toUtcDateStr(date: Date): string {
   const y = date.getUTCFullYear();
@@ -13,16 +57,16 @@ export function toUtcDateStr(date: Date): string {
 
 export function parseDatePrefix(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const match = DATE_PREFIX_RE.exec(raw);
-  return match ? match[0] : null;
+  const trimmed = raw.trim();
+  const match = DATE_PREFIX_RE.exec(trimmed);
+  if (!match) return null;
+  return isValidCalendarDatePrefix(trimmed) ? match[0] : null;
 }
 
 export function parseUtcDate(dateStr: string): Date {
   const [y, m, d] = dateStr.split('-').map(Number);
   return new Date(Date.UTC(y!, (m ?? 1) - 1, d ?? 1));
 }
-
-export const MAX_LOOKBACK_DAYS = 3650;
 
 export function clampLookbackDays(
   days: number | undefined,
@@ -55,8 +99,35 @@ export function parseTimestampMs(raw: string | null | undefined): number | null 
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
+  if (LEADING_CALENDAR_DATE_RE.test(trimmed) && !isValidCalendarDatePrefix(trimmed)) {
+    return null;
+  }
   const ms = Date.parse(trimmed);
   return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Converts a timestamp string (including non-UTC offsets crossing midnight) into its UTC `YYYY-MM-DD` date.
+ * Returns `null` for empty or malformed timestamps.
+ */
+export function toUtcDateFromTimestamp(raw: string | null | undefined): string | null {
+  const ms = parseTimestampMs(raw);
+  return ms === null ? null : toUtcDateStr(new Date(ms));
+}
+
+/**
+ * Compares two timestamp strings chronologically by parsed epoch ms, falling back
+ * to UTF-16 ordering for ties or unparseable values.
+ */
+export function compareTimestampsAsc(a: string, b: string): number {
+  const aMs = parseTimestampMs(a);
+  const bMs = parseTimestampMs(b);
+  if (aMs !== null && bMs !== null && aMs !== bMs) {
+    return aMs - bMs;
+  }
+  if (aMs !== null && bMs === null) return -1;
+  if (aMs === null && bMs !== null) return 1;
+  return compareUtf16(a, b);
 }
 
 function normalizeEndBound(rawTo: string): string {
@@ -65,6 +136,19 @@ function normalizeEndBound(rawTo: string): string {
     return `${trimmed}T23:59:59.999Z`;
   }
   return trimmed;
+}
+
+/**
+ * Parses a user-supplied `from`/`to` query window bound strictly (requires a `YYYY-MM-DD` prefix
+ * and a valid calendar date). Expands date-only `to` bounds to `23:59:59.999Z`.
+ */
+export function parseQueryWindowBoundMs(raw: string, bound: 'from' | 'to'): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !DATE_PREFIX_RE.test(trimmed)) {
+    return null;
+  }
+  const candidate = bound === 'to' ? normalizeEndBound(trimmed) : trimmed;
+  return parseTimestampMs(candidate);
 }
 
 /**
@@ -119,6 +203,7 @@ export function resolveTrailingUtcDateWindow(
 
 /**
  * Resolves a typed-query ISO timestamp window aligned with inclusive UTC calendar semantics.
+ * Fails closed with `QueryWindowValidationError` on malformed or inverted `from`/`to` bounds.
  */
 export function resolveQueryWindow(
   params: { range?: TimeRange; from?: string; to?: string } | undefined,
@@ -127,19 +212,34 @@ export function resolveQueryWindow(
 ): QueryWindow {
   const range: TimeRange =
     params?.range && TIME_RANGES.includes(params.range) ? params.range : defaultRange;
-  const toIso = params?.to ? normalizeEndBound(params.to) : nowDate.toISOString();
-  const toMs = parseTimestampMs(toIso) ?? nowDate.getTime();
+
+  let toMs: number;
+  if (params?.to !== undefined) {
+    const parsedTo = parseQueryWindowBoundMs(params.to, 'to');
+    if (parsedTo === null) {
+      throw new QueryWindowValidationError(`Invalid "to" timestamp "${params.to}"`);
+    }
+    toMs = parsedTo;
+  } else {
+    toMs = nowDate.getTime();
+  }
   const toDate = new Date(toMs);
 
-  if (params?.from) {
-    const fromMs = parseTimestampMs(params.from);
-    if (fromMs !== null) {
-      return {
-        range,
-        from: new Date(fromMs).toISOString(),
-        to: toDate.toISOString(),
-      };
+  if (params?.from !== undefined) {
+    const fromMs = parseQueryWindowBoundMs(params.from, 'from');
+    if (fromMs === null) {
+      throw new QueryWindowValidationError(`Invalid "from" timestamp "${params.from}"`);
     }
+    if (fromMs > toMs) {
+      throw new QueryWindowValidationError(
+        'Invalid date window: "from" must be earlier than or equal to "to"',
+      );
+    }
+    return {
+      range,
+      from: new Date(fromMs).toISOString(),
+      to: toDate.toISOString(),
+    };
   }
 
   const from =

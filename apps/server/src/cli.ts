@@ -13,6 +13,11 @@ import type {
 } from '@wb2/core/types';
 import { createDb, type Wb2DbHandle } from './db/client.js';
 import { VALID_MUSCLE_WINDOW_KEYS, type MuscleWindowKey } from './domain/muscle-load.js';
+import {
+  BASELINE_LOOKBACK_MAX_DAYS,
+  BASELINE_LOOKBACK_MIN_DAYS,
+  parseQueryWindowBoundMs,
+} from './domain/window.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
 import { loadFitbodOAuthConfig, type FitbodOAuthConfig } from './fitbod/config.js';
 import { loadGoogleOAuthConfig, type GoogleOAuthConfig } from './google/config.js';
@@ -323,12 +328,29 @@ async function handleQueryCommand(
     getSingleFlag(parsed, 'baseline-days'),
     'baseline-days',
   );
-  if (baselineDays !== undefined && (baselineDays < 7 || baselineDays > 365)) {
+  if (
+    baselineDays !== undefined &&
+    (baselineDays < BASELINE_LOOKBACK_MIN_DAYS || baselineDays > BASELINE_LOOKBACK_MAX_DAYS)
+  ) {
     return {
       exitCode: 1,
       stdout: '',
-      stderr: `Invalid --baseline-days "${baselineDays}". Expected an integer between 7 and 365.`,
+      stderr: `Invalid --baseline-days "${baselineDays}". Expected an integer between ${BASELINE_LOOKBACK_MIN_DAYS} and ${BASELINE_LOOKBACK_MAX_DAYS}.`,
     };
+  }
+
+  const rawFrom = getSingleFlag(parsed, 'from');
+  const rawTo = getSingleFlag(parsed, 'to');
+  const fromMs = rawFrom !== undefined ? parseQueryWindowBoundMs(rawFrom, 'from') : null;
+  if (rawFrom !== undefined && fromMs === null) {
+    return { exitCode: 1, stdout: '', stderr: `Invalid --from "${rawFrom}". Expected YYYY-MM-DD or ISO timestamp.` };
+  }
+  const toMs = rawTo !== undefined ? parseQueryWindowBoundMs(rawTo, 'to') : null;
+  if (rawTo !== undefined && toMs === null) {
+    return { exitCode: 1, stdout: '', stderr: `Invalid --to "${rawTo}". Expected YYYY-MM-DD or ISO timestamp.` };
+  }
+  if (fromMs !== null && toMs !== null && fromMs > toMs) {
+    return { exitCode: 1, stdout: '', stderr: 'Invalid date window: --from must be earlier than or equal to --to.' };
   }
 
   const dbPath = getSingleFlag(parsed, 'db');
@@ -338,8 +360,8 @@ async function handleQueryCommand(
   try {
     const envelope = runNamedQuery(dbHandle.db, queryName, {
       range: rawRange,
-      from: getSingleFlag(parsed, 'from'),
-      to: getSingleFlag(parsed, 'to'),
+      from: rawFrom,
+      to: rawTo,
       units: rawUnits,
       period: rawPeriod,
       windowKey: rawWindowKey,

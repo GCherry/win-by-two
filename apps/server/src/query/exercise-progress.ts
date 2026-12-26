@@ -6,15 +6,22 @@ import type {
   QueryEnvelope,
   QueryPersonalRecordItem,
 } from '@wb2/core/types';
+import { DUAL_SQL_IN_CHUNK_SIZE, queryInChunks, queryInDualChunks } from '../db/chunks.js';
 import type { Wb2Database } from '../db/client.js';
 import { personalRecords, workouts, workoutSets } from '../db/schema.js';
 import { computeSetVolumeKg } from '../domain/muscle-load.js';
-import { inIsoWindow, parseDatePrefix, resolveQueryWindow } from '../domain/window.js';
+import {
+  compareTimestampsAsc,
+  inIsoWindow,
+  resolveQueryWindow,
+  toUtcDateFromTimestamp,
+} from '../domain/window.js';
 import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
 import {
   clampLimit,
   compareUtf16,
   getWindowSqlBounds,
+  maxFinite,
   roundTo,
   type BaseQueryParams,
 } from './shared.js';
@@ -111,21 +118,28 @@ export function queryExerciseProgress(
   const sessionMap = new Map<string, SessionAcc>();
 
   if (matchedExercises.length > 0 && workoutsById.size > 0) {
-    const matchingSets = db
-      .select()
-      .from(workoutSets)
-      .where(
-        and(
-          inArray(workoutSets.exerciseName, matchedExercises),
-          inArray(workoutSets.workoutId, [...workoutsById.keys()]),
-        ),
-      )
-      .all();
+    const matchingSets = queryInDualChunks(
+      matchedExercises,
+      [...workoutsById.keys()],
+      (exerciseChunk, workoutChunk) =>
+        db
+          .select()
+          .from(workoutSets)
+          .where(
+            and(
+              inArray(workoutSets.exerciseName, exerciseChunk),
+              inArray(workoutSets.workoutId, workoutChunk),
+            ),
+          )
+          .all(),
+      DUAL_SQL_IN_CHUNK_SIZE,
+    );
 
     for (const s of matchingSets) {
       const workout = workoutsById.get(s.workoutId);
       if (!workout) continue;
-      const date = parseDatePrefix(workout.startedAt) ?? workout.startedAt.slice(0, 10);
+      const date = toUtcDateFromTimestamp(workout.startedAt);
+      if (!date) continue;
       const key = `${workout.id}::${s.exerciseName}`;
       const acc = sessionMap.get(key) ?? {
         workoutId: workout.id,
@@ -161,7 +175,7 @@ export function queryExerciseProgress(
   const fullSessions: ExerciseProgressSessionPoint[] = [...sessionMap.values()]
     .sort(
       (a, b) =>
-        compareUtf16(a.startedAt, b.startedAt) ||
+        compareTimestampsAsc(a.startedAt, b.startedAt) ||
         compareUtf16(a.workoutId, b.workoutId) ||
         compareUtf16(a.exerciseName, b.exerciseName),
     )
@@ -189,7 +203,8 @@ export function queryExerciseProgress(
   const maxWeights = fullSessions
     .map((s) => s.maxWeightKg)
     .filter((v): v is number => v !== null && Number.isFinite(v));
-  const bestWeightKg = maxWeights.length > 0 ? roundTo(Math.max(...maxWeights), 2) : null;
+  const bestWeightRaw = maxFinite(maxWeights);
+  const bestWeightKg = bestWeightRaw !== null ? roundTo(bestWeightRaw, 2) : null;
   const weightDeltaKg =
     maxWeights.length >= 2
       ? roundTo(maxWeights[maxWeights.length - 1]! - maxWeights[0]!, 2)
@@ -198,19 +213,20 @@ export function queryExerciseProgress(
   const estValues = fullSessions
     .map((s) => s.estimated1RmKg)
     .filter((v): v is number => v !== null && Number.isFinite(v));
-  const bestEstimated1RmKg = estValues.length > 0 ? roundTo(Math.max(...estValues), 2) : null;
+  const bestEstRaw = maxFinite(estValues);
+  const bestEstimated1RmKg = bestEstRaw !== null ? roundTo(bestEstRaw, 2) : null;
 
   const totalVolumeKg = roundTo(
-    fullSessions.reduce((sum, s) => sum + s.totalVolumeKg, 0),
+    fullSessions.reduce((sum, s) => sum + (Number.isFinite(s.totalVolumeKg) ? s.totalVolumeKg : 0), 0),
     2,
   );
   const slicedSessions = fullSessions.slice(-limit);
 
   const prRows =
     matchedExercises.length > 0
-      ? (() => {
+      ? queryInChunks(matchedExercises, (exerciseChunk) => {
           const prConds: SQL[] = [
-            inArray(personalRecords.exerciseName, matchedExercises),
+            inArray(personalRecords.exerciseName, exerciseChunk),
             lt(personalRecords.achievedAt, bounds.upperBoundExclusive),
           ];
           if (bounds.lowerBound !== null) {
@@ -220,11 +236,11 @@ export function queryExerciseProgress(
             .select()
             .from(personalRecords)
             .where(and(...prConds))
-            .all()
-            .filter((pr) => inIsoWindow(pr.achievedAt, window))
-            .sort((a, b) => compareUtf16(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id))
-            .slice(0, limit);
-        })()
+            .all();
+        })
+          .filter((pr) => inIsoWindow(pr.achievedAt, window))
+          .sort((a, b) => compareTimestampsAsc(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id))
+          .slice(0, limit)
       : [];
 
   const prItems: QueryPersonalRecordItem[] = prRows.map((pr) => ({

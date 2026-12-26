@@ -5,6 +5,12 @@ import {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { activities, dedupOverrides, personalRecords, workouts, workoutSets } from '../db/schema.js';
+import {
+  compareTimestampsAsc,
+  parseDatePrefix,
+  toUtcDateFromTimestamp,
+} from '../domain/window.js';
+import { compareUtf16 } from '../shared/sort.js';
 import type { DedupInputRecord } from './core.js';
 
 export type PersonalRecordRow = typeof personalRecords.$inferSelect;
@@ -23,7 +29,7 @@ export function matchPersonalRecordsForWorkout(
   exerciseNamesLower: ReadonlySet<string>,
   allPrs: readonly PersonalRecordRow[],
 ): PersonalRecordRow[] {
-  const workoutDate = workout.startedAt.slice(0, 10);
+  const workoutDate = toUtcDateFromTimestamp(workout.startedAt) ?? parseDatePrefix(workout.startedAt);
   const startMs = Date.parse(workout.startedAt);
   const endMs = Date.parse(workout.endedAt);
   const hasStartWindow = Number.isFinite(startMs);
@@ -45,7 +51,8 @@ export function matchPersonalRecordsForWorkout(
     if (!exerciseNamesLower.has(exerciseLower)) {
       continue;
     }
-    const sameUtcDate = pr.achievedAt.slice(0, 10) === workoutDate;
+    const prDate = toUtcDateFromTimestamp(pr.achievedAt) ?? parseDatePrefix(pr.achievedAt);
+    const sameUtcDate = workoutDate !== null && prDate !== null && prDate === workoutDate;
     const achievedMs = Date.parse(pr.achievedAt);
     const withinTimeWindow =
       hasStartWindow &&
@@ -59,10 +66,10 @@ export function matchPersonalRecordsForWorkout(
 
   return [...matched.values()].sort(
     (a, b) =>
-      b.achievedAt.localeCompare(a.achievedAt) ||
-      a.exerciseName.localeCompare(b.exerciseName) ||
-      a.metricType.localeCompare(b.metricType) ||
-      a.id.localeCompare(b.id),
+      compareTimestampsAsc(b.achievedAt, a.achievedAt) ||
+      compareUtf16(a.exerciseName, b.exerciseName) ||
+      compareUtf16(a.metricType, b.metricType) ||
+      compareUtf16(a.id, b.id),
   );
 }
 

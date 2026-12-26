@@ -1,4 +1,4 @@
-import { TIME_RANGES } from '@wb2/core/domain';
+import { BASELINE_LOOKBACK_DAYS, TIME_RANGES } from '@wb2/core/domain';
 import type {
   QueryEnvelope,
   QueryFreshnessMetadata,
@@ -8,6 +8,13 @@ import type {
   UnitSystem,
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
+import { VALID_MUSCLE_WINDOW_KEYS, type MuscleWindowKey } from '../domain/muscle-load.js';
+import {
+  BASELINE_LOOKBACK_MAX_DAYS,
+  BASELINE_LOOKBACK_MIN_DAYS,
+  clampLookbackDays,
+  QueryWindowValidationError,
+} from '../domain/window.js';
 import { formatQueryResultMarkdown, QUERY_NAMES, runNamedQuery } from '../query/index.js';
 import type { LlmToolDefinition } from './types.js';
 
@@ -53,7 +60,11 @@ export const ASK_WB2_LLM_TOOLS: readonly LlmToolDefinition[] = [
       type: 'object',
       properties: {
         range: COMMON_WINDOW_PROPS.range,
-        windowKey: { type: 'string', enum: ['4w', '52w'], description: 'Snapshot window key.' },
+        windowKey: {
+          type: 'string',
+          enum: [...VALID_MUSCLE_WINDOW_KEYS],
+          description: 'Snapshot window key.',
+        },
       },
     },
   },
@@ -141,10 +152,7 @@ export interface ExecutedToolResult {
 function asOptionalDateBound(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
-  if (!/^\d{4}-\d{2}-\d{2}(?:T[\d:.+\-Z]+)?$/.test(trimmed)) {
-    return undefined;
-  }
-  return trimmed;
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function asOptionalLimit(raw: unknown): number | undefined {
@@ -206,29 +214,54 @@ export function executeReadOnlyQueryTool(
       ? (rawArgs.period as RollupPeriod)
       : undefined;
   const windowKey =
-    rawArgs.windowKey === '4w' || rawArgs.windowKey === '52w' ? rawArgs.windowKey : undefined;
+    typeof rawArgs.windowKey === 'string' &&
+    VALID_MUSCLE_WINDOW_KEYS.includes(rawArgs.windowKey as MuscleWindowKey)
+      ? (rawArgs.windowKey as MuscleWindowKey)
+      : undefined;
   const baselineDays =
     typeof rawArgs.baselineDays === 'number' && Number.isFinite(rawArgs.baselineDays)
-      ? Math.min(Math.max(7, Math.floor(rawArgs.baselineDays)), 365)
+      ? clampLookbackDays(
+          rawArgs.baselineDays,
+          BASELINE_LOOKBACK_DAYS,
+          BASELINE_LOOKBACK_MIN_DAYS,
+          BASELINE_LOOKBACK_MAX_DAYS,
+        )
       : undefined;
   const exercise =
     typeof rawArgs.exercise === 'string' && rawArgs.exercise.trim().length > 0
       ? rawArgs.exercise.trim().slice(0, 120)
       : undefined;
 
-  const envelope = runNamedQuery(db, query, {
-    range,
-    from,
-    to,
-    units: defaults.units,
-    limit,
-    includeDuplicates,
-    period,
-    windowKey,
-    baselineDays,
-    exercise,
-    now: defaults.now,
-  });
+  let envelope: QueryEnvelope<unknown>;
+  try {
+    envelope = runNamedQuery(db, query, {
+      range,
+      from,
+      to,
+      units: defaults.units,
+      limit,
+      includeDuplicates,
+      period,
+      windowKey,
+      baselineDays,
+      exercise,
+      now: defaults.now,
+    });
+  } catch (err) {
+    if (err instanceof QueryWindowValidationError) {
+      return {
+        ok: false,
+        query,
+        summary: `${query} · invalid window`,
+        serializedContent: JSON.stringify({ error: err.message }),
+        freshness: null,
+        windowRange: null,
+        from: null,
+        to: null,
+      };
+    }
+    throw err;
+  }
 
   const data = envelope.data as { window?: { range?: TimeRange; from?: string | null; to?: string } };
   const resolvedRange = data.window?.range ?? (query === 'status' ? null : range);
