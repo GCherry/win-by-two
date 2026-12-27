@@ -1,59 +1,10 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { PersonalRecordsParams, UnifiedFeedParams, Wb2Client } from '../api/index.js';
-import type {
-  AppendConversationMessageInput,
-  ByoLlmProviderId,
-  CreateConversationInput,
-  DataSourceId,
-  ExportWorkbookRequest,
-  LlmProviderId,
-  SyncTriggerMode,
-  TimeRange,
-  UpdateAppSettingsInput,
-  UpdateLlmSettingsInput,
-  UpsertDedupOverrideInput,
-} from '../types/index.js';
+import type { TimeRange } from '../types/index.js';
+import { wb2Keys } from './keys.js';
 
-export const wb2Keys = {
-  all: ['wb2'] as const,
-  health: () => [...wb2Keys.all, 'health'] as const,
-  settings: () => [...wb2Keys.all, 'settings'] as const,
-  dashboards: () => [...wb2Keys.all, 'dashboard'] as const,
-  dashboard: (range: TimeRange, month?: string) =>
-    [...wb2Keys.dashboards(), range, month ?? 'current'] as const,
-  conversations: () => [...wb2Keys.all, 'conversations'] as const,
-  conversation: (id: string) => [...wb2Keys.conversations(), id] as const,
-  feeds: () => [...wb2Keys.all, 'feed'] as const,
-  feed: (params: UnifiedFeedParams) =>
-    [
-      ...wb2Keys.feeds(),
-      params.range ?? 'all-ranges',
-      params.source ?? 'all',
-      params.includeDuplicates ? 'with-dups' : 'deduped',
-      params.from ?? '',
-      params.to ?? '',
-      params.limit ?? 'default',
-    ] as const,
-  workoutDetails: () => [...wb2Keys.all, 'workout-detail'] as const,
-  workoutDetail: (workoutId: string) => [...wb2Keys.workoutDetails(), workoutId] as const,
-  activityDetails: () => [...wb2Keys.all, 'activity-detail'] as const,
-  activityDetail: (activityId: string) => [...wb2Keys.activityDetails(), activityId] as const,
-  personalRecordsAll: () => [...wb2Keys.all, 'personal-records'] as const,
-  personalRecords: (params: PersonalRecordsParams) =>
-    [
-      ...wb2Keys.personalRecordsAll(),
-      params.range ?? '7D',
-      params.exercise ?? '',
-      params.limit ?? 'default',
-    ] as const,
-  biometricsAll: () => [...wb2Keys.all, 'biometrics'] as const,
-  biometrics: (range: TimeRange) => [...wb2Keys.biometricsAll(), range] as const,
-  llmSettings: () => [...wb2Keys.all, 'llm-settings'] as const,
-  ollamaModelsAll: () => [...wb2Keys.all, 'ollama-models'] as const,
-  ollamaModels: (baseUrl?: string) =>
-    [...wb2Keys.ollamaModelsAll(), baseUrl?.trim() || 'default'] as const,
-  googleDriveExportStatus: () => [...wb2Keys.all, 'google-drive-export-status'] as const,
-};
+export * from './keys.js';
+export * from './mutations.js';
 
 export function healthQueryOptions(client: Wb2Client) {
   return queryOptions({
@@ -133,18 +84,6 @@ export function biometricsQueryOptions(client: Wb2Client, range: TimeRange) {
   });
 }
 
-export function upsertDedupOverrideMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input: UpsertDedupOverrideInput) => client.upsertDedupOverride(input),
-  };
-}
-
-export function deleteDedupOverrideMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (overrideId: string) => client.deleteDedupOverride(overrideId),
-  };
-}
-
 export function settingsQueryOptions(client: Wb2Client) {
   return queryOptions({
     queryKey: wb2Keys.settings(),
@@ -152,44 +91,6 @@ export function settingsQueryOptions(client: Wb2Client) {
     staleTime: 60_000,
     retry: 1,
   });
-}
-
-export function updateSettingsMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input: UpdateAppSettingsInput) => client.updateSettings(input),
-  };
-}
-
-export type TriggerSyncVariables =
-  | DataSourceId
-  | { source: DataSourceId; mode?: SyncTriggerMode };
-
-export function triggerSyncMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input: TriggerSyncVariables) => {
-      if (typeof input === 'string') {
-        return client.triggerSync(input);
-      }
-      return client.triggerSync(input.source, { mode: input.mode });
-    },
-  };
-}
-
-export interface TriggerParallelSyncVariables {
-  sources?: DataSourceId[];
-  onlyStale?: boolean;
-}
-
-export function triggerParallelSyncMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input?: TriggerParallelSyncVariables) => client.triggerParallelSync(input),
-  };
-}
-
-export function disconnectSourceMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (source: DataSourceId) => client.disconnectSource(source),
-  };
 }
 
 export function conversationsQueryOptions(client: Wb2Client) {
@@ -211,31 +112,6 @@ export function conversationQueryOptions(client: Wb2Client, id: string | null) {
   });
 }
 
-export function createConversationMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input?: CreateConversationInput) => client.createConversation(input),
-  };
-}
-
-export function appendConversationMessageMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input: { conversationId: string; message: AppendConversationMessageInput }) =>
-      client.appendConversationMessage(input.conversationId, input.message),
-  };
-}
-
-export function deleteConversationMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (id: string) => client.deleteConversation(id),
-  };
-}
-
-export function clearConversationsMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: () => client.clearConversations(),
-  };
-}
-
 export function llmSettingsQueryOptions(client: Wb2Client) {
   return queryOptions({
     queryKey: wb2Keys.llmSettings(),
@@ -243,18 +119,6 @@ export function llmSettingsQueryOptions(client: Wb2Client) {
     staleTime: 30_000,
     retry: 0,
   });
-}
-
-export function updateLlmSettingsMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input: UpdateLlmSettingsInput) => client.updateLlmSettings(input),
-  };
-}
-
-export function clearLlmApiKeyMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (provider: ByoLlmProviderId) => client.clearLlmApiKey(provider),
-  };
 }
 
 export function ollamaModelsQueryOptions(
@@ -271,12 +135,6 @@ export function ollamaModelsQueryOptions(
   });
 }
 
-export function testLlmConnectionMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input?: { provider?: LlmProviderId }) => client.testLlmConnection(input),
-  };
-}
-
 export function googleDriveExportStatusQueryOptions(client: Wb2Client) {
   return queryOptions({
     queryKey: wb2Keys.googleDriveExportStatus(),
@@ -284,22 +142,4 @@ export function googleDriveExportStatusQueryOptions(client: Wb2Client) {
     staleTime: 30_000,
     retry: 1,
   });
-}
-
-export function disconnectGoogleDriveMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: () => client.disconnectGoogleDrive(),
-  };
-}
-
-export function exportXlsxMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input: ExportWorkbookRequest) => client.exportXlsx(input),
-  };
-}
-
-export function exportGoogleSheetsMutationOptions(client: Wb2Client) {
-  return {
-    mutationFn: (input: ExportWorkbookRequest) => client.exportGoogleSheets(input),
-  };
 }

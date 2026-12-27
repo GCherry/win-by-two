@@ -14,7 +14,6 @@ import {
   exportXlsxMutationOptions,
   googleDriveExportStatusQueryOptions,
   healthQueryOptions,
-  wb2Keys,
 } from '@wb2/core/hooks';
 import type {
   ExportDateMode,
@@ -63,7 +62,7 @@ export function ExportModal() {
   const sources = healthQuery.data?.sources ?? [];
 
   const xlsxMutation = useMutation(exportXlsxMutationOptions(wb2Client));
-  const sheetsMutation = useMutation(exportGoogleSheetsMutationOptions(wb2Client));
+  const sheetsMutation = useMutation(exportGoogleSheetsMutationOptions(wb2Client, queryClient));
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -154,9 +153,6 @@ export function ExportModal() {
       setSheetsSuccess(result);
     } catch (err) {
       if (err instanceof Wb2ApiError) {
-        if (err.requiresReconnect) {
-          void queryClient.invalidateQueries({ queryKey: wb2Keys.googleDriveExportStatus() });
-        }
         setSheetsError({
           message: err.message,
           code: err.code,

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  DEFAULT_SYNC_SOURCES,
   isSourceStale,
   THEME_PALETTES,
   TIME_RANGES,
@@ -8,9 +9,8 @@ import {
   healthQueryOptions,
   triggerParallelSyncMutationOptions,
   triggerSyncMutationOptions,
-  wb2Keys,
 } from '@wb2/core/hooks';
-import type { DataSourceId, NavDestination, SyncSourceStatus } from '@wb2/core/types';
+import type { DataSourceId, NavDestination } from '@wb2/core/types';
 import {
   Activity,
   Download,
@@ -75,23 +75,6 @@ const NAV_ITEMS: readonly NavItem[] = [
   },
 ];
 
-const DEFAULT_SOURCES: readonly SyncSourceStatus[] = [
-  {
-    source: 'fitbod',
-    label: 'Fitbod MCP',
-    state: 'disconnected',
-    lastSyncedAt: null,
-    detail: 'Not connected yet',
-  },
-  {
-    source: 'google-health',
-    label: 'Google Health',
-    state: 'disconnected',
-    lastSyncedAt: null,
-    detail: 'Not connected yet',
-  },
-];
-
 export function AppShell() {
   const {
     activeNav,
@@ -110,41 +93,19 @@ export function AppShell() {
 
   const queryClient = useQueryClient();
   const healthQuery = useQuery(healthQueryOptions(wb2Client));
-  const sources = healthQuery.data?.sources ?? DEFAULT_SOURCES;
+  const sources = healthQuery.data?.sources ?? DEFAULT_SYNC_SOURCES;
 
-  const invalidateSyncedData = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
-      queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
-      queryClient.invalidateQueries({ queryKey: wb2Keys.feeds() }),
-      queryClient.invalidateQueries({ queryKey: wb2Keys.workoutDetails() }),
-      queryClient.invalidateQueries({ queryKey: wb2Keys.activityDetails() }),
-      queryClient.invalidateQueries({ queryKey: wb2Keys.personalRecordsAll() }),
-      queryClient.invalidateQueries({ queryKey: wb2Keys.biometricsAll() }),
-    ]);
-  };
-
-  const syncMutation = useMutation({
-    ...triggerSyncMutationOptions(wb2Client),
-    onSettled: async () => {
-      await invalidateSyncedData();
-    },
-  });
-
-  const parallelSyncMutation = useMutation({
-    ...triggerParallelSyncMutationOptions(wb2Client),
-    onSettled: async () => {
-      await invalidateSyncedData();
-    },
-  });
+  const syncMutation = useMutation(triggerSyncMutationOptions(wb2Client, queryClient));
+  const parallelSyncMutation = useMutation(
+    triggerParallelSyncMutationOptions(wb2Client, queryClient),
+  );
 
   const autoSyncTriggeredRef = useRef(false);
   const hasStaleConnectedSource = sources.some(
     (s) => s.state === 'connected' && isSourceStale(s.lastSyncedAt),
   );
 
-  const { feedback: oauthFeedback, dismiss: dismissOAuthFeedback } =
-    useOAuthCallbackFeedback(invalidateSyncedData);
+  const { feedback: oauthFeedback, dismiss: dismissOAuthFeedback } = useOAuthCallbackFeedback();
 
   useEffect(() => {
     if (!autoSyncTriggeredRef.current && healthQuery.isSuccess) {

@@ -1,8 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  createConversationMutationOptions,
-  wb2Keys,
-} from '@wb2/core/hooks';
+import { createConversationMutationOptions } from '@wb2/core/hooks';
 import type { BenchmarkQuestionChip } from '@wb2/core/types';
 import { useShellPreferences, wb2Client } from '../../app/providers.js';
 import { ConversationHistoryPanel } from './components/ConversationHistoryPanel.js';
@@ -12,13 +9,13 @@ export function AskWb2View() {
   const { setActiveConversationId, startAskStream } = useShellPreferences();
   const queryClient = useQueryClient();
 
-  const createFromChipMutation = useMutation({
-    ...createConversationMutationOptions(wb2Client),
-    onSuccess: async (created) => {
-      setActiveConversationId(created.id);
-      await queryClient.invalidateQueries({ queryKey: wb2Keys.conversations() });
-    },
-  });
+  const createFromChipMutation = useMutation(
+    createConversationMutationOptions(wb2Client, queryClient, {
+      onSuccess: (created) => {
+        setActiveConversationId(created.id);
+      },
+    }),
+  );
 
   const handleSavePrompt = (chip: BenchmarkQuestionChip) => {
     createFromChipMutation.mutate({

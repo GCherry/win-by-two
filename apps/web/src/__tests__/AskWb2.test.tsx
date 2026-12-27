@@ -1,11 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ASK_WB2_BENCHMARK_QUESTIONS } from '@wb2/core/domain';
+import { wb2Keys } from '@wb2/core/hooks';
 import type { ConversationDetail, ConversationSummary } from '@wb2/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders, createTestQueryClient } from '../app/providers.js';
 import { AskWb2View } from '../features/ask-wb2/AskWb2View.js';
 import { AskWb2Drawer } from '../features/ask-wb2/components/AskWb2Drawer.js';
 import { AskWb2RightRailWidget } from '../features/ask-wb2/components/AskWb2RightRailWidget.js';
+import { NoLlmPanel } from '../features/ask-wb2/components/NoLlmPanel.js';
 import { DEFAULT_TEST_NOW_ISO, DEFAULT_TEST_NOW_MS } from '../test/setup.js';
 
 afterEach(() => {
@@ -395,4 +397,71 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
     expect(latestDisclosure).toHaveTextContent('ollama / llama3:8b');
     expect(latestDisclosure).toHaveTextContent('Snapshot fallback');
   });
+
+  it.each([
+    { label: 'AskWb2RightRailWidget', renderTarget: () => <AskWb2RightRailWidget /> },
+    { label: 'NoLlmPanel', renderTarget: () => <NoLlmPanel /> },
+  ])(
+    'invalidates all 7 synced query key roots when Refresh / Sync runs from $label',
+    async ({ renderTarget }) => {
+      const { fetchMock } = createConversationFixtures();
+      const queryClient = createTestQueryClient();
+
+      const inactiveSyncedKeys = [
+        wb2Keys.dashboard('7D'),
+        wb2Keys.feed({ range: '7D', source: 'all' }),
+        wb2Keys.workoutDetail('w-1'),
+        wb2Keys.activityDetail('a-1'),
+        wb2Keys.personalRecords({ range: '7D' }),
+        wb2Keys.biometrics('7D'),
+      ] as const;
+
+      queryClient.setQueryData(wb2Keys.health(), {
+        status: 'ok',
+        service: 'wb2-server',
+        version: '0.1.0',
+        timestamp: DEFAULT_TEST_NOW_ISO,
+        sources: [],
+      });
+      for (const key of inactiveSyncedKeys) {
+        queryClient.setQueryData(key, { seeded: true });
+      }
+
+      for (const key of [wb2Keys.health(), ...inactiveSyncedKeys]) {
+        expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+      }
+
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+      render(<AppProviders queryClient={queryClient}>{renderTarget()}</AppProviders>);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh / Sync' }));
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          '/api/sync',
+          expect.objectContaining({ method: 'POST' }),
+        );
+      });
+      await waitFor(() => {
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: wb2Keys.dashboards() });
+      });
+
+      const expectedRoots = [
+        wb2Keys.health(),
+        wb2Keys.dashboards(),
+        wb2Keys.feeds(),
+        wb2Keys.workoutDetails(),
+        wb2Keys.activityDetails(),
+        wb2Keys.personalRecordsAll(),
+        wb2Keys.biometricsAll(),
+      ];
+      for (const root of expectedRoots) {
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: root });
+      }
+      for (const key of inactiveSyncedKeys) {
+        expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+      }
+    },
+  );
 });

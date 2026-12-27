@@ -14,7 +14,6 @@ import {
   deleteConversationMutationOptions,
   healthQueryOptions,
   llmSettingsQueryOptions,
-  wb2Keys,
 } from '@wb2/core/hooks';
 import {
   AlertTriangle,
@@ -130,44 +129,36 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
   const detailQuery = useQuery(conversationQueryOptions(wb2Client, resolvedActiveId));
   const activeDetail = detailQuery.data ?? null;
 
-  const createMutation = useMutation({
-    ...createConversationMutationOptions(wb2Client),
-    onSuccess: async (created) => {
-      setActiveConversationId(created.id);
-      await queryClient.invalidateQueries({ queryKey: wb2Keys.conversations() });
-    },
-  });
+  const createMutation = useMutation(
+    createConversationMutationOptions(wb2Client, queryClient, {
+      onSuccess: (created) => {
+        setActiveConversationId(created.id);
+      },
+    }),
+  );
 
-  const appendMutation = useMutation({
-    ...appendConversationMessageMutationOptions(wb2Client),
-    onSuccess: async (_msg, variables) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: wb2Keys.conversations() }),
-        queryClient.invalidateQueries({
-          queryKey: wb2Keys.conversation(variables.conversationId),
-        }),
-      ]);
-    },
-  });
+  const appendMutation = useMutation(
+    appendConversationMessageMutationOptions(wb2Client, queryClient),
+  );
 
-  const deleteMutation = useMutation({
-    ...deleteConversationMutationOptions(wb2Client),
-    onSuccess: async (_res, deletedId) => {
-      if (resolvedActiveId === deletedId) {
+  const deleteMutation = useMutation(
+    deleteConversationMutationOptions(wb2Client, queryClient, {
+      onSuccess: (_res, deletedId) => {
+        if (resolvedActiveId === deletedId) {
+          setActiveConversationId(null);
+        }
+      },
+    }),
+  );
+
+  const clearMutation = useMutation(
+    clearConversationsMutationOptions(wb2Client, queryClient, {
+      onSuccess: () => {
         setActiveConversationId(null);
-      }
-      await queryClient.invalidateQueries({ queryKey: wb2Keys.conversations() });
-    },
-  });
-
-  const clearMutation = useMutation({
-    ...clearConversationsMutationOptions(wb2Client),
-    onSuccess: async () => {
-      setActiveConversationId(null);
-      setConfirmClearAll(false);
-      await queryClient.invalidateQueries({ queryKey: wb2Keys.conversations() });
-    },
-  });
+        setConfirmClearAll(false);
+      },
+    }),
+  );
 
   const isStreaming = Boolean(askStreamState?.active);
   const isMutating =

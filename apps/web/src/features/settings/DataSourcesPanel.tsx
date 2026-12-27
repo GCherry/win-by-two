@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  DEFAULT_SYNC_SOURCES,
   formatSyncFreshness,
   getRefreshTokenRemainingHours,
 } from '@wb2/core/domain';
@@ -7,7 +8,6 @@ import {
   disconnectSourceMutationOptions,
   healthQueryOptions,
   triggerSyncMutationOptions,
-  wb2Keys,
 } from '@wb2/core/hooks';
 import type { DataSourceId, SyncSourceStatus } from '@wb2/core/types';
 import { Clock, History, Link2, RefreshCw, Unlink } from 'lucide-react';
@@ -41,13 +41,15 @@ const SOURCE_CARDS: readonly SourceCardMeta[] = [
 ];
 
 function fallbackStatusFor(meta: SourceCardMeta): SyncSourceStatus {
-  return {
-    source: meta.source,
-    label: meta.label,
-    state: 'disconnected',
-    lastSyncedAt: null,
-    detail: 'Not connected yet',
-  };
+  return (
+    DEFAULT_SYNC_SOURCES.find((source) => source.source === meta.source) ?? {
+      source: meta.source,
+      label: meta.label,
+      state: 'disconnected',
+      lastSyncedAt: null,
+      detail: 'Not connected yet',
+    }
+  );
 }
 
 function statusBadgeMeta(status: SyncSourceStatus): { label: string; className: string } {
@@ -71,35 +73,8 @@ export function DataSourcesPanel() {
   const queryClient = useQueryClient();
   const healthQuery = useQuery(healthQueryOptions(wb2Client));
 
-  const syncMutation = useMutation({
-    ...triggerSyncMutationOptions(wb2Client),
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.feeds() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.workoutDetails() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.activityDetails() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.personalRecordsAll() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.biometricsAll() }),
-      ]);
-    },
-  });
-
-  const disconnectMutation = useMutation({
-    ...disconnectSourceMutationOptions(wb2Client),
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.feeds() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.workoutDetails() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.activityDetails() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.personalRecordsAll() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.biometricsAll() }),
-      ]);
-    },
-  });
+  const syncMutation = useMutation(triggerSyncMutationOptions(wb2Client, queryClient));
+  const disconnectMutation = useMutation(disconnectSourceMutationOptions(wb2Client, queryClient));
 
   const activeSyncSource: DataSourceId | null = !syncMutation.isPending
     ? null

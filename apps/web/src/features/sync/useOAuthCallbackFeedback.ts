@@ -1,5 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { healthQueryOptions, wb2Keys } from '@wb2/core/hooks';
+import {
+  healthQueryOptions,
+  invalidateGoogleDriveExportStatus,
+  invalidateSyncedData,
+} from '@wb2/core/hooks';
 import type { OAuthTokenSource } from '@wb2/core/types';
 import { useEffect, useRef, useState } from 'react';
 import { wb2Client } from '../../app/providers.js';
@@ -83,7 +87,7 @@ function parseOAuthCallbackFromUrl(): ParsedOAuthUrl {
   };
 }
 
-export function useOAuthCallbackFeedback(invalidateSyncedData: () => Promise<void>): {
+export function useOAuthCallbackFeedback(): {
   feedback: OAuthCallbackFeedback | null;
   dismiss: () => void;
 } {
@@ -92,12 +96,7 @@ export function useOAuthCallbackFeedback(invalidateSyncedData: () => Promise<voi
   const [feedback, setFeedback] = useState<OAuthCallbackFeedback | null>(initial.feedback);
   const handledUrlRef = useRef(false);
   const dismissedRef = useRef(false);
-  const invalidateRef = useRef(invalidateSyncedData);
   const stopPollingRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    invalidateRef.current = invalidateSyncedData;
-  }, [invalidateSyncedData]);
 
   useEffect(() => {
     if (handledUrlRef.current) {
@@ -121,9 +120,9 @@ export function useOAuthCallbackFeedback(invalidateSyncedData: () => Promise<voi
 
     if (initial.feedback) {
       if (initial.feedback.source === 'google-drive') {
-        void queryClient.invalidateQueries({ queryKey: wb2Keys.googleDriveExportStatus() });
+        void invalidateGoogleDriveExportStatus(queryClient);
       } else {
-        void invalidateRef.current();
+        void invalidateSyncedData(queryClient);
       }
     }
   }, [initial, queryClient]);
@@ -174,7 +173,7 @@ export function useOAuthCallbackFeedback(invalidateSyncedData: () => Promise<voi
           return;
         }
         stopPolling();
-        void invalidateRef.current();
+        void invalidateSyncedData(queryClient);
         if (sourceStatus.state === 'connected') {
           setFeedback({
             source: target.source,

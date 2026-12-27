@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ASK_WB2_BENCHMARK_QUESTIONS,
+  DEFAULT_SYNC_SOURCES,
   formatSyncFreshness,
   isSourceStale,
 } from '@wb2/core/domain';
@@ -9,29 +10,11 @@ import {
   healthQueryOptions,
   llmSettingsQueryOptions,
   triggerParallelSyncMutationOptions,
-  wb2Keys,
 } from '@wb2/core/hooks';
-import type { BenchmarkQuestionChip, SyncSourceStatus } from '@wb2/core/types';
+import type { BenchmarkQuestionChip } from '@wb2/core/types';
 import { Check, Copy, Maximize2, MessageSquare, RefreshCw, Send } from 'lucide-react';
 import { useState } from 'react';
 import { useShellPreferences, wb2Client } from '../../../app/providers.js';
-
-const FALLBACK_SOURCES: readonly SyncSourceStatus[] = [
-  {
-    source: 'fitbod',
-    label: 'Fitbod MCP',
-    state: 'disconnected',
-    lastSyncedAt: null,
-    detail: 'Not connected yet',
-  },
-  {
-    source: 'google-health',
-    label: 'Google Health',
-    state: 'disconnected',
-    lastSyncedAt: null,
-    detail: 'Not connected yet',
-  },
-];
 
 async function copyPrompt(prompt: string): Promise<void> {
   try {
@@ -54,17 +37,9 @@ export function AskWb2RightRailWidget() {
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const syncMutation = useMutation({
-    ...triggerParallelSyncMutationOptions(wb2Client),
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: wb2Keys.health() }),
-        queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
-      ]);
-    },
-  });
+  const syncMutation = useMutation(triggerParallelSyncMutationOptions(wb2Client, queryClient));
 
-  const sources = healthQuery.data?.sources ?? FALLBACK_SOURCES;
+  const sources = healthQuery.data?.sources ?? DEFAULT_SYNC_SOURCES;
   const conversationsCount = conversationsQuery.data?.conversations?.length ?? 0;
   const isSyncing =
     syncMutation.isPending || sources.some((source) => source.state === 'syncing');

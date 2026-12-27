@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { createWb2Client, Wb2ApiError } from '../api/index.js';
 import {
@@ -812,12 +813,13 @@ describe('@wb2/core workouts & biometrics formatters, API client, and hooks', ()
     ]);
     expect(biometricsQueryOptions(client, '7D').queryKey).toEqual(wb2Keys.biometrics('7D'));
 
-    await upsertDedupOverrideMutationOptions(client).mutationFn({
+    const queryClient = new QueryClient();
+    await upsertDedupOverrideMutationOptions(client, queryClient).mutationFn({
       primaryRecordId: 'a',
       secondaryRecordId: 'b',
       action: 'keep-both',
     });
-    await deleteDedupOverrideMutationOptions(client).mutationFn('dedup-override:1');
+    await deleteDedupOverrideMutationOptions(client, queryClient).mutationFn('dedup-override:1');
     expect(fetchMock).toHaveBeenCalledTimes(9);
   });
 });
@@ -931,9 +933,10 @@ describe('@wb2/core Ask WB2 LLM provenance, SSE parser & client', () => {
       wb2Keys.ollamaModels('http://localhost:11434'),
     );
 
+    const queryClient = new QueryClient();
     await client.getLlmSettings();
-    await updateLlmSettingsMutationOptions(client).mutationFn({ activeProvider: 'ollama' });
-    await clearLlmApiKeyMutationOptions(client).mutationFn('gemini');
+    await updateLlmSettingsMutationOptions(client, queryClient).mutationFn({ activeProvider: 'ollama' });
+    await clearLlmApiKeyMutationOptions(client, queryClient).mutationFn('gemini');
     const models = await client.listOllamaModels({ baseUrl: 'http://localhost:11434' });
     expect(models.models[0]?.name).toBe('qwen2.5');
     const testRes = await testLlmConnectionMutationOptions(client).mutationFn({ provider: 'ollama' });

@@ -3,7 +3,6 @@ import { getRefreshTokenRemainingHours } from '@wb2/core/domain';
 import {
   disconnectGoogleDriveMutationOptions,
   googleDriveExportStatusQueryOptions,
-  wb2Keys,
 } from '@wb2/core/hooks';
 import type { GoogleDriveExportStatus } from '@wb2/core/types';
 import { Clock, Link2, Unlink } from 'lucide-react';
@@ -50,12 +49,9 @@ export function GoogleDriveConnectionCard({
   const status = statusQuery.data ?? DEFAULT_DRIVE_STATUS;
   const badge = badgeMeta(status);
 
-  const disconnectMutation = useMutation({
-    ...disconnectGoogleDriveMutationOptions(wb2Client),
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: wb2Keys.googleDriveExportStatus() });
-    },
-  });
+  const disconnectMutation = useMutation(
+    disconnectGoogleDriveMutationOptions(wb2Client, queryClient),
+  );
 
   const remainingHours = status.expiringSoon
     ? getRefreshTokenRemainingHours(status.refreshTokenExpiresAt)
