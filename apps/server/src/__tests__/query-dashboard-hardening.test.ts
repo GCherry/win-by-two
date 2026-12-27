@@ -18,7 +18,6 @@ import {
   workouts,
   workoutSets,
 } from '../db/schema.js';
-import { matchPersonalRecordsForWorkout, queryUnifiedFeed } from '../dedup/engine.js';
 import { computeMuscleLoad, finalizeMuscleLoadItems } from '../domain/muscle-load.js';
 import { isPreferredSleepSession } from '../domain/sleep.js';
 import {
@@ -43,7 +42,12 @@ import {
   queryRollup,
 } from '../query/index.js';
 import { averageOrNull, maxFinite, minFinite } from '../query/shared.js';
-import { queryBiometrics, queryPersonalRecords } from '../workouts/query.js';
+import {
+  matchPersonalRecordsForWorkout,
+  queryBiometrics,
+  queryPersonalRecords,
+  queryUnifiedFeed,
+} from '../workouts/query.js';
 
 const NOW = new Date('2026-12-19T12:00:00.000Z');
 const NOW_ISO = NOW.toISOString();

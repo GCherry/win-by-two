@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ActivityDetailResponse,
   BiometricsResponse,
@@ -18,6 +18,8 @@ import {
   workoutSets,
 } from '../db/schema.js';
 import { recomputeDeduplication } from '../dedup/engine.js';
+import { queryActivityBalance } from '../query/index.js';
+import { getWorkoutDetail } from '../workouts/query.js';
 
 const FIXED_NOW = '2026-12-19T08:00:00.000Z';
 
@@ -608,5 +610,135 @@ describe('workouts, activities, personal records, and biometrics API routes', ()
     expect(body30d.days.map((d) => d.date)).toEqual(['2026-12-18', '2026-12-17', '2026-12-10']);
 
     expect((await app.request('/api/biometrics?range=bad')).status).toBe(400);
+  });
+
+  it('scans personal_records only once in getWorkoutDetail while matching prCount and prs.length', () => {
+    seedWorkout(dbHandle, {
+      id: 'fitbod:pr-single',
+      startedAt: '2026-12-18T10:00:00.000Z',
+      durationSec: 3600,
+    });
+    dbHandle.db
+      .insert(workoutSets)
+      .values({
+        id: 'set:pr-single:1',
+        workoutId: 'fitbod:pr-single',
+        exerciseName: 'Barbell Bench Press',
+        setOrder: 1,
+        reps: 5,
+        weightKg: 100,
+        durationSec: null,
+        distanceM: null,
+        rawJson: '{}',
+      })
+      .run();
+    dbHandle.db
+      .insert(personalRecords)
+      .values([
+        {
+          id: 'pr:single:explicit',
+          exerciseName: 'Barbell Bench Press',
+          metricType: 'max_weight',
+          value: 100,
+          unit: 'kg',
+          achievedAt: '2026-12-18T10:30:00.000Z',
+          workoutId: 'fitbod:pr-single',
+          rawJson: '{}',
+          updatedAt: FIXED_NOW,
+        },
+        {
+          id: 'pr:single:compound',
+          exerciseName: 'Barbell Bench Press',
+          metricType: 'max_reps',
+          value: 5,
+          unit: 'reps',
+          achievedAt: '2026-12-18T10:45:00.000Z',
+          workoutId: null,
+          rawJson: '{}',
+          updatedAt: FIXED_NOW,
+        },
+      ])
+      .run();
+
+    const prepareSpy = vi.spyOn(dbHandle.sqlite, 'prepare');
+    const detail = getWorkoutDetail(dbHandle.db, 'fitbod:pr-single');
+    const prScans = prepareSpy.mock.calls.filter(([sql]) =>
+      String(sql).toLowerCase().includes('from "personal_records"'),
+    );
+    prepareSpy.mockRestore();
+
+    expect(prScans).toHaveLength(1);
+    expect(detail.prs).toHaveLength(2);
+    expect(detail.workout.prCount).toBe(detail.prs.length);
+  });
+
+  it('aggregates queryActivityBalance directly and skips personal_records scans when recentItems has no workouts', () => {
+    const workoutRows = Array.from({ length: 550 }, (_, i) => ({
+      id: `fitbod:bal-${i}`,
+      externalId: `bal-${i}`,
+      startedAt: i < 2 ? `2026-12-17T1${i}:00:00.000Z` : '2026-12-10T10:00:00.000Z',
+      endedAt: i < 2 ? `2026-12-17T1${i}:05:00.000Z` : '2026-12-10T10:05:00.000Z',
+      durationSec: 300,
+      totalVolumeKg: 10,
+      muscleGroupsJson: JSON.stringify(['Chest']),
+      dedupGroupId: null,
+      isDuplicate: false,
+      rawJson: '{}',
+      createdAt: FIXED_NOW,
+      updatedAt: FIXED_NOW,
+    }));
+    const activityRows = Array.from({ length: 500 }, (_, i) => ({
+      id: `google-health:bal-${i}`,
+      source: 'google-health',
+      externalId: `bal-${i}`,
+      name: 'Run',
+      startedAt: i < 2 ? `2026-12-18T1${i}:00:00.000Z` : '2026-12-11T10:00:00.000Z',
+      endedAt: i < 2 ? `2026-12-18T1${i}:10:00.000Z` : '2026-12-11T10:10:00.000Z',
+      durationSec: 600,
+      distanceM: 100,
+      caloriesKcal: 20,
+      dedupGroupId: null,
+      isDuplicate: false,
+      rawJson: '{}',
+      createdAt: FIXED_NOW,
+      updatedAt: FIXED_NOW,
+    }));
+    dbHandle.db.insert(workouts).values(workoutRows).run();
+    dbHandle.db.insert(activities).values(activityRows).run();
+
+    const prepareSpy = vi.spyOn(dbHandle.sqlite, 'prepare');
+    const actOnlyBalance = queryActivityBalance(dbHandle.db, {
+      range: '30D',
+      limit: 2,
+      now: new Date('2026-12-19T12:00:00.000Z'),
+    });
+    const prScansNoWorkouts = prepareSpy.mock.calls.filter(([sql]) => {
+      const normalized = String(sql).toLowerCase();
+      return normalized.includes('from "personal_records"') && !normalized.includes('select count(');
+    });
+    expect(prScansNoWorkouts).toHaveLength(0);
+    expect(actOnlyBalance.data.fitbodWorkoutsCount).toBe(550);
+    expect(actOnlyBalance.data.fitbodVolumeKg).toBe(5500);
+    expect(actOnlyBalance.data.googleActivitiesCount).toBe(500);
+    expect(actOnlyBalance.data.googleDistanceM).toBe(50000);
+    expect(actOnlyBalance.data.googleCaloriesKcal).toBe(10000);
+    expect(actOnlyBalance.data.recentItems).toHaveLength(2);
+    expect(actOnlyBalance.data.recentItems.every((item) => item.kind === 'activity')).toBe(true);
+
+    prepareSpy.mockClear();
+    const mixedBalance = queryActivityBalance(dbHandle.db, {
+      range: '30D',
+      limit: 5,
+      now: new Date('2026-12-19T12:00:00.000Z'),
+    });
+    const prScansWithWorkouts = prepareSpy.mock.calls.filter(([sql]) => {
+      const normalized = String(sql).toLowerCase();
+      return normalized.includes('from "personal_records"') && !normalized.includes('select count(');
+    });
+    prepareSpy.mockRestore();
+
+    expect(mixedBalance.data.recentItems).toHaveLength(5);
+    expect(mixedBalance.data.recentItems.some((item) => item.kind === 'workout')).toBe(true);
+    expect(prScansWithWorkouts).toHaveLength(1);
   });
 });

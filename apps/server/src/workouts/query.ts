@@ -11,13 +11,12 @@ import {
   personalRecords,
   sleepSessions,
 } from '../db/schema.js';
-import {
-  matchPersonalRecordsForWorkout,
-  resolveUtcDateWindow,
-  type PersonalRecordRow,
-} from '../dedup/engine.js';
 import { isPreferredSleepSession } from '../domain/sleep.js';
-import { compareTimestampsAsc, toUtcDateFromTimestamp } from '../domain/window.js';
+import {
+  compareTimestampsAsc,
+  resolveUtcDateWindow,
+  toUtcDateFromTimestamp,
+} from '../domain/window.js';
 import { compareUtf16 } from '../shared/sort.js';
 import {
   DEFAULT_PR_LIMIT,
@@ -28,16 +27,30 @@ import {
   parseTimeRange,
   POSITIVE_INT_RE,
   toPersonalRecordItem,
-  WorkoutsQueryError,
 } from './detail.js';
+import {
+  buildFeedItemForRecord,
+  matchPersonalRecordsForWorkout,
+  queryUnifiedFeed,
+  validateUnifiedFeedQueryParams,
+  WorkoutsQueryError,
+  type PersonalRecordRow,
+  type UnifiedFeedQueryOptions,
+  type ValidatedUnifiedFeedParams,
+} from './feed.js';
 
 export {
+  buildFeedItemForRecord,
   getActivityDetail,
   getWorkoutDetail,
   matchPersonalRecordsForWorkout,
+  queryUnifiedFeed,
   resolveUtcDateWindow,
+  validateUnifiedFeedQueryParams,
   WorkoutsQueryError,
   type PersonalRecordRow,
+  type UnifiedFeedQueryOptions,
+  type ValidatedUnifiedFeedParams,
 };
 
 export interface ValidatedPersonalRecordsParams {
