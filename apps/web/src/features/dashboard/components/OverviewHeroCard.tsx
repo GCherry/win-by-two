@@ -33,7 +33,7 @@ function ProgressRing({
 }: ProgressRingProps) {
   const radius = 31;
   const circumference = 2 * Math.PI * radius;
-  const clamped = Math.max(0, Math.min(1, ratio));
+  const clamped = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;
   const offset = circumference * (1 - clamped);
 
   const clampedPercent =
@@ -87,6 +87,10 @@ function ProgressRing({
   );
 }
 
+const isFinitePos = (v: number | null): v is number =>
+  v !== null && Number.isFinite(v) && v > 0;
+const isFiniteVal = (v: number | null): v is number => v !== null && Number.isFinite(v);
+
 export function OverviewHeroCard({
   range,
   windowDays,
@@ -97,62 +101,59 @@ export function OverviewHeroCard({
   const rawWorkoutsTarget = isMultiWeek
     ? overview.workoutsTargetPeriod
     : overview.workoutsTargetWeekly;
-  const workoutsTarget =
-    rawWorkoutsTarget !== null && rawWorkoutsTarget > 0 ? rawWorkoutsTarget : null;
-  const hasWeeklyWorkoutsGoal =
-    overview.workoutsTargetWeekly !== null && overview.workoutsTargetWeekly > 0;
-  const workoutsProgress = computeTargetRingProgress(overview.workoutsCount, workoutsTarget);
+  const workoutsTarget = isFinitePos(rawWorkoutsTarget) ? rawWorkoutsTarget : null;
+  const hasWeeklyWorkoutsGoal = isFinitePos(overview.workoutsTargetWeekly);
+  const safeWorkoutsCount = Number.isFinite(overview.workoutsCount) ? overview.workoutsCount : 0;
+  const workoutsProgress = computeTargetRingProgress(safeWorkoutsCount, workoutsTarget);
   const workoutsValueText =
-    workoutsTarget !== null ? `${overview.workoutsCount}/${workoutsTarget}` : `${overview.workoutsCount}`;
+    workoutsTarget !== null ? `${safeWorkoutsCount}/${workoutsTarget}` : `${safeWorkoutsCount}`;
   const workoutsSubText =
-    isMultiWeek && overview.workoutsWeeklyAvg !== null
+    isMultiWeek && isFiniteVal(overview.workoutsWeeklyAvg)
       ? `${overview.workoutsWeeklyAvg.toFixed(1)}/wk pace`
       : hasWeeklyWorkoutsGoal
         ? `${overview.workoutsTargetWeekly}/wk goal`
         : 'No target set';
 
-  const stepsTarget =
-    overview.stepsTargetDaily !== null && overview.stepsTargetDaily > 0
-      ? overview.stepsTargetDaily
-      : null;
-  const stepsProgress = computeTargetRingProgress(overview.avgDailySteps, stepsTarget);
+  const stepsTarget = isFinitePos(overview.stepsTargetDaily) ? overview.stepsTargetDaily : null;
+  const avgDailySteps = isFiniteVal(overview.avgDailySteps) ? overview.avgDailySteps : null;
+  const stepsProgress = computeTargetRingProgress(avgDailySteps, stepsTarget);
   const stepsValueText =
-    stepsProgress.percent !== null
+    stepsProgress.percent !== null && Number.isFinite(stepsProgress.percent)
       ? `${stepsProgress.percent}%`
-      : overview.avgDailySteps !== null
-        ? formatCount(overview.avgDailySteps)
+      : avgDailySteps !== null
+        ? formatCount(avgDailySteps)
         : '—';
   const stepsSubText =
-    overview.avgDailySteps !== null
-      ? `${formatCount(overview.avgDailySteps)} avg/d`
+    avgDailySteps !== null
+      ? `${formatCount(avgDailySteps)} avg/d`
       : stepsTarget !== null
         ? `Goal ${formatCount(stepsTarget)}/d`
         : 'No Google data';
 
   const rawAzmTarget = isMultiWeek ? overview.azmTargetPeriod : overview.azmTargetWeekly;
-  const azmTarget = rawAzmTarget !== null && rawAzmTarget > 0 ? rawAzmTarget : null;
-  const azmProgress = computeTargetRingProgress(overview.totalAzm, azmTarget);
+  const azmTarget = isFinitePos(rawAzmTarget) ? rawAzmTarget : null;
+  const totalAzm = isFiniteVal(overview.totalAzm) ? overview.totalAzm : null;
+  const azmProgress = computeTargetRingProgress(totalAzm, azmTarget);
   const azmValueText =
-    azmProgress.percent !== null
+    azmProgress.percent !== null && Number.isFinite(azmProgress.percent)
       ? `${azmProgress.percent}%`
-      : overview.totalAzm !== null
-        ? formatCount(overview.totalAzm)
+      : totalAzm !== null
+        ? formatCount(totalAzm)
         : '—';
   const azmSubText =
-    overview.totalAzm !== null
-      ? isMultiWeek && overview.azmWeeklyAvg !== null
-        ? `${Math.round(overview.azmWeeklyAvg)}/wk · ${formatCount(overview.totalAzm)} total`
+    totalAzm !== null
+      ? isMultiWeek && isFiniteVal(overview.azmWeeklyAvg)
+        ? `${Math.round(overview.azmWeeklyAvg)}/wk · ${formatCount(totalAzm)} total`
         : azmTarget !== null
-          ? `${formatCount(overview.totalAzm)} / ${formatCount(azmTarget)} min`
-          : `${formatCount(overview.totalAzm)} min`
+          ? `${formatCount(totalAzm)} / ${formatCount(azmTarget)} min`
+          : `${formatCount(totalAzm)} min`
       : azmTarget !== null
         ? `Goal ${formatCount(azmTarget)} min`
         : 'No Google data';
 
-  const strengthDeltaLabel =
-    overview.strengthScoreDelta !== null
-      ? ` (${overview.strengthScoreDelta > 0 ? '+' : ''}${overview.strengthScoreDelta.toFixed(1)})`
-      : '';
+  const strengthDeltaLabel = isFiniteVal(overview.strengthScoreDelta)
+    ? ` (${overview.strengthScoreDelta > 0 ? '+' : ''}${overview.strengthScoreDelta.toFixed(1)})`
+    : '';
 
   return (
     <section
@@ -170,7 +171,7 @@ export function OverviewHeroCard({
         </div>
 
         <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-accent text-accent-ink num">
-          {overview.strengthScore !== null
+          {isFiniteVal(overview.strengthScore)
             ? `Score ${overview.strengthScore.toFixed(1)}${strengthDeltaLabel}`
             : 'Score —'}
         </span>
@@ -179,7 +180,7 @@ export function OverviewHeroCard({
       <div className="text-center space-y-1.5 py-1">
         <div className="text-xs text-invert-ink/75 num">
           Fitbod Total Volume
-          {overview.weightDeltaKg !== null
+          {isFiniteVal(overview.weightDeltaKg)
             ? ` · Weight ${formatWeightDelta(overview.weightDeltaKg, units)}`
             : ''}
         </div>
@@ -187,7 +188,7 @@ export function OverviewHeroCard({
           data-testid="overview-total-volume"
           className="stat-num text-4xl sm:text-5xl text-invert-ink"
         >
-          {overview.totalVolumeKg !== null ? formatVolume(overview.totalVolumeKg, units) : 'No Workouts'}
+          {isFiniteVal(overview.totalVolumeKg) ? formatVolume(overview.totalVolumeKg, units) : 'No Workouts'}
         </div>
       </div>
 

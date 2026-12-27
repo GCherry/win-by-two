@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lt, lte, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import {
   BASELINE_LOOKBACK_DAYS,
   getCurrentMonthIso,
@@ -11,6 +11,7 @@ import type {
   DashboardResponse,
   TimeRange,
 } from '@wb2/core/types';
+import { queryInChunks } from '../db/chunks.js';
 import type { Wb2Database } from '../db/client.js';
 import {
   activities,
@@ -25,17 +26,18 @@ import {
 } from '../db/schema.js';
 import { getOrInitAppSettings, getSyncSourceStatuses } from '../db/settings.js';
 import { computeBiometricBaseline } from '../domain/biometric-baseline.js';
-import { computeMuscleLoad } from '../domain/muscle-load.js';
+import { computeMuscleLoad, VALID_MUSCLE_WINDOW_KEYS } from '../domain/muscle-load.js';
 import {
+  compareTimestampsAsc,
   getSqlPaddedIsoWindowBounds,
   normalizePositiveTarget,
-  parseDatePrefix,
   resolveTrailingUtcDateWindow,
   resolveUtcDateWindow,
-  toUtcDateStr,
+  toUtcDateFromTimestamp,
 } from '../domain/window.js';
 import {
   buildAttendanceMonth,
+  buildDisjointDateWindowSql,
   buildWaveSeries,
   compareUtf16,
   DashboardQueryError,
@@ -59,12 +61,13 @@ export interface QueryDashboardOptions {
   fitbodOAuthConfigured?: boolean;
 }
 
+const isFiniteNum = (v: number | null): v is number => v !== null && Number.isFinite(v);
+
 export function queryDashboard(
   db: Wb2Database,
   options: QueryDashboardOptions,
 ): DashboardResponse {
   const nowDate = options.now ?? new Date();
-  const today = toUtcDateStr(nowDate);
   const settings = getOrInitAppSettings(db);
   const sourceStatuses = getSyncSourceStatuses(db, {
     nowMs: nowDate.getTime(),
@@ -83,43 +86,42 @@ export function queryDashboard(
   );
   const targetMonth = options.month ?? getCurrentMonthIso(nowDate);
   const monthSpan = getMonthDateSpan(targetMonth);
-
-  // Include both the active range window and the requested attendance calendar month
-  const workoutQueryStart =
-    monthSpan.startDate < windowStartDate ? monthSpan.startDate : windowStartDate;
-  const workoutQueryEnd =
-    monthSpan.endDate > windowEndDate ? monthSpan.endDate : windowEndDate;
-  const workoutBounds = getSqlPaddedIsoWindowBounds(
-    options.range === 'All' ? null : workoutQueryStart,
-    workoutQueryEnd,
+  const windowBounds = getSqlPaddedIsoWindowBounds(
+    options.range === 'All' ? null : windowStartDate,
+    windowEndDate,
   );
-  const workoutConds: SQL[] = [
-    eq(workouts.isDuplicate, false),
-    lt(workouts.startedAt, workoutBounds.upperBoundExclusive),
-  ];
-  if (workoutBounds.lowerBound !== null) {
-    workoutConds.push(gte(workouts.startedAt, workoutBounds.lowerBound));
-  }
+  const monthBounds = getSqlPaddedIsoWindowBounds(monthSpan.startDate, monthSpan.endDate);
+
+  // Use disjoint OR ranges when ?month= is far from the active range window
   const nonDupWorkouts = db
     .select()
     .from(workouts)
-    .where(and(...workoutConds))
+    .where(
+      and(
+        eq(workouts.isDuplicate, false),
+        buildDisjointDateWindowSql(workouts.startedAt, windowBounds, monthBounds),
+      ),
+    )
     .all()
-    .map((w) => ({ ...w, date: parseDatePrefix(w.startedAt) ?? today }));
+    .flatMap((w) => {
+      const date = toUtcDateFromTimestamp(w.startedAt);
+      return date !== null ? [{ ...w, date }] : [];
+    });
 
-  const activityConds: SQL[] = [
-    eq(activities.isDuplicate, false),
-    lt(activities.startedAt, workoutBounds.upperBoundExclusive),
-  ];
-  if (workoutBounds.lowerBound !== null) {
-    activityConds.push(gte(activities.startedAt, workoutBounds.lowerBound));
-  }
   const nonDupActivities = db
     .select()
     .from(activities)
-    .where(and(...activityConds))
+    .where(
+      and(
+        eq(activities.isDuplicate, false),
+        buildDisjointDateWindowSql(activities.startedAt, windowBounds, monthBounds),
+      ),
+    )
     .all()
-    .map((a) => ({ ...a, date: parseDatePrefix(a.startedAt) ?? today }));
+    .flatMap((a) => {
+      const date = toUtcDateFromTimestamp(a.startedAt);
+      return date !== null ? [{ ...a, date }] : [];
+    });
 
   const baselineSpan = resolveTrailingUtcDateWindow(windowEndDate, BASELINE_LOOKBACK_DAYS);
   const dailyQueryStart =
@@ -131,11 +133,7 @@ export function queryDashboard(
     .all()
     .sort((a, b) => compareUtf16(a.date, b.date));
 
-  const windowBounds = getSqlPaddedIsoWindowBounds(
-    options.range === 'All' ? null : windowStartDate,
-    windowEndDate,
-  );
-  const sleepConds: SQL[] = [lt(sleepSessions.endedAt, windowBounds.upperBoundExclusive)];
+  const sleepConds = [lt(sleepSessions.endedAt, windowBounds.upperBoundExclusive)];
   if (windowBounds.lowerBound !== null) {
     sleepConds.push(gte(sleepSessions.endedAt, windowBounds.lowerBound));
   }
@@ -144,8 +142,10 @@ export function queryDashboard(
     .from(sleepSessions)
     .where(and(...sleepConds))
     .all()
-    .map((s) => ({ ...s, date: parseDatePrefix(s.endedAt) ?? today }))
-    .filter((s) => s.date >= windowStartDate && s.date <= windowEndDate);
+    .flatMap((s) => {
+      const date = toUtcDateFromTimestamp(s.endedAt);
+      return date !== null && date >= windowStartDate && date <= windowEndDate ? [{ ...s, date }] : [];
+    });
 
   // Body composition & strength snapshots need rows prior to windowStartDate for "latest up to end"
   const bodyUpToEnd = db
@@ -153,11 +153,13 @@ export function queryDashboard(
     .from(bodyMeasurements)
     .where(lt(bodyMeasurements.measuredAt, windowBounds.upperBoundExclusive))
     .all()
-    .map((b) => ({ ...b, date: parseDatePrefix(b.measuredAt) ?? today }))
-    .filter((b) => b.date <= windowEndDate)
-    .sort((a, b) => compareUtf16(a.measuredAt, b.measuredAt) || compareUtf16(a.id, b.id));
+    .flatMap((b) => {
+      const date = toUtcDateFromTimestamp(b.measuredAt);
+      return date !== null && date <= windowEndDate ? [{ ...b, date }] : [];
+    })
+    .sort((a, b) => compareTimestampsAsc(a.measuredAt, b.measuredAt) || compareUtf16(a.id, b.id));
 
-  const prConds: SQL[] = [lt(personalRecords.achievedAt, windowBounds.upperBoundExclusive)];
+  const prConds = [lt(personalRecords.achievedAt, windowBounds.upperBoundExclusive)];
   if (windowBounds.lowerBound !== null) {
     prConds.push(gte(personalRecords.achievedAt, windowBounds.lowerBound));
   }
@@ -166,19 +168,32 @@ export function queryDashboard(
     .from(personalRecords)
     .where(and(...prConds))
     .all()
-    .sort((a, b) => compareUtf16(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id));
+    .flatMap((pr) => {
+      const date = toUtcDateFromTimestamp(pr.achievedAt);
+      return date !== null && Number.isFinite(pr.value) ? [{ ...pr, date }] : [];
+    })
+    .sort((a, b) => compareTimestampsAsc(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id));
 
   const strengthUpToEnd = db
     .select()
     .from(strengthScoreSnapshots)
     .where(lt(strengthScoreSnapshots.capturedAt, windowBounds.upperBoundExclusive))
     .all()
-    .filter((s) => (parseDatePrefix(s.capturedAt) ?? today) <= windowEndDate)
-    .sort((a, b) => compareUtf16(a.capturedAt, b.capturedAt) || compareUtf16(a.id, b.id));
+    .flatMap((s) => {
+      const date = toUtcDateFromTimestamp(s.capturedAt);
+      return date !== null && date <= windowEndDate && Number.isFinite(s.overallScore)
+        ? [{ ...s, date }]
+        : [];
+    })
+    .sort((a, b) => compareTimestampsAsc(a.capturedAt, b.capturedAt) || compareUtf16(a.id, b.id));
 
-  const allBalanceSnapshots = db.select().from(muscleBalanceSnapshots).all();
+  const allBalanceSnapshots = db
+    .select()
+    .from(muscleBalanceSnapshots)
+    .where(inArray(muscleBalanceSnapshots.windowKey, [...VALID_MUSCLE_WINDOW_KEYS]))
+    .all();
 
-  // Filter records to exact active window
+  // Filter records to exact active window (whole UTC calendar day per ADR-0004)
   const workoutsInWindow = nonDupWorkouts.filter(
     (w) => w.date >= windowStartDate && w.date <= windowEndDate,
   );
@@ -189,19 +204,19 @@ export function queryDashboard(
 
   const workoutIdsInWindow = workoutsInWindow.map((w) => w.id);
   const setCountsByWorkoutId = new Map<string, number>();
-  if (workoutIdsInWindow.length > 0) {
-    const setCountRows = db
+  const setCountRows = queryInChunks(workoutIdsInWindow, (chunk) =>
+    db
       .select({
         workoutId: workoutSets.workoutId,
         count: sql<number>`count(*)`,
       })
       .from(workoutSets)
-      .where(inArray(workoutSets.workoutId, workoutIdsInWindow))
+      .where(inArray(workoutSets.workoutId, chunk))
       .groupBy(workoutSets.workoutId)
-      .all();
-    for (const row of setCountRows) {
-      setCountsByWorkoutId.set(row.workoutId, Number(row.count));
-    }
+      .all(),
+  );
+  for (const row of setCountRows) {
+    setCountsByWorkoutId.set(row.workoutId, (setCountsByWorkoutId.get(row.workoutId) ?? 0) + Number(row.count));
   }
 
   const hasFitbodData = workoutsInWindow.length > 0;
@@ -237,7 +252,7 @@ export function queryDashboard(
   const workoutsCount = workoutsInWindow.length;
   const totalVolumeKg = hasFitbodData
     ? roundTo(
-        workoutsInWindow.reduce((sum, w) => sum + w.totalVolumeKg, 0),
+        workoutsInWindow.reduce((sum, w) => sum + (Number.isFinite(w.totalVolumeKg) ? w.totalVolumeKg : 0), 0),
         1,
       )
     : null;
@@ -247,9 +262,7 @@ export function queryDashboard(
 
   const latestStrength =
     strengthUpToEnd.length > 0 ? strengthUpToEnd[strengthUpToEnd.length - 1]! : null;
-  const strengthInWindow = strengthUpToEnd.filter(
-    (s) => (parseDatePrefix(s.capturedAt) ?? today) >= windowStartDate,
-  );
+  const strengthInWindow = strengthUpToEnd.filter((s) => s.date >= windowStartDate);
   const strengthScoreDelta =
     strengthInWindow.length >= 2
       ? roundTo(
@@ -259,23 +272,19 @@ export function queryDashboard(
         )
       : null;
 
-  const stepValues = dailyInWindow
-    .map((m) => m.steps)
-    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const stepValues = dailyInWindow.map((m) => m.steps).filter(isFiniteNum);
   const avgDailyStepsRaw = meanOf(stepValues);
   const avgDailySteps = avgDailyStepsRaw !== null ? Math.round(avgDailyStepsRaw) : null;
 
-  const azmValues = dailyInWindow
-    .map((m) => m.activeZoneMinutes)
-    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const azmValues = dailyInWindow.map((m) => m.activeZoneMinutes).filter(isFiniteNum);
   const totalAzm = azmValues.length > 0 ? Math.round(azmValues.reduce((s, v) => s + v, 0)) : null;
   const azmWeeklyAvg = totalAzm !== null ? roundTo(totalAzm / weeksInWindow, 1) : null;
 
   // Body composition
-  const weightsUpToEnd = bodyUpToEnd.filter((b) => b.weightKg !== null);
-  const bodyFatUpToEnd = bodyUpToEnd.filter((b) => b.bodyFatPct !== null);
-  const weightsInWindow = bodyInWindow.filter((b) => b.weightKg !== null);
-  const bodyFatInWindow = bodyInWindow.filter((b) => b.bodyFatPct !== null);
+  const weightsUpToEnd = bodyUpToEnd.filter((b) => isFiniteNum(b.weightKg));
+  const bodyFatUpToEnd = bodyUpToEnd.filter((b) => isFiniteNum(b.bodyFatPct));
+  const weightsInWindow = bodyInWindow.filter((b) => isFiniteNum(b.weightKg));
+  const bodyFatInWindow = bodyInWindow.filter((b) => isFiniteNum(b.bodyFatPct));
 
   const latestWeightRow =
     weightsUpToEnd.length > 0 ? weightsUpToEnd[weightsUpToEnd.length - 1]! : null;
@@ -298,38 +307,21 @@ export function queryDashboard(
         )
       : null;
 
-  const measuredAt = (() => {
-    const wAt = latestWeightRow?.measuredAt ?? null;
-    const bfAt = latestBodyFatRow?.measuredAt ?? null;
-    if (wAt && bfAt) return wAt >= bfAt ? wAt : bfAt;
-    return wAt ?? bfAt;
-  })();
+  const wAt = latestWeightRow?.measuredAt ?? null;
+  const bfAt = latestBodyFatRow?.measuredAt ?? null;
+  const measuredAt = wAt && bfAt ? (compareTimestampsAsc(wAt, bfAt) >= 0 ? wAt : bfAt) : (wAt ?? bfAt);
 
   // Sleep summary (raw averages, zero synthetic sleep score)
   const sleepDurMean = meanOf(sleepsInWindow.map((s) => s.durationSec));
-  const sleepEffMean = meanOf(
-    sleepsInWindow.map((s) => s.efficiency).filter((v): v is number => v !== null),
-  );
-  const sleepDeepMean = meanOf(
-    sleepsInWindow.map((s) => s.deepSec).filter((v): v is number => v !== null),
-  );
-  const sleepLightMean = meanOf(
-    sleepsInWindow.map((s) => s.lightSec).filter((v): v is number => v !== null),
-  );
-  const sleepRemMean = meanOf(
-    sleepsInWindow.map((s) => s.remSec).filter((v): v is number => v !== null),
-  );
-  const sleepAwakeMean = meanOf(
-    sleepsInWindow.map((s) => s.awakeSec).filter((v): v is number => v !== null),
-  );
+  const sleepEffMean = meanOf(sleepsInWindow.map((s) => s.efficiency).filter(isFiniteNum));
+  const sleepDeepMean = meanOf(sleepsInWindow.map((s) => s.deepSec).filter(isFiniteNum));
+  const sleepLightMean = meanOf(sleepsInWindow.map((s) => s.lightSec).filter(isFiniteNum));
+  const sleepRemMean = meanOf(sleepsInWindow.map((s) => s.remSec).filter(isFiniteNum));
+  const sleepAwakeMean = meanOf(sleepsInWindow.map((s) => s.awakeSec).filter(isFiniteNum));
 
   // Recovery biometrics (raw values vs personal baseline ranges, zero synthetic readiness score)
-  const hrvInWindowRows = dailyInWindow.filter(
-    (m) => m.hrvMs !== null && Number.isFinite(m.hrvMs),
-  );
-  const rhrInWindowRows = dailyInWindow.filter(
-    (m) => m.restingHeartRateBpm !== null && Number.isFinite(m.restingHeartRateBpm),
-  );
+  const hrvInWindowRows = dailyInWindow.filter((m) => isFiniteNum(m.hrvMs));
+  const rhrInWindowRows = dailyInWindow.filter((m) => isFiniteNum(m.restingHeartRateBpm));
   const latestHrvRow =
     hrvInWindowRows.length > 0 ? hrvInWindowRows[hrvInWindowRows.length - 1]! : null;
   const latestRhrRow =
@@ -341,12 +333,8 @@ export function queryDashboard(
   const trailingRows = dailyMetricRows.filter(
     (m) => m.date >= baselineSpan.startDate && m.date <= baselineSpan.endDate,
   );
-  const trailingHrvValues = trailingRows
-    .map((m) => m.hrvMs)
-    .filter((v): v is number => v !== null && Number.isFinite(v));
-  const trailingRhrValues = trailingRows
-    .map((m) => m.restingHeartRateBpm)
-    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const trailingHrvValues = trailingRows.map((m) => m.hrvMs).filter(isFiniteNum);
+  const trailingRhrValues = trailingRows.map((m) => m.restingHeartRateBpm).filter(isFiniteNum);
 
   const hrvRange = computeBiometricBaseline({
     latestValue: latestHrvRow?.hrvMs ?? null,
@@ -364,19 +352,17 @@ export function queryDashboard(
   });
 
   const recoveryDaysCount = dailyInWindow.filter(
-    (m) => m.hrvMs !== null || m.restingHeartRateBpm !== null,
+    (m) => isFiniteNum(m.hrvMs) || isFiniteNum(m.restingHeartRateBpm),
   ).length;
 
   // Calories
-  const calorieValues = dailyInWindow
-    .map((m) => m.caloriesKcal)
-    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const calorieValues = dailyInWindow.map((m) => m.caloriesKcal).filter(isFiniteNum);
   const avgCalRaw = meanOf(calorieValues);
 
   // Dual-Wave chart series
   const hrvByDate = new Map<string, number>();
   for (const row of dailyInWindow) {
-    if (row.hrvMs !== null && Number.isFinite(row.hrvMs)) {
+    if (isFiniteNum(row.hrvMs)) {
       hrvByDate.set(row.date, row.hrvMs);
     }
   }
@@ -391,10 +377,7 @@ export function queryDashboard(
 
   // Recent PRs in window
   const recentPrs: DashboardPersonalRecord[] = allPrsInWindow
-    .filter((pr) => {
-      const d = parseDatePrefix(pr.achievedAt);
-      return d !== null && d >= windowStartDate && d <= windowEndDate;
-    })
+    .filter((pr) => pr.date >= windowStartDate && pr.date <= windowEndDate)
     .slice(0, 5)
     .map((pr) => ({
       id: pr.id,

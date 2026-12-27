@@ -4,6 +4,7 @@ import {
   buildExportFilename,
   buildExportWorkbookTitle,
 } from '@wb2/core/domain';
+import { queryInChunks } from '../db/chunks.js';
 import type { Wb2Database } from '../db/client.js';
 import {
   activities,
@@ -17,19 +18,26 @@ import {
   workoutSets,
 } from '../db/schema.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
-import { compareUtf16, findEarliestCachedDate, meanOf } from '../dashboard/builders.js';
+import { findEarliestCachedDate, meanOf } from '../dashboard/builders.js';
 import { computeBiometricBaseline } from '../domain/biometric-baseline.js';
-import { computeMuscleLoad, computeSetVolumeKg } from '../domain/muscle-load.js';
+import {
+  computeMuscleLoad,
+  computeSetVolumeKg,
+  VALID_MUSCLE_WINDOW_KEYS,
+} from '../domain/muscle-load.js';
+import { isPreferredSleepSession } from '../domain/sleep.js';
 import {
   addDaysToUtcDateStr,
+  compareTimestampsAsc,
   diffDaysInclusive,
   getSqlPaddedIsoWindowBounds,
-  parseTimestampMs,
   resolveTrailingUtcDateWindow,
   resolveUtcDateWindow,
+  toUtcDateFromTimestamp,
   toUtcDateStr,
 } from '../domain/window.js';
 import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
+import { compareUtf16 } from '../shared/sort.js';
 import type {
   ExportActivityRow,
   ExportDailyRollupRow,
@@ -49,13 +57,7 @@ export type {
   LoadedExportData,
 } from './data-types.js';
 
-const WORKOUT_SET_CHUNK_SIZE = 500;
 const CONTINUOUS_DAILY_ROLLUP_MAX_DAYS = 400;
-
-function toUtcDateFromTimestamp(raw: string | null | undefined): string | null {
-  const ms = parseTimestampMs(raw);
-  return ms === null ? null : toUtcDateStr(new Date(ms));
-}
 
 function parseMuscleGroupsJson(raw: string): string[] {
   try {
@@ -70,26 +72,6 @@ function parseMuscleGroupsJson(raw: string): string[] {
     // Ignore malformed JSON array in cached workout metadata.
   }
   return [];
-}
-
-function loadWorkoutSetsChunked(
-  db: Wb2Database,
-  workoutIds: readonly string[],
-): Array<typeof workoutSets.$inferSelect> {
-  if (workoutIds.length === 0) {
-    return [];
-  }
-  const rows: Array<typeof workoutSets.$inferSelect> = [];
-  for (let i = 0; i < workoutIds.length; i += WORKOUT_SET_CHUNK_SIZE) {
-    const chunk = workoutIds.slice(i, i + WORKOUT_SET_CHUNK_SIZE);
-    const batch = db
-      .select()
-      .from(workoutSets)
-      .where(inArray(workoutSets.workoutId, chunk))
-      .all();
-    rows.push(...batch);
-  }
-  return rows;
 }
 
 export function loadExportData(
@@ -139,11 +121,11 @@ export function loadExportData(
       (entry): entry is { row: typeof workouts.$inferSelect; date: string } =>
         entry.date !== null && entry.date >= windowStartDate && entry.date <= windowEndDate,
     )
-    .sort((a, b) => compareUtf16(a.row.startedAt, b.row.startedAt) || compareUtf16(a.row.id, b.row.id));
+    .sort((a, b) => compareTimestampsAsc(a.row.startedAt, b.row.startedAt) || compareUtf16(a.row.id, b.row.id));
 
-  const setDbRows = loadWorkoutSetsChunked(
-    db,
+  const setDbRows = queryInChunks(
     workoutDbRows.map((entry) => entry.row.id),
+    (chunk) => db.select().from(workoutSets).where(inArray(workoutSets.workoutId, chunk)).all(),
   );
   const setCountByWorkoutId = new Map<string, number>();
   const setsByWorkoutId = new Map<string, Array<typeof workoutSets.$inferSelect>>();
@@ -209,7 +191,7 @@ export function loadExportData(
       (entry): entry is { row: typeof activities.$inferSelect; date: string } =>
         entry.date !== null && entry.date >= windowStartDate && entry.date <= windowEndDate,
     )
-    .sort((a, b) => compareUtf16(a.row.startedAt, b.row.startedAt) || compareUtf16(a.row.id, b.row.id))
+    .sort((a, b) => compareTimestampsAsc(a.row.startedAt, b.row.startedAt) || compareUtf16(a.row.id, b.row.id))
     .map(({ row, date }) => ({
       id: row.id,
       date,
@@ -239,7 +221,7 @@ export function loadExportData(
         entry.date <= windowEndDate &&
         Number.isFinite(entry.row.value),
     )
-    .sort((a, b) => compareUtf16(b.row.achievedAt, a.row.achievedAt) || compareUtf16(a.row.id, b.row.id))
+    .sort((a, b) => compareTimestampsAsc(b.row.achievedAt, a.row.achievedAt) || compareUtf16(a.row.id, b.row.id))
     .map(({ row, date }) => ({
       id: row.id,
       date,
@@ -318,11 +300,10 @@ export function loadExportData(
       (entry): entry is { row: typeof sleepSessions.$inferSelect; date: string } =>
         entry.date !== null && entry.date >= windowStartDate && entry.date <= windowEndDate,
     )
-    .sort((a, b) => compareUtf16(a.row.endedAt, b.row.endedAt) || compareUtf16(a.row.id, b.row.id));
+    .sort((a, b) => compareTimestampsAsc(a.row.endedAt, b.row.endedAt) || compareUtf16(a.row.id, b.row.id));
 
   for (const { row, date } of sleepsInWindow) {
-    const prev = sleepByDate.get(date);
-    if (!prev || row.durationSec > prev.durationSec) {
+    if (isPreferredSleepSession(row, sleepByDate.get(date))) {
       sleepByDate.set(date, row);
     }
   }
@@ -338,7 +319,7 @@ export function loadExportData(
       (entry): entry is { row: typeof bodyMeasurements.$inferSelect; date: string } =>
         entry.date !== null && entry.date <= windowEndDate,
     )
-    .sort((a, b) => compareUtf16(a.row.measuredAt, b.row.measuredAt) || compareUtf16(a.row.id, b.row.id));
+    .sort((a, b) => compareTimestampsAsc(a.row.measuredAt, b.row.measuredAt) || compareUtf16(a.row.id, b.row.id));
 
   const bodyInWindow = bodyUpToEnd.filter((e) => e.date >= windowStartDate);
   const bodyByDate = new Map<string, { weightKg: number | null; bodyFatPct: number | null }>();
@@ -371,14 +352,14 @@ export function loadExportData(
       (entry): entry is { row: typeof strengthScoreSnapshots.$inferSelect; date: string } =>
         entry.date !== null && entry.date <= windowEndDate && Number.isFinite(entry.row.overallScore),
     )
-    .sort((a, b) => compareUtf16(a.row.capturedAt, b.row.capturedAt) || compareUtf16(a.row.id, b.row.id));
+    .sort((a, b) => compareTimestampsAsc(a.row.capturedAt, b.row.capturedAt) || compareUtf16(a.row.id, b.row.id));
   const latestStrengthScore =
     strengthRows.length > 0 ? strengthRows[strengthRows.length - 1]!.row.overallScore : null;
 
   const muscleSnapshots = db
     .select()
     .from(muscleBalanceSnapshots)
-    .where(inArray(muscleBalanceSnapshots.windowKey, ['4w', '52w']))
+    .where(inArray(muscleBalanceSnapshots.windowKey, [...VALID_MUSCLE_WINDOW_KEYS]))
     .all();
   const muscleLoad = computeMuscleLoad({
     range: request.dateMode === 'custom' ? (windowDays <= 30 ? '30D' : '90D') : request.range,

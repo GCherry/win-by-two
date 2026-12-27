@@ -16,6 +16,9 @@ import {
   resolveUtcDateWindow,
   type PersonalRecordRow,
 } from '../dedup/engine.js';
+import { isPreferredSleepSession } from '../domain/sleep.js';
+import { compareTimestampsAsc, toUtcDateFromTimestamp } from '../domain/window.js';
+import { compareUtf16 } from '../shared/sort.js';
 import {
   DEFAULT_PR_LIMIT,
   getActivityDetail,
@@ -85,7 +88,7 @@ export function queryPersonalRecords(
 
   let earliestDate: string | undefined;
   for (const pr of allPrs) {
-    const datePrefix = parseDatePrefix(pr.achievedAt);
+    const datePrefix = toUtcDateFromTimestamp(pr.achievedAt);
     if (datePrefix && (!earliestDate || datePrefix < earliestDate)) {
       earliestDate = datePrefix;
     }
@@ -98,7 +101,7 @@ export function queryPersonalRecords(
   );
 
   const inRange = allPrs.filter((pr) => {
-    const datePrefix = parseDatePrefix(pr.achievedAt);
+    const datePrefix = toUtcDateFromTimestamp(pr.achievedAt);
     return datePrefix !== null && datePrefix >= windowStartDate && datePrefix <= windowEndDate;
   });
 
@@ -113,7 +116,7 @@ export function queryPersonalRecords(
     }
   }
   const exercises = [...exerciseMap.values()].sort(
-    (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b),
+    (a, b) => compareUtf16(a.toLowerCase(), b.toLowerCase()) || compareUtf16(a, b),
   );
 
   const exerciseFilterLower = params.exercise?.toLowerCase();
@@ -121,7 +124,7 @@ export function queryPersonalRecords(
     exerciseFilterLower
       ? inRange.filter((pr) => pr.exerciseName.trim().toLowerCase() === exerciseFilterLower)
       : inRange
-  ).sort((a, b) => b.achievedAt.localeCompare(a.achievedAt) || a.id.localeCompare(b.id));
+  ).sort((a, b) => compareTimestampsAsc(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id));
 
   return {
     range: params.range,
@@ -178,10 +181,10 @@ export function queryBiometrics(
     trackEarliest(parseDatePrefix(row.date));
   }
   for (const row of sleepRows) {
-    trackEarliest(parseDatePrefix(row.endedAt));
+    trackEarliest(toUtcDateFromTimestamp(row.endedAt));
   }
   for (const row of bodyRows) {
-    trackEarliest(parseDatePrefix(row.measuredAt));
+    trackEarliest(toUtcDateFromTimestamp(row.measuredAt));
   }
 
   const { windowStartDate, windowEndDate } = resolveUtcDateWindow(
@@ -213,19 +216,12 @@ export function queryBiometrics(
     day.caloriesKcal = row.caloriesKcal;
   }
 
-  // Pick longest sleep session per endedAt UTC date
+  // Pick longest sleep session per endedAt UTC date via canonical tie-breaking
   const bestSleepByDate = new Map<string, typeof sleepSessions.$inferSelect>();
   for (const session of sleepRows) {
-    const date = parseDatePrefix(session.endedAt);
+    const date = toUtcDateFromTimestamp(session.endedAt);
     if (!inWindow(date)) continue;
-    const current = bestSleepByDate.get(date);
-    if (
-      !current ||
-      session.durationSec > current.durationSec ||
-      (session.durationSec === current.durationSec &&
-        (session.endedAt > current.endedAt ||
-          (session.endedAt === current.endedAt && session.id < current.id)))
-    ) {
+    if (isPreferredSleepSession(session, bestSleepByDate.get(date))) {
       bestSleepByDate.set(date, session);
     }
   }
@@ -241,13 +237,14 @@ export function queryBiometrics(
 
   // Sort body measurements oldest-first so newest non-null weightKg / bodyFatPct wins per day
   const sortedBody = bodyRows
-    .map((row) => ({ row, date: parseDatePrefix(row.measuredAt) }))
+    .map((row) => ({ row, date: toUtcDateFromTimestamp(row.measuredAt) }))
     .filter((entry): entry is { row: typeof bodyMeasurements.$inferSelect; date: string } =>
       inWindow(entry.date),
     )
     .sort(
       (a, b) =>
-        a.row.measuredAt.localeCompare(b.row.measuredAt) || a.row.id.localeCompare(b.row.id),
+        compareTimestampsAsc(a.row.measuredAt, b.row.measuredAt) ||
+        compareUtf16(a.row.id, b.row.id),
     );
 
   for (const { row, date } of sortedBody) {
@@ -260,7 +257,7 @@ export function queryBiometrics(
     }
   }
 
-  const days = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+  const days = [...byDate.values()].sort((a, b) => compareUtf16(b.date, a.date));
   return {
     range: params.range,
     windowStartDate,

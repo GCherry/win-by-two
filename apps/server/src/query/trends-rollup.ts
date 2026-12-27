@@ -25,12 +25,14 @@ import {
   workouts,
 } from '../db/schema.js';
 import {
+  compareTimestampsAsc,
   DAY_MS,
   inDateWindow,
   inIsoWindow,
   normalizePositiveTarget,
-  parseDatePrefix,
+  parseTimestampMs,
   resolveQueryWindow,
+  toUtcDateFromTimestamp,
 } from '../domain/window.js';
 import {
   buildQueryFreshness,
@@ -42,6 +44,8 @@ import {
   clampLimit,
   compareUtf16,
   getWindowSqlBounds,
+  maxFinite,
+  minFinite,
   roundTo,
   type BodyTrendsQueryParams,
   type CacheStatusQueryParams,
@@ -54,7 +58,8 @@ function summarizeTrendMetric(
   target: number | null,
   decimals = 1,
 ): BodyTrendMetricSummary {
-  if (values.length === 0) {
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (finite.length === 0) {
     return {
       sampleCount: 0,
       start: null,
@@ -68,17 +73,19 @@ function summarizeTrendMetric(
       targetLabel: target !== null ? formatFn(target) : null,
     };
   }
-  const start = roundTo(values[0]!, decimals);
-  const latest = roundTo(values[values.length - 1]!, decimals);
+  const start = roundTo(finite[0]!, decimals);
+  const latest = roundTo(finite[finite.length - 1]!, decimals);
   const delta = roundTo(latest - start, decimals);
+  const minVal = minFinite(finite)!;
+  const maxVal = maxFinite(finite)!;
   return {
-    sampleCount: values.length,
+    sampleCount: finite.length,
     start,
     latest,
     delta,
-    min: roundTo(Math.min(...values), decimals),
-    max: roundTo(Math.max(...values), decimals),
-    avg: averageOrNull(values, decimals),
+    min: roundTo(minVal, decimals),
+    max: roundTo(maxVal, decimals),
+    avg: averageOrNull(finite, decimals),
     latestLabel: formatFn(latest),
     target,
     targetLabel: target !== null ? formatFn(target) : null,
@@ -110,7 +117,7 @@ export function queryBodyTrends(
     .where(and(...bodyConds))
     .all()
     .filter((b) => inIsoWindow(b.measuredAt, window))
-    .sort((a, b) => compareUtf16(a.measuredAt, b.measuredAt) || compareUtf16(a.id, b.id));
+    .sort((a, b) => compareTimestampsAsc(a.measuredAt, b.measuredAt) || compareUtf16(a.id, b.id));
 
   const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, window.to.slice(0, 10))];
   if (window.from !== null) {
@@ -136,7 +143,7 @@ export function queryBodyTrends(
 
   const byDate = new Map<string, BodyTrendSeriesPoint>();
   for (const b of bodyRows) {
-    const date = parseDatePrefix(b.measuredAt);
+    const date = toUtcDateFromTimestamp(b.measuredAt);
     if (!date) continue;
     const prev = byDate.get(date) ?? {
       date,
@@ -145,17 +152,17 @@ export function queryBodyTrends(
       bodyFatPct: null,
       caloriesKcal: null,
     };
-    if (b.weightKg !== null) {
+    if (b.weightKg !== null && Number.isFinite(b.weightKg)) {
       prev.weightKg = roundTo(b.weightKg, 2);
       prev.weightLabel = formatWeight(b.weightKg, unitSystem);
     }
-    if (b.bodyFatPct !== null) {
+    if (b.bodyFatPct !== null && Number.isFinite(b.bodyFatPct)) {
       prev.bodyFatPct = roundTo(b.bodyFatPct, 1);
     }
     byDate.set(date, prev);
   }
   for (const d of dailyRows) {
-    if (d.caloriesKcal === null) continue;
+    if (d.caloriesKcal === null || !Number.isFinite(d.caloriesKcal)) continue;
     const prev = byDate.get(d.date) ?? {
       date: d.date,
       weightKg: null,
@@ -237,7 +244,8 @@ interface MutableRollupAccumulator {
   rhrs: number[];
   hrvs: number[];
   calories: number[];
-  latestWeightAt: string | null;
+  latestWeightAtMs: number | null;
+  latestWeightId: string | null;
   latestWeightKg: number | null;
 }
 
@@ -284,7 +292,8 @@ export function queryRollup(
       rhrs: [],
       hrvs: [],
       calories: [],
-      latestWeightAt: null,
+      latestWeightAtMs: null,
+      latestWeightId: null,
       latestWeightKg: null,
     };
     accMap.set(key, created);
@@ -298,12 +307,12 @@ export function queryRollup(
   if (bounds.lowerBound !== null) workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
   for (const w of db.select().from(workouts).where(and(...workoutConds)).all()) {
     if (!inIsoWindow(w.startedAt, window)) continue;
-    const date = parseDatePrefix(w.startedAt);
+    const date = toUtcDateFromTimestamp(w.startedAt);
     if (!date) continue;
     const b = ensureBucket(date);
     b.workoutsCount += 1;
-    b.workoutDurationSec += w.durationSec;
-    b.workoutVolumeKg += w.totalVolumeKg;
+    if (Number.isFinite(w.durationSec)) b.workoutDurationSec += w.durationSec;
+    if (Number.isFinite(w.totalVolumeKg)) b.workoutVolumeKg += w.totalVolumeKg;
   }
 
   const activityConds: SQL[] = [lt(activities.startedAt, bounds.upperBoundExclusive)];
@@ -311,13 +320,15 @@ export function queryRollup(
   if (bounds.lowerBound !== null) activityConds.push(gte(activities.startedAt, bounds.lowerBound));
   for (const a of db.select().from(activities).where(and(...activityConds)).all()) {
     if (!inIsoWindow(a.startedAt, window)) continue;
-    const date = parseDatePrefix(a.startedAt);
+    const date = toUtcDateFromTimestamp(a.startedAt);
     if (!date) continue;
     const b = ensureBucket(date);
     b.activitiesCount += 1;
-    b.activityDurationSec += a.durationSec;
-    b.activityDistanceM += a.distanceM ?? 0;
-    b.activityCaloriesKcal += a.caloriesKcal ?? 0;
+    if (Number.isFinite(a.durationSec)) b.activityDurationSec += a.durationSec;
+    if (a.distanceM !== null && Number.isFinite(a.distanceM)) b.activityDistanceM += a.distanceM;
+    if (a.caloriesKcal !== null && Number.isFinite(a.caloriesKcal)) {
+      b.activityCaloriesKcal += a.caloriesKcal;
+    }
   }
 
   const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, window.to.slice(0, 10))];
@@ -325,32 +336,46 @@ export function queryRollup(
   for (const d of db.select().from(dailyHealthMetrics).where(and(...dailyConds)).all()) {
     if (!inDateWindow(d.date, window)) continue;
     const b = ensureBucket(d.date);
-    if (d.steps !== null) b.steps.push(d.steps);
-    if (d.activeZoneMinutes !== null) b.totalAzm += d.activeZoneMinutes;
-    if (d.restingHeartRateBpm !== null) b.rhrs.push(d.restingHeartRateBpm);
-    if (d.hrvMs !== null) b.hrvs.push(d.hrvMs);
-    if (d.caloriesKcal !== null) b.calories.push(d.caloriesKcal);
+    if (d.steps !== null && Number.isFinite(d.steps)) b.steps.push(d.steps);
+    if (d.activeZoneMinutes !== null && Number.isFinite(d.activeZoneMinutes)) {
+      b.totalAzm += d.activeZoneMinutes;
+    }
+    if (d.restingHeartRateBpm !== null && Number.isFinite(d.restingHeartRateBpm)) {
+      b.rhrs.push(d.restingHeartRateBpm);
+    }
+    if (d.hrvMs !== null && Number.isFinite(d.hrvMs)) b.hrvs.push(d.hrvMs);
+    if (d.caloriesKcal !== null && Number.isFinite(d.caloriesKcal)) b.calories.push(d.caloriesKcal);
   }
 
   const sleepConds: SQL[] = [lt(sleepSessions.endedAt, bounds.upperBoundExclusive)];
   if (bounds.lowerBound !== null) sleepConds.push(gte(sleepSessions.endedAt, bounds.lowerBound));
   for (const s of db.select().from(sleepSessions).where(and(...sleepConds)).all()) {
     if (!inIsoWindow(s.endedAt, window)) continue;
-    const date = parseDatePrefix(s.endedAt);
+    const date = toUtcDateFromTimestamp(s.endedAt);
     if (!date) continue;
     const b = ensureBucket(date);
-    b.sleepSecs.push(s.durationSec);
+    if (Number.isFinite(s.durationSec)) b.sleepSecs.push(s.durationSec);
   }
 
   const bodyConds: SQL[] = [lt(bodyMeasurements.measuredAt, bounds.upperBoundExclusive)];
   if (bounds.lowerBound !== null) bodyConds.push(gte(bodyMeasurements.measuredAt, bounds.lowerBound));
   for (const m of db.select().from(bodyMeasurements).where(and(...bodyConds)).all()) {
-    if (!inIsoWindow(m.measuredAt, window) || m.weightKg === null) continue;
-    const date = parseDatePrefix(m.measuredAt);
+    if (!inIsoWindow(m.measuredAt, window) || m.weightKg === null || !Number.isFinite(m.weightKg)) {
+      continue;
+    }
+    const measuredAtMs = parseTimestampMs(m.measuredAt);
+    if (measuredAtMs === null) continue;
+    const date = toUtcDateFromTimestamp(m.measuredAt);
     if (!date) continue;
     const b = ensureBucket(date);
-    if (!b.latestWeightAt || m.measuredAt > b.latestWeightAt) {
-      b.latestWeightAt = m.measuredAt;
+    const isNewer =
+      b.latestWeightAtMs === null ||
+      measuredAtMs > b.latestWeightAtMs ||
+      (measuredAtMs === b.latestWeightAtMs &&
+        compareUtf16(m.id, b.latestWeightId ?? '') > 0);
+    if (isNewer) {
+      b.latestWeightAtMs = measuredAtMs;
+      b.latestWeightId = m.id;
       b.latestWeightKg = m.weightKg;
     }
   }

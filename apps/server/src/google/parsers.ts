@@ -1,4 +1,7 @@
+import type { ActivitySessionMetrics } from '@wb2/core/types';
 import type { DailyRollUpDataType } from './client.js';
+
+export type BiometricRawKey = 'daily-heart-rate-variability' | 'daily-resting-heart-rate';
 
 export interface ParsedDailyMetricPatch {
   date: string;
@@ -468,5 +471,82 @@ export function parseBodyMeasurementDataPoint(
     bodyFatPct: roundFinite(bodyFatPct, 2),
     source: 'google-health',
     rawJson: JSON.stringify(raw),
+  };
+}
+
+function safeParseJson(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    return asRecord(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function extractGooglePersonalRange(
+  rawJson: string | null | undefined,
+  rawKey: BiometricRawKey,
+): { min: number; max: number } | null {
+  const root = safeParseJson(rawJson);
+  if (!root) return null;
+  const entry = asRecord(root[rawKey]) ?? root;
+  const innerKey =
+    rawKey === 'daily-heart-rate-variability'
+      ? 'dailyHeartRateVariability'
+      : 'dailyRestingHeartRate';
+  const inner = asRecord(entry[innerKey]) ?? entry;
+  const rangeObj =
+    asRecord(inner.personalRange) ??
+    asRecord(inner.baselineRange) ??
+    asRecord(inner.range) ??
+    asRecord(entry.personalRange) ??
+    asRecord(entry.baselineRange) ??
+    asRecord(entry.range);
+  if (!rangeObj) return null;
+  const min = asNumber(rangeObj.lowerBound) ?? asNumber(rangeObj.min) ?? asNumber(rangeObj.low);
+  const max = asNumber(rangeObj.upperBound) ?? asNumber(rangeObj.max) ?? asNumber(rangeObj.high);
+  if (min === null || max === null || min < 0 || max < 0 || min > max) return null;
+  return { min: roundFinite(min, 1), max: roundFinite(max, 1) };
+}
+
+export function extractActivitySessionMetrics(rawJson: string): ActivitySessionMetrics {
+  const root = safeParseJson(rawJson);
+  if (!root) {
+    return {
+      exerciseType: null,
+      avgHeartRateBpm: null,
+      maxHeartRateBpm: null,
+      activeZoneMinutes: null,
+      steps: null,
+      elevationGainM: null,
+    };
+  }
+  const inner = asRecord(root.exercise) ?? root;
+  const metricsSummary = asRecord(inner.metricsSummary) ?? asRecord(inner.metrics);
+  const elevDirect = asNumber(
+    metricsSummary?.elevationGainMeters ?? inner.elevationGainM ?? inner.elevationGainMeters,
+  );
+  const elevMm = asNumber(
+    metricsSummary?.elevationGainMillimeters ?? inner.elevationGainMillimeters,
+  );
+  const elevationGainM =
+    elevDirect !== null ? elevDirect : elevMm !== null ? roundFinite(elevMm / 1000, 2) : null;
+  return {
+    exerciseType: asString(inner.exerciseType ?? inner.activityType ?? root.exerciseType),
+    avgHeartRateBpm: asNumber(
+      metricsSummary?.averageHeartRateBeatsPerMinute ??
+        metricsSummary?.avgHeartRateBpm ??
+        inner.averageHeartRate ??
+        inner.avgHeartRateBpm,
+    ),
+    maxHeartRateBpm: asNumber(
+      metricsSummary?.maxHeartRateBeatsPerMinute ??
+        metricsSummary?.maxHeartRateBpm ??
+        inner.maxHeartRate ??
+        inner.maxHeartRateBpm,
+    ),
+    activeZoneMinutes: asNumber(metricsSummary?.activeZoneMinutes ?? inner.activeZoneMinutes),
+    steps: asNumber(metricsSummary?.steps ?? inner.steps),
+    elevationGainM,
   };
 }

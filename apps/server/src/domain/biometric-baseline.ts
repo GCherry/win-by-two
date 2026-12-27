@@ -5,81 +5,13 @@ import {
   evaluateBaselineStatus,
 } from '@wb2/core/domain';
 import type { BiometricBaselineRange } from '@wb2/core/types';
+import {
+  extractGooglePersonalRange,
+  type BiometricRawKey,
+} from '../google/parsers.js';
 import { clampLookbackDays } from './window.js';
 
-export type BiometricRawKey = 'daily-heart-rate-variability' | 'daily-resting-heart-rate';
-
-function roundTo(value: number, decimals = 1): number {
-  const factor = 10 ** decimals;
-  return Math.round(value * factor) / factor;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function asFiniteNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-  return null;
-}
-
-function safeParseJson(raw: string | null | undefined): Record<string, unknown> | null {
-  if (!raw) return null;
-  try {
-    return asRecord(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-}
-
-export function extractGooglePersonalRange(
-  rawJson: string | null | undefined,
-  rawKey: BiometricRawKey,
-): { min: number; max: number } | null {
-  const root = safeParseJson(rawJson);
-  if (!root) return null;
-
-  const entry = asRecord(root[rawKey]) ?? root;
-  const innerKey =
-    rawKey === 'daily-heart-rate-variability'
-      ? 'dailyHeartRateVariability'
-      : 'dailyRestingHeartRate';
-  const inner = asRecord(entry[innerKey]) ?? entry;
-
-  const rangeObj =
-    asRecord(inner.personalRange) ??
-    asRecord(inner.baselineRange) ??
-    asRecord(inner.range) ??
-    asRecord(entry.personalRange) ??
-    asRecord(entry.baselineRange) ??
-    asRecord(entry.range);
-
-  if (!rangeObj) return null;
-
-  const min =
-    asFiniteNumber(rangeObj.lowerBound) ??
-    asFiniteNumber(rangeObj.min) ??
-    asFiniteNumber(rangeObj.low);
-  const max =
-    asFiniteNumber(rangeObj.upperBound) ??
-    asFiniteNumber(rangeObj.max) ??
-    asFiniteNumber(rangeObj.high);
-
-  if (min === null || max === null || min < 0 || max < 0 || min > max) {
-    return null;
-  }
-  return { min: roundTo(min, 1), max: roundTo(max, 1) };
-}
+export { extractGooglePersonalRange, type BiometricRawKey };
 
 export interface ComputeBiometricBaselineOptions {
   latestValue: number | null;

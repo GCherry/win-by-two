@@ -11,6 +11,10 @@ import type {
   UnifiedActivityRecord,
 } from '@wb2/core/types';
 
+import { compareUtf16 } from '../shared/sort.js';
+
+export { compareUtf16 };
+
 export interface DedupInputRecord extends UnifiedActivityRecord {
   startedAtMs: number;
   rawJsonLength: number;
@@ -22,10 +26,6 @@ interface CandidateEdge {
   reason: DedupMatchReason;
   preferUpdatedAt: string | null;
   startDiffMs: number;
-}
-
-export function compareUtf16(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function sha256Short(parts: readonly string[]): string {

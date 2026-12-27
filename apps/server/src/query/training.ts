@@ -14,6 +14,7 @@ import type {
   StrengthScoreSnapshot,
 } from '@wb2/core/types';
 import type { RecentTrainingQueryData } from '@wb2/core/types';
+import { queryInChunks } from '../db/chunks.js';
 import type { Wb2Database } from '../db/client.js';
 import {
   muscleBalanceSnapshots,
@@ -22,8 +23,16 @@ import {
   workouts,
   workoutSets,
 } from '../db/schema.js';
-import { computeMuscleLoad, computeSetVolumeKg } from '../domain/muscle-load.js';
-import { inIsoWindow, resolveQueryWindow } from '../domain/window.js';
+import {
+  computeMuscleLoad,
+  computeSetVolumeKg,
+  VALID_MUSCLE_WINDOW_KEYS,
+} from '../domain/muscle-load.js';
+import {
+  compareTimestampsAsc,
+  inIsoWindow,
+  resolveQueryWindow,
+} from '../domain/window.js';
 import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
 import {
   clampLimit,
@@ -66,13 +75,12 @@ export function queryRecentTraining(
   const hiddenDuplicates = allWorkouts.filter((w) => w.isDuplicate).length;
   const visibleWorkouts = allWorkouts
     .filter((w) => includeDuplicates || !w.isDuplicate)
-    .sort((a, b) => compareUtf16(b.startedAt, a.startedAt) || compareUtf16(a.id, b.id));
+    .sort((a, b) => compareTimestampsAsc(b.startedAt, a.startedAt) || compareUtf16(a.id, b.id));
 
   const visibleWorkoutIds = visibleWorkouts.map((w) => w.id);
-  const sets =
-    visibleWorkoutIds.length > 0
-      ? db.select().from(workoutSets).where(inArray(workoutSets.workoutId, visibleWorkoutIds)).all()
-      : [];
+  const sets = queryInChunks(visibleWorkoutIds, (chunk) =>
+    db.select().from(workoutSets).where(inArray(workoutSets.workoutId, chunk)).all(),
+  );
 
   const setsByWorkout = new Map<string, typeof sets>();
   const exerciseAgg = new Map<
@@ -105,9 +113,15 @@ export function queryRecentTraining(
     exerciseAgg.set(s.exerciseName, prev);
   }
 
-  const totalDurationSec = visibleWorkouts.reduce((sum, w) => sum + w.durationSec, 0);
+  const totalDurationSec = visibleWorkouts.reduce(
+    (sum, w) => sum + (Number.isFinite(w.durationSec) ? w.durationSec : 0),
+    0,
+  );
   const totalVolumeKg = roundTo(
-    visibleWorkouts.reduce((sum, w) => sum + w.totalVolumeKg, 0),
+    visibleWorkouts.reduce(
+      (sum, w) => sum + (Number.isFinite(w.totalVolumeKg) ? w.totalVolumeKg : 0),
+      0,
+    ),
     2,
   );
 
@@ -140,7 +154,12 @@ export function queryRecentTraining(
       maxWeightLabel:
         agg.maxWeightKg !== null ? formatWeight(agg.maxWeightKg, unitSystem) : null,
     }))
-    .sort((a, b) => b.totalVolumeKg - a.totalVolumeKg || b.setsCount - a.setsCount)
+    .sort(
+      (a, b) =>
+        b.totalVolumeKg - a.totalVolumeKg ||
+        b.setsCount - a.setsCount ||
+        compareUtf16(a.exerciseName, b.exerciseName),
+    )
     .slice(0, 10);
 
   const prConds: SQL[] = [lt(personalRecords.achievedAt, bounds.upperBoundExclusive)];
@@ -153,7 +172,7 @@ export function queryRecentTraining(
     .where(and(...prConds))
     .all()
     .filter((pr) => inIsoWindow(pr.achievedAt, window))
-    .sort((a, b) => compareUtf16(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id))
+    .sort((a, b) => compareTimestampsAsc(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id))
     .slice(0, limit);
 
   const prItems: QueryPersonalRecordItem[] = prRows.map((pr) => ({
@@ -224,22 +243,26 @@ export function queryMuscleBalance(
 
   const workoutIds = workoutsInWindow.map((w) => w.id);
   const setCountsByWorkoutId = new Map<string, number>();
-  if (workoutIds.length > 0) {
-    const countRows = db
+  const countRows = queryInChunks(workoutIds, (chunk) =>
+    db
       .select({
         workoutId: workoutSets.workoutId,
         count: sql<number>`count(*)`,
       })
       .from(workoutSets)
-      .where(inArray(workoutSets.workoutId, workoutIds))
+      .where(inArray(workoutSets.workoutId, chunk))
       .groupBy(workoutSets.workoutId)
-      .all();
-    for (const row of countRows) {
-      setCountsByWorkoutId.set(row.workoutId, Number(row.count));
-    }
+      .all(),
+  );
+  for (const row of countRows) {
+    setCountsByWorkoutId.set(row.workoutId, (setCountsByWorkoutId.get(row.workoutId) ?? 0) + Number(row.count));
   }
 
-  const snapshotRows = db.select().from(muscleBalanceSnapshots).all();
+  const snapshotRows = db
+    .select()
+    .from(muscleBalanceSnapshots)
+    .where(inArray(muscleBalanceSnapshots.windowKey, [...VALID_MUSCLE_WINDOW_KEYS]))
+    .all();
   const computed = computeMuscleLoad({
     range: window.range,
     workoutsInWindow,

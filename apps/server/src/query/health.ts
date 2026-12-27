@@ -17,14 +17,18 @@ import type { Wb2Database } from '../db/client.js';
 import { dailyHealthMetrics, sleepSessions } from '../db/schema.js';
 import { queryUnifiedFeed } from '../dedup/engine.js';
 import { computeBiometricBaseline, type BiometricRawKey } from '../domain/biometric-baseline.js';
+import { isPreferredSleepSession } from '../domain/sleep.js';
 import {
+  BASELINE_LOOKBACK_MAX_DAYS,
+  BASELINE_LOOKBACK_MIN_DAYS,
   clampLookbackDays,
+  compareTimestampsAsc,
   inDateWindow,
   inIsoWindow,
   normalizePositiveTarget,
-  parseDatePrefix,
   resolveQueryWindow,
   resolveTrailingUtcDateWindow,
+  toUtcDateFromTimestamp,
 } from '../domain/window.js';
 import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
 import {
@@ -32,6 +36,8 @@ import {
   clampLimit,
   compareUtf16,
   getWindowSqlBounds,
+  maxFinite,
+  minFinite,
   roundTo,
   type ActivityBalanceQueryParams,
   type RecoveryQueryParams,
@@ -45,8 +51,10 @@ function buildBaselineMetric(
   baselineDays: number,
 ): RecoveryMetricRange {
   const avg = averageOrNull(windowValues, 1);
-  const min = windowValues.length > 0 ? roundTo(Math.min(...windowValues), 1) : null;
-  const max = windowValues.length > 0 ? roundTo(Math.max(...windowValues), 1) : null;
+  const rawMin = minFinite(windowValues);
+  const rawMax = maxFinite(windowValues);
+  const min = rawMin !== null ? roundTo(rawMin, 1) : null;
+  const max = rawMax !== null ? roundTo(rawMax, 1) : null;
   const latestValue = latestRow?.value ?? null;
 
   const baseline = computeBiometricBaseline({
@@ -73,7 +81,12 @@ export function queryRecovery(
   const nowDate = params?.now ?? new Date();
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
-  const baselineDays = clampLookbackDays(params?.baselineDays, BASELINE_LOOKBACK_DAYS, 7, 365);
+  const baselineDays = clampLookbackDays(
+    params?.baselineDays,
+    BASELINE_LOOKBACK_DAYS,
+    BASELINE_LOOKBACK_MIN_DAYS,
+    BASELINE_LOOKBACK_MAX_DAYS,
+  );
   const limit = clampLimit(params?.limit, 30);
   const window = resolveQueryWindow(params, settings.timeRange, nowDate);
   const freshness = buildQueryFreshness(db, ['google-health'], {
@@ -141,9 +154,11 @@ export function queryRecovery(
     .where(and(...sleepConds))
     .all()
     .filter((s) => inIsoWindow(s.endedAt, window))
-    .sort((a, b) => compareUtf16(a.endedAt, b.endedAt) || compareUtf16(a.id, b.id));
+    .sort((a, b) => compareTimestampsAsc(a.endedAt, b.endedAt) || compareUtf16(a.id, b.id));
 
-  const sleepDurations = sleepRows.map((s) => s.durationSec);
+  const sleepDurations = sleepRows
+    .map((s) => s.durationSec)
+    .filter((v) => Number.isFinite(v));
   const sleepEfficiencies = sleepRows
     .map((s) => s.efficiency)
     .filter((v): v is number => v !== null && Number.isFinite(v));
@@ -156,13 +171,12 @@ export function queryRecovery(
   const targetDeltaSec =
     avgSleepSec !== null && targetSec !== null ? avgSleepSec - targetSec : null;
 
-  const sleepByDate = new Map<string, { durationSec: number; efficiency: number | null }>();
+  const sleepByDate = new Map<string, typeof sleepSessions.$inferSelect>();
   for (const s of sleepRows) {
-    const date = parseDatePrefix(s.endedAt);
+    const date = toUtcDateFromTimestamp(s.endedAt);
     if (!date) continue;
-    const prev = sleepByDate.get(date);
-    if (!prev || s.durationSec > prev.durationSec) {
-      sleepByDate.set(date, { durationSec: s.durationSec, efficiency: s.efficiency });
+    if (isPreferredSleepSession(s, sleepByDate.get(date))) {
+      sleepByDate.set(date, s);
     }
   }
 
@@ -174,14 +188,25 @@ export function queryRecovery(
     .map((date) => {
       const m = dailyByDate.get(date);
       const sl = sleepByDate.get(date);
+      const hrvMs = m?.hrvMs !== null && m?.hrvMs !== undefined && Number.isFinite(m.hrvMs) ? m.hrvMs : null;
+      const restingHeartRateBpm =
+        m?.restingHeartRateBpm !== null &&
+        m?.restingHeartRateBpm !== undefined &&
+        Number.isFinite(m.restingHeartRateBpm)
+          ? m.restingHeartRateBpm
+          : null;
+      const sleepDurationSec = sl && Number.isFinite(sl.durationSec) ? sl.durationSec : null;
+      const sleepEfficiencyPct =
+        sl?.efficiency !== null && sl?.efficiency !== undefined && Number.isFinite(sl.efficiency)
+          ? roundTo(sl.efficiency, 1)
+          : null;
       return {
         date,
-        hrvMs: m?.hrvMs ?? null,
-        restingHeartRateBpm: m?.restingHeartRateBpm ?? null,
-        sleepDurationSec: sl?.durationSec ?? null,
-        sleepDurationLabel: sl ? formatSleepHours(sl.durationSec) : null,
-        sleepEfficiencyPct:
-          sl?.efficiency !== null && sl?.efficiency !== undefined ? roundTo(sl.efficiency, 1) : null,
+        hrvMs,
+        restingHeartRateBpm,
+        sleepDurationSec,
+        sleepDurationLabel: sleepDurationSec !== null ? formatSleepHours(sleepDurationSec) : null,
+        sleepEfficiencyPct,
       };
     });
 
@@ -203,8 +228,8 @@ export function queryRecovery(
         nightsCount: sleepRows.length,
         avgDurationSec: avgSleepSec,
         avgDurationLabel: avgSleepSec !== null ? formatSleepHours(avgSleepSec) : null,
-        minDurationSec: sleepDurations.length > 0 ? Math.min(...sleepDurations) : null,
-        maxDurationSec: sleepDurations.length > 0 ? Math.max(...sleepDurations) : null,
+        minDurationSec: minFinite(sleepDurations),
+        maxDurationSec: maxFinite(sleepDurations),
         avgEfficiencyPct: averageOrNull(sleepEfficiencies, 1),
         targetSec,
         targetLabel: targetSec !== null ? formatSleepHours(targetSec) : null,
@@ -248,23 +273,38 @@ export function queryActivityBalance(
     from: window.from ?? undefined,
     to: window.to,
     includeDuplicates,
-    limit: 1000,
+    uncapped: true,
   });
 
   const fitbodItems = feed.items.filter((i) => i.source === 'fitbod');
   const googleItems = feed.items.filter((i) => i.source === 'google-health');
 
-  const fitbodDurationSec = fitbodItems.reduce((sum, i) => sum + i.durationSec, 0);
+  const fitbodDurationSec = fitbodItems.reduce(
+    (sum, i) => sum + (Number.isFinite(i.durationSec) ? i.durationSec : 0),
+    0,
+  );
   const fitbodVolumeKg = roundTo(
-    fitbodItems.reduce((sum, i) => sum + (i.totalVolumeKg ?? 0), 0),
+    fitbodItems.reduce(
+      (sum, i) => sum + (i.totalVolumeKg !== null && Number.isFinite(i.totalVolumeKg) ? i.totalVolumeKg : 0),
+      0,
+    ),
     2,
   );
-  const googleDurationSec = googleItems.reduce((sum, i) => sum + i.durationSec, 0);
+  const googleDurationSec = googleItems.reduce(
+    (sum, i) => sum + (Number.isFinite(i.durationSec) ? i.durationSec : 0),
+    0,
+  );
   const googleDistanceM = roundTo(
-    googleItems.reduce((sum, i) => sum + (i.distanceM ?? 0), 0),
+    googleItems.reduce(
+      (sum, i) => sum + (i.distanceM !== null && Number.isFinite(i.distanceM) ? i.distanceM : 0),
+      0,
+    ),
     1,
   );
-  const googleCaloriesKcal = googleItems.reduce((sum, i) => sum + (i.caloriesKcal ?? 0), 0);
+  const googleCaloriesKcal = googleItems.reduce(
+    (sum, i) => sum + (i.caloriesKcal !== null && Number.isFinite(i.caloriesKcal) ? i.caloriesKcal : 0),
+    0,
+  );
 
   const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, window.to.slice(0, 10))];
   if (window.from !== null) {

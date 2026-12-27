@@ -3,6 +3,8 @@ import type { DashboardResponse } from '@wb2/core/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders, createTestQueryClient } from '../app/providers.js';
 import { DashboardView } from '../features/dashboard/DashboardView.js';
+import { DailyTargetsGrid } from '../features/dashboard/components/DailyTargetsGrid.js';
+import { OverviewHeroCard } from '../features/dashboard/components/OverviewHeroCard.js';
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -609,5 +611,84 @@ describe('DashboardView', () => {
     await waitFor(() => {
       expect(screen.getByTestId('daily-hrv-rhr-value')).toHaveTextContent('— / —');
     });
+  });
+
+  it('guards non-finite targets, metrics, and progress ring ratios in OverviewHeroCard and DailyTargetsGrid (#79 F16)', async () => {
+    const base = buildDashboardFixture();
+    const nonFiniteFixture = buildDashboardFixture({
+      overview: {
+        ...base.overview,
+        totalVolumeKg: Number.NaN,
+        workoutsCount: Number.POSITIVE_INFINITY,
+        workoutsTargetWeekly: Number.NaN,
+        workoutsTargetPeriod: Number.POSITIVE_INFINITY,
+        workoutsWeeklyAvg: Number.NaN,
+        strengthScore: Number.POSITIVE_INFINITY,
+        strengthScoreDelta: Number.NEGATIVE_INFINITY,
+        avgDailySteps: Number.NaN,
+        stepsTargetDaily: Number.POSITIVE_INFINITY,
+        totalAzm: Number.NEGATIVE_INFINITY,
+        azmTargetWeekly: Number.NaN,
+        azmTargetPeriod: Number.NaN,
+        azmWeeklyAvg: Number.NaN,
+        weightDeltaKg: Number.NaN,
+      },
+      dailyTargets: {
+        sleep: {
+          ...base.dailyTargets.sleep,
+          avgDurationSec: Number.NaN,
+          avgEfficiencyPct: Number.POSITIVE_INFINITY,
+          avgDeepSec: Number.NaN,
+          avgRemSec: Number.NEGATIVE_INFINITY,
+          avgLightSec: Number.NaN,
+          targetSec: Number.POSITIVE_INFINITY,
+        },
+        recovery: {
+          ...base.dailyTargets.recovery,
+          latestHrvMs: Number.NaN,
+          latestRhrBpm: Number.POSITIVE_INFINITY,
+          hrvRange: { ...base.dailyTargets.recovery.hrvRange, min: Number.NaN, max: Number.POSITIVE_INFINITY },
+          rhrRange: { ...base.dailyTargets.recovery.rhrRange, min: Number.NEGATIVE_INFINITY, max: Number.NaN },
+        },
+        body: {
+          ...base.dailyTargets.body,
+          latestWeightKg: Number.NaN,
+          latestBodyFatPct: Number.POSITIVE_INFINITY,
+          weightDeltaKg: Number.NEGATIVE_INFINITY,
+          targetWeightKg: Number.NaN,
+        },
+        calories: {
+          ...base.dailyTargets.calories,
+          avgDailyKcal: Number.NaN,
+          targetDailyKcal: Number.POSITIVE_INFINITY,
+        },
+      },
+    });
+
+    const { container } = render(
+      <>
+        <OverviewHeroCard
+          range="7D"
+          windowDays={7}
+          overview={nonFiniteFixture.overview}
+          units="imperial"
+        />
+        <DailyTargetsGrid dailyTargets={nonFiniteFixture.dailyTargets} units="imperial" />
+      </>,
+    );
+
+    expect(screen.getByTestId('overview-total-volume')).toHaveTextContent('No Workouts');
+    expect(screen.getByTestId('daily-sleep-value')).toHaveTextContent('—');
+    expect(screen.getByTestId('daily-hrv-rhr-value')).toHaveTextContent('— / —');
+    expect(screen.getByTestId('daily-weight-value')).toHaveTextContent('—');
+    expect(screen.getByTestId('daily-calories-value')).toHaveTextContent('—');
+    expect(container.textContent).not.toMatch(/\b(?:NaN|Infinity)\b/);
+    const circles = container.querySelectorAll('circle[stroke-dashoffset]');
+    expect(circles.length).toBe(3);
+    for (const circle of circles) {
+      expect(circle.getAttribute('stroke-dashoffset')).not.toBe('NaN');
+      expect(circle.getAttribute('stroke-dashoffset')).not.toBe('Infinity');
+      expect(circle.getAttribute('stroke-dashoffset')).not.toBe('-Infinity');
+    }
   });
 });
