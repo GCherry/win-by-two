@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   DedupGroupsResponse,
   DedupOverride,
@@ -6,13 +9,16 @@ import type {
 } from '@wb2/core/types';
 import { createApp } from '../app.js';
 import { createDb, type Wb2DbHandle } from '../db/client.js';
-import { activities, workouts, workoutSets } from '../db/schema.js';
+import { activities, dedupOverrides, workouts, workoutSets } from '../db/schema.js';
 import {
   buildDedupGroupId,
   buildDedupOverrideId,
+  deleteDedupOverride,
+  getDedupGroups,
   isCrossSourceOverlap,
   isInSourceCardioDuplicate,
   recomputeDeduplication,
+  upsertDedupOverride,
 } from '../dedup/engine.js';
 
 function seedWorkout(
@@ -882,6 +888,167 @@ describe('dedup engine & API routes', () => {
     expect(recLower?.isDuplicate).toBe(true);
     expect(recUpper?.dedupGroupId).toBe(buildDedupGroupId(['fitbod:B', 'fitbod:a']));
     expect(recLower?.dedupGroupId).toBe(buildDedupGroupId(['fitbod:B', 'fitbod:a']));
+  });
+
+  it('rolls back upsertDedupOverride atomically when recomputation fails', () => {
+    seedWorkout(dbHandle, {
+      id: 'fitbod:atom:1',
+      startedAt: '2026-12-16T10:00:00.000Z',
+      durationSec: 3600,
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:atom:1',
+      startedAt: '2026-12-16T10:02:00.000Z',
+      durationSec: 3600,
+    });
+    recomputeDeduplication(dbHandle.db);
+
+    const beforeActivity = dbHandle.db.select().from(activities).all()[0]!;
+    expect(beforeActivity.isDuplicate).toBe(true);
+    const beforeGroupId = beforeActivity.dedupGroupId;
+
+    dbHandle.sqlite.exec(
+      "CREATE TEMP TRIGGER fail_act_update BEFORE UPDATE ON activities BEGIN SELECT RAISE(ABORT, 'forced recompute failure'); END;",
+    );
+    try {
+      expect(() =>
+        upsertDedupOverride(
+          dbHandle.db,
+          {
+            primaryRecordId: 'fitbod:atom:1',
+            secondaryRecordId: 'google-health:atom:1',
+            action: 'keep-both',
+          },
+          new Date('2026-12-19T12:00:00.000Z'),
+        ),
+      ).toThrow();
+    } finally {
+      dbHandle.sqlite.exec('DROP TRIGGER IF EXISTS fail_act_update;');
+    }
+
+    expect(dbHandle.db.select().from(dedupOverrides).all()).toHaveLength(0);
+    const afterActivity = dbHandle.db.select().from(activities).all()[0]!;
+    expect(afterActivity.isDuplicate).toBe(true);
+    expect(afterActivity.dedupGroupId).toBe(beforeGroupId);
+  });
+
+  it('rolls back deleteDedupOverride atomically when recomputation fails', () => {
+    seedWorkout(dbHandle, {
+      id: 'fitbod:atom:2',
+      startedAt: '2026-12-16T10:00:00.000Z',
+      durationSec: 3600,
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:atom:2',
+      startedAt: '2026-12-16T10:02:00.000Z',
+      durationSec: 3600,
+    });
+    const { override } = upsertDedupOverride(
+      dbHandle.db,
+      {
+        primaryRecordId: 'fitbod:atom:2',
+        secondaryRecordId: 'google-health:atom:2',
+        action: 'keep-both',
+      },
+      new Date('2026-12-19T12:00:00.000Z'),
+    );
+    const beforeActivity = dbHandle.db.select().from(activities).all()[0]!;
+    expect(beforeActivity.isDuplicate).toBe(false);
+    expect(beforeActivity.dedupGroupId).toBeNull();
+
+    dbHandle.sqlite.exec(
+      "CREATE TEMP TRIGGER fail_act_update BEFORE UPDATE ON activities BEGIN SELECT RAISE(ABORT, 'forced recompute failure'); END;",
+    );
+    try {
+      expect(() => deleteDedupOverride(dbHandle.db, override.id)).toThrow();
+    } finally {
+      dbHandle.sqlite.exec('DROP TRIGGER IF EXISTS fail_act_update;');
+    }
+
+    expect(dbHandle.db.select().from(dedupOverrides).all()).toHaveLength(1);
+    const afterActivity = dbHandle.db.select().from(activities).all()[0]!;
+    expect(afterActivity.isDuplicate).toBe(false);
+    expect(afterActivity.dedupGroupId).toBeNull();
+  });
+
+  it('runs a single full-table workouts scan inside upsertDedupOverride and matches getDedupGroups', () => {
+    seedWorkout(dbHandle, {
+      id: 'fitbod:scan:1',
+      startedAt: '2026-12-16T10:00:00.000Z',
+      durationSec: 3600,
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:scan:1',
+      startedAt: '2026-12-16T10:02:00.000Z',
+      durationSec: 3600,
+    });
+    const prepareSpy = vi.spyOn(dbHandle.sqlite, 'prepare');
+
+    const preferResult = upsertDedupOverride(
+      dbHandle.db,
+      {
+        primaryRecordId: 'fitbod:scan:1',
+        secondaryRecordId: 'google-health:scan:1',
+        action: 'prefer-google-health',
+      },
+      new Date('2026-12-19T12:00:00.000Z'),
+    );
+    const preferWorkoutScans = prepareSpy.mock.calls.filter(([sql]) => {
+      const normalized = String(sql).toLowerCase();
+      return normalized.includes('from "workouts"') && !normalized.includes(' where ');
+    });
+    expect(preferWorkoutScans).toHaveLength(1);
+    expect(preferResult.group).not.toBeNull();
+    expect(preferResult.group?.primary.id).toBe('google-health:scan:1');
+    expect(preferResult.group).toEqual(getDedupGroups(dbHandle.db).groups[0]);
+
+    prepareSpy.mockClear();
+    const keepBothResult = upsertDedupOverride(
+      dbHandle.db,
+      {
+        primaryRecordId: 'fitbod:scan:1',
+        secondaryRecordId: 'google-health:scan:1',
+        action: 'keep-both',
+      },
+      new Date('2026-12-19T12:01:00.000Z'),
+    );
+    const keepBothWorkoutScans = prepareSpy.mock.calls.filter(([sql]) => {
+      const normalized = String(sql).toLowerCase();
+      return normalized.includes('from "workouts"') && !normalized.includes(' where ');
+    });
+    expect(keepBothWorkoutScans).toHaveLength(1);
+    expect(keepBothResult.group).toBeNull();
+    expect(getDedupGroups(dbHandle.db).groups).toHaveLength(0);
+    prepareSpy.mockRestore();
+  });
+
+  it('rejects calendar-invalid from/to query bounds on GET /api/workouts-activities', async () => {
+    const resFrom = await app.request('/api/workouts-activities?from=2026-02-30Z');
+    expect(resFrom.status).toBe(400);
+    const resTo = await app.request('/api/workouts-activities?to=2026-02-30Z');
+    expect(resTo.status).toBe(400);
+  });
+
+  it('keeps dedup/ free of PR/feed/workouts coupling and workouts/query.ts free of dedup imports', () => {
+    const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const dedupDir = path.join(srcRoot, 'dedup');
+    const dedupFiles = fs
+      .readdirSync(dedupDir)
+      .filter((name) => name.endsWith('.ts'))
+      .sort();
+
+    for (const fileName of dedupFiles) {
+      const source = fs.readFileSync(path.join(dedupDir, fileName), 'utf8');
+      expect(source, `dedup/${fileName} must not reference PR/feed symbols`).not.toMatch(
+        /\b(personalRecords|UnifiedFeedItem|UnifiedFeedResponse|queryUnifiedFeed|buildFeedItemForRecord)\b/,
+      );
+      expect(source, `dedup/${fileName} must not import from workouts/`).not.toMatch(
+        /from\s+['"]\.\.\/workouts\//,
+      );
+    }
+
+    const workoutsQuerySrc = fs.readFileSync(path.join(srcRoot, 'workouts', 'query.ts'), 'utf8');
+    expect(workoutsQuerySrc).not.toMatch(/from\s+['"]\.\.\/dedup\//);
   });
 });
 

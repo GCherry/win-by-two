@@ -9,13 +9,13 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { activities, dedupOverrides, workouts } from '../db/schema.js';
-import { resolveUtcDateWindow } from '../domain/window.js';
 import {
   buildDedupGroupId,
   buildDedupOverrideId,
   computeDedupState,
   isCrossSourceOverlap,
   isInSourceCardioDuplicate,
+  toPublicRecord,
   type ComputedDedupState,
   type DedupInputRecord,
 } from './core.js';
@@ -23,37 +23,24 @@ import {
   DedupValidationError,
   listDedupOverrides,
   loadInternalRecords,
-  matchPersonalRecordsForWorkout,
+  loadInternalRecordsWithExercises,
   rowToOverride,
   VALID_OVERRIDE_ACTIONS,
-  type PersonalRecordRow,
+  type Wb2DbExecutor,
 } from './records.js';
-import {
-  buildFeedItemForRecord,
-  queryUnifiedFeed,
-  validateUnifiedFeedQueryParams,
-  type UnifiedFeedQueryOptions,
-  type ValidatedUnifiedFeedParams,
-} from './feed.js';
 
 export {
   buildDedupGroupId,
   buildDedupOverrideId,
-  buildFeedItemForRecord,
   computeDedupState,
   DedupValidationError,
   isCrossSourceOverlap,
   isInSourceCardioDuplicate,
   listDedupOverrides,
-  matchPersonalRecordsForWorkout,
-  queryUnifiedFeed,
-  resolveUtcDateWindow,
-  validateUnifiedFeedQueryParams,
+  toPublicRecord,
   type ComputedDedupState,
   type DedupInputRecord,
-  type PersonalRecordRow,
-  type UnifiedFeedQueryOptions,
-  type ValidatedUnifiedFeedParams,
+  type Wb2DbExecutor,
 };
 
 export interface RecomputeDedupSummary {
@@ -63,49 +50,84 @@ export interface RecomputeDedupSummary {
   updatedActivities: number;
 }
 
-export function recomputeDeduplication(db: Wb2Database): RecomputeDedupSummary {
-  const records = loadInternalRecords(db);
+export interface DedupSnapshot {
+  records: DedupInputRecord[];
+  overrides: DedupOverride[];
+  computed: ComputedDedupState;
+  byId: Map<string, DedupInputRecord>;
+  groupById: Map<string, DedupGroup>;
+  exerciseNamesByWorkoutId: Map<string, Set<string>>;
+}
+
+export function evaluateDedupSnapshot(db: Wb2DbExecutor): DedupSnapshot {
+  const { records, exerciseNamesByWorkoutId } = loadInternalRecordsWithExercises(db);
   const overrides = listDedupOverrides(db);
+  // Always compute dedup over the full cached record set BEFORE filtering by range/source (ADR-0003)
+  const computed = computeDedupState(records, overrides);
+  const byId = new Map<string, DedupInputRecord>(records.map((r) => [r.id, r]));
+  const groupById = new Map<string, DedupGroup>(computed.groups.map((g) => [g.dedupGroupId, g]));
+
+  return {
+    records,
+    overrides,
+    computed,
+    byId,
+    groupById,
+    exerciseNamesByWorkoutId,
+  };
+}
+
+function recomputeDeduplicationInTx(tx: Wb2DbExecutor): {
+  summary: RecomputeDedupSummary;
+  computed: ComputedDedupState;
+} {
+  const records = loadInternalRecords(tx);
+  const overrides = listDedupOverrides(tx);
   const computed = computeDedupState(records, overrides);
 
   let updatedWorkouts = 0;
   let updatedActivities = 0;
 
-  db.transaction((tx) => {
-    for (const rec of records) {
-      const next = computed.assignments.get(rec.id) ?? { dedupGroupId: null, isDuplicate: false };
-      if (rec.dedupGroupId === next.dedupGroupId && rec.isDuplicate === next.isDuplicate) {
-        continue;
-      }
-      if (rec.kind === 'workout') {
-        tx.update(workouts)
-          .set({
-            dedupGroupId: next.dedupGroupId,
-            isDuplicate: next.isDuplicate,
-          })
-          .where(eq(workouts.id, rec.id))
-          .run();
-        updatedWorkouts += 1;
-      } else {
-        tx.update(activities)
-          .set({
-            dedupGroupId: next.dedupGroupId,
-            isDuplicate: next.isDuplicate,
-          })
-          .where(eq(activities.id, rec.id))
-          .run();
-        updatedActivities += 1;
-      }
+  for (const rec of records) {
+    const next = computed.assignments.get(rec.id) ?? { dedupGroupId: null, isDuplicate: false };
+    if (rec.dedupGroupId === next.dedupGroupId && rec.isDuplicate === next.isDuplicate) {
+      continue;
     }
-  });
+    if (rec.kind === 'workout') {
+      tx.update(workouts)
+        .set({
+          dedupGroupId: next.dedupGroupId,
+          isDuplicate: next.isDuplicate,
+        })
+        .where(eq(workouts.id, rec.id))
+        .run();
+      updatedWorkouts += 1;
+    } else {
+      tx.update(activities)
+        .set({
+          dedupGroupId: next.dedupGroupId,
+          isDuplicate: next.isDuplicate,
+        })
+        .where(eq(activities.id, rec.id))
+        .run();
+      updatedActivities += 1;
+    }
+  }
 
   const duplicateCount = computed.groups.reduce((sum, g) => sum + g.duplicates.length, 0);
   return {
-    groupCount: computed.groups.length,
-    duplicateCount,
-    updatedWorkouts,
-    updatedActivities,
+    summary: {
+      groupCount: computed.groups.length,
+      duplicateCount,
+      updatedWorkouts,
+      updatedActivities,
+    },
+    computed,
   };
+}
+
+export function recomputeDeduplication(db: Wb2Database): RecomputeDedupSummary {
+  return db.transaction((tx) => recomputeDeduplicationInTx(tx).summary);
 }
 
 export function validateUpsertDedupOverrideInput(raw: unknown): UpsertDedupOverrideInput {
@@ -142,7 +164,7 @@ export function validateUpsertDedupOverrideInput(raw: unknown): UpsertDedupOverr
   };
 }
 
-function findRecordKind(db: Wb2Database, recordId: string): DedupRecordKind | null {
+function findRecordKind(db: Wb2DbExecutor, recordId: string): DedupRecordKind | null {
   const workout = db
     .select({ id: workouts.id })
     .from(workouts)
@@ -165,95 +187,96 @@ export function upsertDedupOverride(
   input: UpsertDedupOverrideInput,
   now: Date = new Date(),
 ): { override: DedupOverride; group: DedupGroup | null } {
-  const firstKind = findRecordKind(db, input.primaryRecordId);
-  const secondKind = findRecordKind(db, input.secondaryRecordId);
+  return db.transaction((tx) => {
+    const firstKind = findRecordKind(tx, input.primaryRecordId);
+    const secondKind = findRecordKind(tx, input.secondaryRecordId);
 
-  if (!firstKind || !secondKind) {
-    const missing = !firstKind ? input.primaryRecordId : input.secondaryRecordId;
-    throw new DedupValidationError(`Record not found: ${missing}`, 404);
-  }
-
-  let primaryRecordId = input.primaryRecordId;
-  let secondaryRecordId = input.secondaryRecordId;
-
-  if (input.action === 'prefer-fitbod' || input.action === 'prefer-google-health') {
-    if (firstKind === secondKind) {
-      throw new DedupValidationError(
-        `action "${input.action}" requires one Fitbod workout and one Google Health activity`,
-        400,
-      );
+    if (!firstKind || !secondKind) {
+      const missing = !firstKind ? input.primaryRecordId : input.secondaryRecordId;
+      throw new DedupValidationError(`Record not found: ${missing}`, 404);
     }
-    const wantKind: DedupRecordKind = input.action === 'prefer-fitbod' ? 'workout' : 'activity';
-    if (firstKind !== wantKind) {
-      primaryRecordId = input.secondaryRecordId;
-      secondaryRecordId = input.primaryRecordId;
+
+    let primaryRecordId = input.primaryRecordId;
+    let secondaryRecordId = input.secondaryRecordId;
+
+    if (input.action === 'prefer-fitbod' || input.action === 'prefer-google-health') {
+      if (firstKind === secondKind) {
+        throw new DedupValidationError(
+          `action "${input.action}" requires one Fitbod workout and one Google Health activity`,
+          400,
+        );
+      }
+      const wantKind: DedupRecordKind = input.action === 'prefer-fitbod' ? 'workout' : 'activity';
+      if (firstKind !== wantKind) {
+        primaryRecordId = input.secondaryRecordId;
+        secondaryRecordId = input.primaryRecordId;
+      }
     }
-  }
 
-  const id = buildDedupOverrideId(primaryRecordId, secondaryRecordId);
-  const nowIso = now.toISOString();
+    const id = buildDedupOverrideId(primaryRecordId, secondaryRecordId);
+    const nowIso = now.toISOString();
 
-  db.insert(dedupOverrides)
-    .values({
-      id,
-      primaryRecordId,
-      secondaryRecordId,
-      action: input.action,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    })
-    .onConflictDoUpdate({
-      target: dedupOverrides.id,
-      set: {
+    tx.insert(dedupOverrides)
+      .values({
+        id,
         primaryRecordId,
         secondaryRecordId,
         action: input.action,
+        createdAt: nowIso,
         updatedAt: nowIso,
-      },
-    })
-    .run();
+      })
+      .onConflictDoUpdate({
+        target: dedupOverrides.id,
+        set: {
+          primaryRecordId,
+          secondaryRecordId,
+          action: input.action,
+          updatedAt: nowIso,
+        },
+      })
+      .run();
 
-  recomputeDeduplication(db);
+    const { computed } = recomputeDeduplicationInTx(tx);
 
-  const saved = db.select().from(dedupOverrides).where(eq(dedupOverrides.id, id)).get();
-  if (!saved) {
-    throw new Error('Failed to load saved dedup override');
-  }
+    const saved = tx.select().from(dedupOverrides).where(eq(dedupOverrides.id, id)).get();
+    if (!saved) {
+      throw new Error('Failed to load saved dedup override');
+    }
 
-  const groupsResponse = getDedupGroups(db);
-  const group =
-    groupsResponse.groups.find(
-      (g) =>
-        (g.primary.id === primaryRecordId || g.duplicates.some((d) => d.id === primaryRecordId)) &&
-        (g.primary.id === secondaryRecordId ||
-          g.duplicates.some((d) => d.id === secondaryRecordId)),
-    ) ?? null;
+    const group =
+      computed.groups.find(
+        (g) =>
+          (g.primary.id === primaryRecordId || g.duplicates.some((d) => d.id === primaryRecordId)) &&
+          (g.primary.id === secondaryRecordId ||
+            g.duplicates.some((d) => d.id === secondaryRecordId)),
+      ) ?? null;
 
-  return {
-    override: rowToOverride(saved),
-    group,
-  };
+    return {
+      override: rowToOverride(saved),
+      group,
+    };
+  });
 }
 
 export function deleteDedupOverride(db: Wb2Database, overrideId: string): boolean {
-  const existing = db
-    .select({ id: dedupOverrides.id })
-    .from(dedupOverrides)
-    .where(eq(dedupOverrides.id, overrideId))
-    .get();
-  if (!existing) {
-    return false;
-  }
+  return db.transaction((tx) => {
+    const existing = tx
+      .select({ id: dedupOverrides.id })
+      .from(dedupOverrides)
+      .where(eq(dedupOverrides.id, overrideId))
+      .get();
+    if (!existing) {
+      return false;
+    }
 
-  db.delete(dedupOverrides).where(eq(dedupOverrides.id, overrideId)).run();
-  recomputeDeduplication(db);
-  return true;
+    tx.delete(dedupOverrides).where(eq(dedupOverrides.id, overrideId)).run();
+    recomputeDeduplicationInTx(tx);
+    return true;
+  });
 }
 
 export function getDedupGroups(db: Wb2Database): DedupGroupsResponse {
-  const records = loadInternalRecords(db);
-  const overrides = listDedupOverrides(db);
-  const computed = computeDedupState(records, overrides);
+  const { computed, overrides } = evaluateDedupSnapshot(db);
 
   const duplicateRecordCount = computed.groups.reduce((sum, g) => sum + g.duplicates.length, 0);
   return {

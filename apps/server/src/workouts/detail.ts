@@ -18,27 +18,18 @@ import {
 import {
   buildFeedItemForRecord,
   matchPersonalRecordsForWorkout,
+  WorkoutsQueryError,
   type PersonalRecordRow,
-} from '../dedup/engine.js';
+} from './feed.js';
 import { computeSetVolumeKg } from '../domain/muscle-load.js';
 import { DATE_PREFIX_RE, parseDatePrefix } from '../domain/window.js';
 import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
 import { extractActivitySessionMetrics } from '../google/parsers.js';
 
-export { DATE_PREFIX_RE, extractActivitySessionMetrics, parseDatePrefix };
+export { DATE_PREFIX_RE, extractActivitySessionMetrics, parseDatePrefix, WorkoutsQueryError };
 export const POSITIVE_INT_RE = /^\d+$/;
 export const MAX_PR_LIMIT = 1000;
 export const DEFAULT_PR_LIMIT = 200;
-
-export class WorkoutsQueryError extends Error {
-  constructor(
-    message: string,
-    readonly status: 400 | 404 = 400,
-  ) {
-    super(message);
-    this.name = 'WorkoutsQueryError';
-  }
-}
 
 export function roundTo(value: number, decimals = 2): number {
   const factor = 10 ** decimals;
@@ -110,11 +101,6 @@ export function getWorkoutDetail(db: Wb2Database, workoutId: string): WorkoutDet
     throw new WorkoutsQueryError(`Workout not found: ${workoutId}`, 404);
   }
 
-  const workoutItem = buildFeedItemForRecord(db, workoutId);
-  if (!workoutItem || workoutItem.kind !== 'workout') {
-    throw new WorkoutsQueryError(`Workout not found: ${workoutId}`, 404);
-  }
-
   const setRows = db
     .select()
     .from(workoutSets)
@@ -132,6 +118,12 @@ export function getWorkoutDetail(db: Wb2Database, workoutId: string): WorkoutDet
 
   const allPrs = db.select().from(personalRecords).all();
   const matchedPrRows = matchPersonalRecordsForWorkout(row, exerciseNamesLower, allPrs);
+  const workoutItem = buildFeedItemForRecord(db, workoutId, {
+    precomputedPrCount: matchedPrRows.length,
+  });
+  if (!workoutItem || workoutItem.kind !== 'workout') {
+    throw new WorkoutsQueryError(`Workout not found: ${workoutId}`, 404);
+  }
   const matchedPrItems = matchedPrRows.map(toPersonalRecordItem);
 
   const prsByExercise = new Map<string, PersonalRecordItem[]>();

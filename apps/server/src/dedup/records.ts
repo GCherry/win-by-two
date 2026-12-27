@@ -1,77 +1,16 @@
+import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import {
   type DedupOverride,
   type DedupOverrideAction,
   type DataSourceId,
 } from '@wb2/core/types';
-import type { Wb2Database } from '../db/client.js';
-import { activities, dedupOverrides, personalRecords, workouts, workoutSets } from '../db/schema.js';
-import {
-  compareTimestampsAsc,
-  parseTimestampMs,
-  toUtcDateFromTimestamp,
-} from '../domain/window.js';
-import { compareUtf16 } from '../shared/sort.js';
+import type * as schema from '../db/schema.js';
+import { activities, dedupOverrides, workouts, workoutSets } from '../db/schema.js';
+import { parseTimestampMs } from '../domain/window.js';
 import type { DedupInputRecord } from './core.js';
 
-export type PersonalRecordRow = typeof personalRecords.$inferSelect;
+export type Wb2DbExecutor = BaseSQLiteDatabase<'sync', unknown, typeof schema>;
 export type InternalRecord = DedupInputRecord;
-
-const PR_MATCH_WINDOW_PAD_MS = 3_600_000;
-export const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
-
-/**
- * Matches PR rows to a workout by explicit `workoutId`, or for live Fitbod compound PRs
- * (`workoutId === null`) by case-insensitive exercise name on the same UTC date or within ±1h.
- * Lives here (and is re-exported by workouts/query.ts) to keep module imports acyclic.
- */
-export function matchPersonalRecordsForWorkout(
-  workout: { id: string; startedAt: string; endedAt: string },
-  exerciseNamesLower: ReadonlySet<string>,
-  allPrs: readonly PersonalRecordRow[],
-): PersonalRecordRow[] {
-  const workoutDate = toUtcDateFromTimestamp(workout.startedAt);
-  const startMs = parseTimestampMs(workout.startedAt);
-  const endMs = parseTimestampMs(workout.endedAt);
-  const hasStartWindow = startMs !== null;
-  const windowStartMs = hasStartWindow ? startMs - PR_MATCH_WINDOW_PAD_MS : NaN;
-  const windowEndMs = hasStartWindow
-    ? Math.max(startMs, endMs ?? startMs) + PR_MATCH_WINDOW_PAD_MS
-    : NaN;
-
-  const matched = new Map<string, PersonalRecordRow>();
-  for (const pr of allPrs) {
-    if (pr.workoutId === workout.id) {
-      matched.set(pr.id, pr);
-      continue;
-    }
-    if (pr.workoutId !== null) {
-      continue;
-    }
-    const exerciseLower = pr.exerciseName.trim().toLowerCase();
-    if (!exerciseNamesLower.has(exerciseLower)) {
-      continue;
-    }
-    const prDate = toUtcDateFromTimestamp(pr.achievedAt);
-    const sameUtcDate = workoutDate !== null && prDate !== null && prDate === workoutDate;
-    const achievedMs = parseTimestampMs(pr.achievedAt);
-    const withinTimeWindow =
-      hasStartWindow &&
-      achievedMs !== null &&
-      achievedMs >= windowStartMs &&
-      achievedMs <= windowEndMs;
-    if (sameUtcDate || withinTimeWindow) {
-      matched.set(pr.id, pr);
-    }
-  }
-
-  return [...matched.values()].sort(
-    (a, b) =>
-      compareTimestampsAsc(b.achievedAt, a.achievedAt) ||
-      compareUtf16(a.exerciseName, b.exerciseName) ||
-      compareUtf16(a.metricType, b.metricType) ||
-      compareUtf16(a.id, b.id),
-  );
-}
 
 export const VALID_OVERRIDE_ACTIONS: readonly DedupOverrideAction[] = [
   'prefer-primary',
@@ -123,7 +62,7 @@ export function rowToOverride(row: typeof dedupOverrides.$inferSelect): DedupOve
   };
 }
 
-export function loadInternalRecordsWithExercises(db: Wb2Database): {
+export function loadInternalRecordsWithExercises(db: Wb2DbExecutor): {
   records: InternalRecord[];
   exerciseNamesByWorkoutId: Map<string, Set<string>>;
 } {
@@ -199,10 +138,10 @@ export function loadInternalRecordsWithExercises(db: Wb2Database): {
   return { records, exerciseNamesByWorkoutId };
 }
 
-export function loadInternalRecords(db: Wb2Database): InternalRecord[] {
+export function loadInternalRecords(db: Wb2DbExecutor): InternalRecord[] {
   return loadInternalRecordsWithExercises(db).records;
 }
 
-export function listDedupOverrides(db: Wb2Database): DedupOverride[] {
+export function listDedupOverrides(db: Wb2DbExecutor): DedupOverride[] {
   return db.select().from(dedupOverrides).all().map(rowToOverride);
 }

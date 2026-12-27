@@ -15,7 +15,7 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { dailyHealthMetrics, sleepSessions } from '../db/schema.js';
-import { queryUnifiedFeed } from '../dedup/engine.js';
+import { evaluateDedupSnapshot } from '../dedup/engine.js';
 import { computeBiometricBaseline, type BiometricRawKey } from '../domain/biometric-baseline.js';
 import { isPreferredSleepSession } from '../domain/sleep.js';
 import {
@@ -26,10 +26,12 @@ import {
   inDateWindow,
   inIsoWindow,
   normalizePositiveTarget,
+  parseTimestampMs,
   resolveQueryWindow,
   resolveTrailingUtcDateWindow,
   toUtcDateFromTimestamp,
 } from '../domain/window.js';
+import { buildUnifiedFeedItems, compareRecordsNewestFirst } from '../workouts/feed.js';
 import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
 import {
   averageOrNull,
@@ -269,15 +271,35 @@ export function queryActivityBalance(
     nowMs: nowDate.getTime(),
   });
 
-  const feed = queryUnifiedFeed(db, {
-    from: window.from ?? undefined,
-    to: window.to,
-    includeDuplicates,
-    uncapped: true,
+  const snapshot = evaluateDedupSnapshot(db);
+  const fromMs = window.from !== null ? parseTimestampMs(window.from) : null;
+  const toMs = parseTimestampMs(window.to);
+  const filtered = snapshot.records.filter((rec) => {
+    if (!Number.isFinite(rec.startedAtMs)) {
+      return false;
+    }
+    if (fromMs !== null && rec.startedAtMs < fromMs) {
+      return false;
+    }
+    if (toMs !== null && rec.startedAtMs > toMs) {
+      return false;
+    }
+    return true;
   });
 
-  const fitbodItems = feed.items.filter((i) => i.source === 'fitbod');
-  const googleItems = feed.items.filter((i) => i.source === 'google-health');
+  const totalRaw = filtered.length;
+  const deduplicated = filtered.filter((rec) => {
+    const state = snapshot.computed.assignments.get(rec.id);
+    return !(state?.isDuplicate ?? false);
+  });
+  const totalDeduplicated = deduplicated.length;
+  const hiddenDuplicates = totalRaw - totalDeduplicated;
+  const visibleRecords = (includeDuplicates ? filtered : deduplicated).sort(
+    compareRecordsNewestFirst,
+  );
+
+  const fitbodItems = visibleRecords.filter((i) => i.source === 'fitbod');
+  const googleItems = visibleRecords.filter((i) => i.source === 'google-health');
 
   const fitbodDurationSec = fitbodItems.reduce(
     (sum, i) => sum + (Number.isFinite(i.durationSec) ? i.durationSec : 0),
@@ -330,6 +352,8 @@ export function queryActivityBalance(
   const totalAzm = azmValues.reduce((sum, v) => sum + v, 0);
   const avgDailyAzm = azmValues.length > 0 ? roundTo(totalAzm / azmValues.length, 1) : null;
 
+  const recentItems = buildUnifiedFeedItems(snapshot, visibleRecords.slice(0, limit), db);
+
   return {
     query: 'activity-balance',
     params: {
@@ -355,9 +379,9 @@ export function queryActivityBalance(
       googleDistanceLabel: formatDistance(googleDistanceM, unitSystem),
       googleCaloriesKcal,
       dedup: {
-        totalRaw: feed.counts.totalRaw,
-        totalDeduplicated: feed.counts.totalDeduplicated,
-        hiddenDuplicates: feed.counts.hiddenDuplicates,
+        totalRaw,
+        totalDeduplicated,
+        hiddenDuplicates,
       },
       dailyActivity: {
         daysCount: dailyRows.length,
@@ -368,7 +392,7 @@ export function queryActivityBalance(
         avgDailyAzm,
         azmTargetWeekly: normalizePositiveTarget(settings.targets.weeklyAzm),
       },
-      recentItems: feed.items.slice(0, limit),
+      recentItems,
     },
   };
 }

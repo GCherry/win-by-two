@@ -17,9 +17,7 @@ import {
   deleteDedupOverride,
   getDedupGroups,
   listDedupOverrides,
-  queryUnifiedFeed,
   upsertDedupOverride,
-  validateUnifiedFeedQueryParams,
   validateUpsertDedupOverrideInput,
 } from '../dedup/engine.js';
 import {
@@ -27,8 +25,10 @@ import {
   getWorkoutDetail,
   queryBiometrics,
   queryPersonalRecords,
+  queryUnifiedFeed,
   validateBiometricsParams,
   validatePersonalRecordsParams,
+  validateUnifiedFeedQueryParams,
   WorkoutsQueryError,
 } from '../workouts/query.js';
 import { readOptionalJsonObject } from '../shared/http-errors.js';
@@ -160,7 +160,7 @@ export function registerDataRoutes(app: Hono, ctx: AppRouteContext): void {
       });
       return c.json(result);
     } catch (err) {
-      if (err instanceof DedupValidationError) {
+      if (err instanceof WorkoutsQueryError) {
         return c.json({ error: err.message }, err.status);
       }
       throw err;
