@@ -16,7 +16,7 @@ file per the real-work skill (Section 3).
 
 **Branch:** `fix/dedup-atomic-and-workouts-feed-split` off `main` (`f084a9c`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`docs/adr/0003-lossless-dedup-and-override-precedence.md`](../docs/adr/0003-lossless-dedup-and-override-precedence.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`docs/adr/0003-lossless-dedup-and-override-precedence.md`](../../docs/adr/0003-lossless-dedup-and-override-precedence.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md).
 
 **Related skills:** `tdd`, `code-review`, `real-work`.
 
@@ -167,27 +167,34 @@ Completed Dec 27, 2026 09:39:13 AM PST. Every modified non-test file is under 50
 
 ### Phase 3: Fresh Read-Only Review, Acceptance Check & Release PR
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Coordinator) — Dec 27, 2026 09:32:36 AM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Coordinator) — Dec 27, 2026 09:44:22 AM PST
 
-- [ ] Run fresh read-only **Reviewer** (`L2`) across Standards and Spec axes (`0` blocking findings)
-- [ ] Run fresh read-only **Planner** `Acceptance Check` (`T4`, all items `met`)
-- [ ] Archive plan to `plans/archive/dedup-atomic-and-workouts-feed-split.md`, restore `plans/README.md`, update `plans/archive/README.md`
-- [ ] Re-verify `pnpm verify && pnpm exec eslint . --max-warnings 0`, push branch, open PR closing `#99`, and watch required CI green (stop at Human Merge Gate — `Auto-Merge: off`)
+- [x] Run fresh read-only **Reviewer** (`L2`) across Standards and Spec axes (`0` blocking findings)
+- [x] Run fresh read-only **Planner** `Acceptance Check` (`T4`, all items `met`)
+- [x] Archive plan to `plans/archive/dedup-atomic-and-workouts-feed-split.md`, restore `plans/README.md`, update `plans/archive/README.md`
+- [x] Re-verify `pnpm verify && pnpm exec eslint . --max-warnings 0`, push branch, open PR closing `#99`, and watch required CI green (stop at Human Merge Gate — `Auto-Merge: off`)
 
 #### Verification Plan
 
 - `gh pr checks <n> --repo GCherry/win-by-two --watch` reports all required checks green on pinned `head.sha`.
-- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role release --root /home/antigravity/GCherry/win-by-two --base <reviewed-HEAD-SHA>` exits `0`.
+- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role release --root /home/antigravity/GCherry/win-by-two --base 161297c7dfd067c67421512beed9f3134f6496ab` exits `0`.
 
 #### Phase Summary
 
-_(write when phase completes)_
+- **Reviewer (`L2` Round 1 on `161297c7dfd067c67421512beed9f3134f6496ab`):** Axis 1 **Standards**: `clean`, Axis 2 **Spec**: `clean`, **`0` blocking findings**, 10 non-blocking notes preserved for the PR `Code Review Summary`.
+- **Planner `Acceptance Check` (`T4` Run 1 on `161297c7dfd067c67421512beed9f3134f6496ab`):** **`PASS`** — all Phase 0–2 items, all 7 Issue `#99` Agent Brief acceptance criteria, and all out-of-scope boundaries graded **`met`** (3 informational notes preserved).
+- **Archival & Release Prep:** Plan links adjusted for `plans/archive/`, moved to `plans/archive/dedup-atomic-and-workouts-feed-split.md`, `plans/README.md` restored, `plans/archive/README.md` updated. Post-archival `pnpm verify`, `eslint --max-warnings 0`, `guard.py --role release --base 161297c`, push, PR creation, and required CI checks run immediately after archival commit (`Auto-Merge: off` human merge gate).
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Atomic Deduplication Override writes & single-pass graph evaluation:** `recomputeDeduplication`, `upsertDedupOverride`, and `deleteDedupOverride` now run reads, validation, mutation, and `recomputeDeduplicationInTx(tx)` inside single SQLite transactions using `Wb2DbExecutor` (`apps/server/src/dedup/records.ts`, `apps/server/src/dedup/engine.ts`). `upsertDedupOverride` returns `{ override, group }` from that single `computeDedupState` run instead of calling `getDedupGroups(db)`.
+- **Acyclic module separation:** Removed `apps/server/src/dedup/feed.ts` and PR matching helpers from `dedup/records.ts`. Created `apps/server/src/workouts/feed.ts` owning `WorkoutsQueryError`, `PersonalRecordRow`, `matchPersonalRecordsForWorkout`, `compareRecordsNewestFirst`, `validateUnifiedFeedQueryParams`, `buildUnifiedFeedItems`, `buildFeedItemForRecord`, and `queryUnifiedFeed` (acyclic DAG: `dedup/*` ← `workouts/feed.ts` ← `workouts/detail.ts` ← `workouts/query.ts`).
+- **Single-pass PR scan & direct `queryActivityBalance` aggregation:** `getWorkoutDetail` loads `personal_records` once and passes `{ precomputedPrCount: matchedPrRows.length }` into `buildFeedItemForRecord`. `queryActivityBalance` evaluates deduplication directly via `evaluateDedupSnapshot(db)`, aggregates uncapped totals over visible records, and assembles `UnifiedFeedItem` objects only for `visibleRecords.slice(0, limit)`. Removed the temporary `uncapped` flag from `UnifiedFeedQueryOptions`.
+- **Fail-closed bounds & total ordering:** Switched `validateUnifiedFeedQueryParams` and `queryUnifiedFeed` to `parseTimestampMs` and strictly transitive `compareRecordsNewestFirst` (finite timestamps ahead of non-finite, newest first, UTF-16 `id` ascending).
+- **Regression tests:** Added 7 failing-before regression tests across `apps/server/src/__tests__/dedup.test.ts` (5 tests including atomic rollback triggers, single `"workouts"` scan, calendar-invalid `from`/`to` `400`, and static boundary guard) and `apps/server/src/__tests__/workouts.test.ts` (2 tests verifying single `"personal_records"` scan in `getWorkoutDetail` and direct `queryActivityBalance` aggregation over 1,050 rows).
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Local-first server refactor (two-way door):** No SQLite schema changes, no Drizzle migrations, no `@wb2/core/types` changes, no lockfile changes, no `apps/web/` changes, and no `gh-pages`/`oauth-client.json` or hosted deploys.
+- **Rollout & rollback:** Merge PR to `main` after human approval (`Auto-Merge: off`). Rebuilding/restarting the local `wb2-server` picks up the change immediately; standard PR revert restores previous behavior cleanly.
