@@ -16,7 +16,7 @@ file per the real-work skill (Section 3).
 
 **Branch:** `fix/core-hooks-cache-invalidation` off `main` (`cea7f28`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/architecture/react-expo-portable.md`](../docs/architecture/react-expo-portable.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/architecture/react-expo-portable.md`](../../docs/architecture/react-expo-portable.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md).
 
 **Related skills:** `tdd`, `code-review`, `wb2-react`, `real-work`.
 
