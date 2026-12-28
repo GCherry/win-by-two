@@ -1,4 +1,3 @@
-import { and, eq, gte, lt, lte, type SQL } from 'drizzle-orm';
 import {
   formatDistance,
   formatSleepHours,
@@ -18,21 +17,14 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import {
-  activities,
-  bodyMeasurements,
-  dailyHealthMetrics,
-  sleepSessions,
-  workouts,
-} from '../db/schema.js';
+  createCachedFitnessReader,
+  type FitnessReadWindow,
+} from '../db/fitness-reader/index.js';
 import {
-  compareTimestampsAsc,
   DAY_MS,
-  inDateWindow,
-  inIsoWindow,
   normalizePositiveTarget,
   parseTimestampMs,
   resolveQueryWindow,
-  toUtcDateFromTimestamp,
 } from '../domain/window.js';
 import {
   buildQueryFreshness,
@@ -43,7 +35,6 @@ import {
   averageOrNull,
   clampLimit,
   compareUtf16,
-  getWindowSqlBounds,
   maxFinite,
   minFinite,
   roundTo,
@@ -97,6 +88,7 @@ export function queryBodyTrends(
   params?: BodyTrendsQueryParams,
 ): QueryEnvelope<BodyTrendsQueryData> {
   const nowDate = params?.now ?? new Date();
+  const reader = createCachedFitnessReader(db);
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
   const limit = clampLimit(params?.limit, 90);
@@ -105,31 +97,10 @@ export function queryBodyTrends(
     unitSystem,
     nowMs: nowDate.getTime(),
   });
+  const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
-  const bounds = getWindowSqlBounds(window);
-  const bodyConds: SQL[] = [lt(bodyMeasurements.measuredAt, bounds.upperBoundExclusive)];
-  if (bounds.lowerBound !== null) {
-    bodyConds.push(gte(bodyMeasurements.measuredAt, bounds.lowerBound));
-  }
-  const bodyRows = db
-    .select()
-    .from(bodyMeasurements)
-    .where(and(...bodyConds))
-    .all()
-    .filter((b) => inIsoWindow(b.measuredAt, window))
-    .sort((a, b) => compareTimestampsAsc(a.measuredAt, b.measuredAt) || compareUtf16(a.id, b.id));
-
-  const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, window.to.slice(0, 10))];
-  if (window.from !== null) {
-    dailyConds.push(gte(dailyHealthMetrics.date, window.from.slice(0, 10)));
-  }
-  const dailyRows = db
-    .select()
-    .from(dailyHealthMetrics)
-    .where(and(...dailyConds))
-    .all()
-    .filter((d) => inDateWindow(d.date, window))
-    .sort((a, b) => compareUtf16(a.date, b.date));
+  const bodyRows = reader.readBodyMeasurements(readWindow).inWindow;
+  const dailyRows = reader.readDailyMetrics(readWindow).inWindow;
 
   const weightValues = bodyRows
     .map((b) => b.weightKg)
@@ -143,10 +114,8 @@ export function queryBodyTrends(
 
   const byDate = new Map<string, BodyTrendSeriesPoint>();
   for (const b of bodyRows) {
-    const date = toUtcDateFromTimestamp(b.measuredAt);
-    if (!date) continue;
-    const prev = byDate.get(date) ?? {
-      date,
+    const prev = byDate.get(b.date) ?? {
+      date: b.date,
       weightKg: null,
       weightLabel: null,
       bodyFatPct: null,
@@ -159,7 +128,7 @@ export function queryBodyTrends(
     if (b.bodyFatPct !== null && Number.isFinite(b.bodyFatPct)) {
       prev.bodyFatPct = roundTo(b.bodyFatPct, 1);
     }
-    byDate.set(date, prev);
+    byDate.set(b.date, prev);
   }
   for (const d of dailyRows) {
     if (d.caloriesKcal === null || !Number.isFinite(d.caloriesKcal)) continue;
@@ -254,6 +223,7 @@ export function queryRollup(
   params?: RollupQueryParams,
 ): QueryEnvelope<RollupQueryData> {
   const nowDate = params?.now ?? new Date();
+  const reader = createCachedFitnessReader(db);
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
   const period: RollupPeriod = params?.period === 'monthly' ? 'monthly' : 'weekly';
@@ -265,6 +235,7 @@ export function queryRollup(
     unitSystem,
     nowMs: nowDate.getTime(),
   });
+  const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
   const accMap = new Map<string, MutableRollupAccumulator>();
   const ensureBucket = (dateStr: string): MutableRollupAccumulator => {
@@ -300,29 +271,15 @@ export function queryRollup(
     return created;
   };
 
-  const bounds = getWindowSqlBounds(window);
-
-  const workoutConds: SQL[] = [lt(workouts.startedAt, bounds.upperBoundExclusive)];
-  if (!includeDuplicates) workoutConds.push(eq(workouts.isDuplicate, false));
-  if (bounds.lowerBound !== null) workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
-  for (const w of db.select().from(workouts).where(and(...workoutConds)).all()) {
-    if (!inIsoWindow(w.startedAt, window)) continue;
-    const date = toUtcDateFromTimestamp(w.startedAt);
-    if (!date) continue;
-    const b = ensureBucket(date);
+  for (const w of reader.readWorkouts(readWindow, { includeDuplicates })) {
+    const b = ensureBucket(w.date);
     b.workoutsCount += 1;
     if (Number.isFinite(w.durationSec)) b.workoutDurationSec += w.durationSec;
     if (Number.isFinite(w.totalVolumeKg)) b.workoutVolumeKg += w.totalVolumeKg;
   }
 
-  const activityConds: SQL[] = [lt(activities.startedAt, bounds.upperBoundExclusive)];
-  if (!includeDuplicates) activityConds.push(eq(activities.isDuplicate, false));
-  if (bounds.lowerBound !== null) activityConds.push(gte(activities.startedAt, bounds.lowerBound));
-  for (const a of db.select().from(activities).where(and(...activityConds)).all()) {
-    if (!inIsoWindow(a.startedAt, window)) continue;
-    const date = toUtcDateFromTimestamp(a.startedAt);
-    if (!date) continue;
-    const b = ensureBucket(date);
+  for (const a of reader.readActivities(readWindow, { includeDuplicates })) {
+    const b = ensureBucket(a.date);
     b.activitiesCount += 1;
     if (Number.isFinite(a.durationSec)) b.activityDurationSec += a.durationSec;
     if (a.distanceM !== null && Number.isFinite(a.distanceM)) b.activityDistanceM += a.distanceM;
@@ -331,10 +288,7 @@ export function queryRollup(
     }
   }
 
-  const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, window.to.slice(0, 10))];
-  if (window.from !== null) dailyConds.push(gte(dailyHealthMetrics.date, window.from.slice(0, 10)));
-  for (const d of db.select().from(dailyHealthMetrics).where(and(...dailyConds)).all()) {
-    if (!inDateWindow(d.date, window)) continue;
+  for (const d of reader.readDailyMetrics(readWindow).inWindow) {
     const b = ensureBucket(d.date);
     if (d.steps !== null && Number.isFinite(d.steps)) b.steps.push(d.steps);
     if (d.activeZoneMinutes !== null && Number.isFinite(d.activeZoneMinutes)) {
@@ -347,32 +301,22 @@ export function queryRollup(
     if (d.caloriesKcal !== null && Number.isFinite(d.caloriesKcal)) b.calories.push(d.caloriesKcal);
   }
 
-  const sleepConds: SQL[] = [lt(sleepSessions.endedAt, bounds.upperBoundExclusive)];
-  if (bounds.lowerBound !== null) sleepConds.push(gte(sleepSessions.endedAt, bounds.lowerBound));
-  for (const s of db.select().from(sleepSessions).where(and(...sleepConds)).all()) {
-    if (!inIsoWindow(s.endedAt, window)) continue;
-    const date = toUtcDateFromTimestamp(s.endedAt);
-    if (!date) continue;
-    const b = ensureBucket(date);
+  for (const s of reader.readSleepSessions(readWindow).primarySessions) {
+    const b = ensureBucket(s.date);
     if (Number.isFinite(s.durationSec)) b.sleepSecs.push(s.durationSec);
   }
 
-  const bodyConds: SQL[] = [lt(bodyMeasurements.measuredAt, bounds.upperBoundExclusive)];
-  if (bounds.lowerBound !== null) bodyConds.push(gte(bodyMeasurements.measuredAt, bounds.lowerBound));
-  for (const m of db.select().from(bodyMeasurements).where(and(...bodyConds)).all()) {
-    if (!inIsoWindow(m.measuredAt, window) || m.weightKg === null || !Number.isFinite(m.weightKg)) {
+  for (const m of reader.readBodyMeasurements(readWindow).inWindow) {
+    if (m.weightKg === null || !Number.isFinite(m.weightKg)) {
       continue;
     }
     const measuredAtMs = parseTimestampMs(m.measuredAt);
     if (measuredAtMs === null) continue;
-    const date = toUtcDateFromTimestamp(m.measuredAt);
-    if (!date) continue;
-    const b = ensureBucket(date);
+    const b = ensureBucket(m.date);
     const isNewer =
       b.latestWeightAtMs === null ||
       measuredAtMs > b.latestWeightAtMs ||
-      (measuredAtMs === b.latestWeightAtMs &&
-        compareUtf16(m.id, b.latestWeightId ?? '') > 0);
+      (measuredAtMs === b.latestWeightAtMs && compareUtf16(m.id, b.latestWeightId ?? '') > 0);
     if (isNewer) {
       b.latestWeightAtMs = measuredAtMs;
       b.latestWeightId = m.id;

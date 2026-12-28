@@ -1,4 +1,3 @@
-import { and, eq, gte, inArray, lt, type SQL } from 'drizzle-orm';
 import { formatPersonalRecordValue, formatVolume, formatWeight } from '@wb2/core/format';
 import type {
   ExerciseProgressQueryData,
@@ -6,21 +5,17 @@ import type {
   QueryEnvelope,
   QueryPersonalRecordItem,
 } from '@wb2/core/types';
-import { DUAL_SQL_IN_CHUNK_SIZE, queryInChunks, queryInDualChunks } from '../db/chunks.js';
 import type { Wb2Database } from '../db/client.js';
-import { personalRecords, workouts, workoutSets } from '../db/schema.js';
-import { computeSetVolumeKg } from '../domain/muscle-load.js';
 import {
-  compareTimestampsAsc,
-  inIsoWindow,
-  resolveQueryWindow,
-  toUtcDateFromTimestamp,
-} from '../domain/window.js';
+  createCachedFitnessReader,
+  type FitnessReadWindow,
+} from '../db/fitness-reader/index.js';
+import { computeSetVolumeKg } from '../domain/muscle-load.js';
+import { compareTimestampsAsc, resolveQueryWindow } from '../domain/window.js';
 import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
 import {
   clampLimit,
   compareUtf16,
-  getWindowSqlBounds,
   maxFinite,
   roundTo,
   type BaseQueryParams,
@@ -54,6 +49,7 @@ export function queryExerciseProgress(
   params?: ExerciseProgressQueryParams,
 ): QueryEnvelope<ExerciseProgressQueryData> {
   const nowDate = params?.now ?? new Date();
+  const reader = createCachedFitnessReader(db);
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
   const includeDuplicates = params?.includeDuplicates ?? false;
@@ -64,18 +60,9 @@ export function queryExerciseProgress(
     unitSystem,
     nowMs: nowDate.getTime(),
   });
+  const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
-  const distinctRows = db
-    .selectDistinct({ exerciseName: workoutSets.exerciseName })
-    .from(workoutSets)
-    .all();
-  const distinctNames = new Set<string>();
-  for (const row of distinctRows) {
-    if (row.exerciseName.trim()) {
-      distinctNames.add(row.exerciseName);
-    }
-  }
-  const availableExercises = [...distinctNames].sort(compareUtf16);
+  const availableExercises = reader.readDistinctExerciseNames();
 
   const normalizedQuery = exerciseQuery.toLowerCase();
   let matchedExercises: string[] = [];
@@ -89,19 +76,8 @@ export function queryExerciseProgress(
         : availableExercises.filter((name) => name.toLowerCase().includes(normalizedQuery));
   }
 
-  const bounds = getWindowSqlBounds(window);
-  const workoutConds: SQL[] = [lt(workouts.startedAt, bounds.upperBoundExclusive)];
-  if (!includeDuplicates) workoutConds.push(eq(workouts.isDuplicate, false));
-  if (bounds.lowerBound !== null) workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
-
   const workoutsById = new Map(
-    db
-      .select()
-      .from(workouts)
-      .where(and(...workoutConds))
-      .all()
-      .filter((w) => inIsoWindow(w.startedAt, window))
-      .map((w) => [w.id, w]),
+    reader.readWorkouts(readWindow, { includeDuplicates }).map((w) => [w.id, w]),
   );
 
   interface SessionAcc {
@@ -118,33 +94,16 @@ export function queryExerciseProgress(
   const sessionMap = new Map<string, SessionAcc>();
 
   if (matchedExercises.length > 0 && workoutsById.size > 0) {
-    const matchingSets = queryInDualChunks(
-      matchedExercises,
-      [...workoutsById.keys()],
-      (exerciseChunk, workoutChunk) =>
-        db
-          .select()
-          .from(workoutSets)
-          .where(
-            and(
-              inArray(workoutSets.exerciseName, exerciseChunk),
-              inArray(workoutSets.workoutId, workoutChunk),
-            ),
-          )
-          .all(),
-      DUAL_SQL_IN_CHUNK_SIZE,
-    );
+    const matchingSets = reader.readMatchingWorkoutSets(matchedExercises, [...workoutsById.keys()]);
 
     for (const s of matchingSets) {
       const workout = workoutsById.get(s.workoutId);
       if (!workout) continue;
-      const date = toUtcDateFromTimestamp(workout.startedAt);
-      if (!date) continue;
       const key = `${workout.id}::${s.exerciseName}`;
       const acc = sessionMap.get(key) ?? {
         workoutId: workout.id,
         startedAt: workout.startedAt,
-        date,
+        date: workout.date,
         exerciseName: s.exerciseName,
         setsCount: 0,
         totalReps: 0,
@@ -217,42 +176,30 @@ export function queryExerciseProgress(
   const bestEstimated1RmKg = bestEstRaw !== null ? roundTo(bestEstRaw, 2) : null;
 
   const totalVolumeKg = roundTo(
-    fullSessions.reduce((sum, s) => sum + (Number.isFinite(s.totalVolumeKg) ? s.totalVolumeKg : 0), 0),
+    fullSessions.reduce(
+      (sum, s) => sum + (Number.isFinite(s.totalVolumeKg) ? s.totalVolumeKg : 0),
+      0,
+    ),
     2,
   );
   const slicedSessions = fullSessions.slice(-limit);
 
-  const prRows =
-    matchedExercises.length > 0
-      ? queryInChunks(matchedExercises, (exerciseChunk) => {
-          const prConds: SQL[] = [
-            inArray(personalRecords.exerciseName, exerciseChunk),
-            lt(personalRecords.achievedAt, bounds.upperBoundExclusive),
-          ];
-          if (bounds.lowerBound !== null) {
-            prConds.push(gte(personalRecords.achievedAt, bounds.lowerBound));
-          }
-          return db
-            .select()
-            .from(personalRecords)
-            .where(and(...prConds))
-            .all();
-        })
-          .filter((pr) => inIsoWindow(pr.achievedAt, window))
-          .sort((a, b) => compareTimestampsAsc(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id))
-          .slice(0, limit)
-      : [];
-
-  const prItems: QueryPersonalRecordItem[] = prRows.map((pr) => ({
-    id: pr.id,
-    exerciseName: pr.exerciseName,
-    metricType: pr.metricType,
-    value: pr.value,
-    unit: pr.unit,
-    formattedValue: formatPersonalRecordValue(pr.value, pr.unit, unitSystem),
-    achievedAt: pr.achievedAt,
-    workoutId: pr.workoutId,
-  }));
+  const prItems: QueryPersonalRecordItem[] = reader
+    .readPersonalRecords(readWindow, {
+      exerciseNames: matchedExercises,
+      order: 'desc',
+    })
+    .slice(0, limit)
+    .map((pr) => ({
+      id: pr.id,
+      exerciseName: pr.exerciseName,
+      metricType: pr.metricType,
+      value: pr.value,
+      unit: pr.unit,
+      formattedValue: formatPersonalRecordValue(pr.value, pr.unit, unitSystem),
+      achievedAt: pr.achievedAt,
+      workoutId: pr.workoutId,
+    }));
 
   return {
     query: 'exercise-progress',

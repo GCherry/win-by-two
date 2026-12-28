@@ -1,4 +1,3 @@
-import { and, asc, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import {
   formatDuration,
   formatPersonalRecordValue,
@@ -11,33 +10,20 @@ import type {
   QueryPersonalRecordItem,
   QueryTopExercise,
   QueryWorkoutSummary,
+  RecentTrainingQueryData,
   StrengthScoreSnapshot,
 } from '@wb2/core/types';
-import type { RecentTrainingQueryData } from '@wb2/core/types';
-import { queryInChunks } from '../db/chunks.js';
 import type { Wb2Database } from '../db/client.js';
 import {
-  muscleBalanceSnapshots,
-  personalRecords,
-  strengthScoreSnapshots,
-  workouts,
-  workoutSets,
-} from '../db/schema.js';
-import {
-  computeMuscleLoad,
-  computeSetVolumeKg,
-  VALID_MUSCLE_WINDOW_KEYS,
-} from '../domain/muscle-load.js';
-import {
-  compareTimestampsAsc,
-  inIsoWindow,
-  resolveQueryWindow,
-} from '../domain/window.js';
+  createCachedFitnessReader,
+  type FitnessReadWindow,
+} from '../db/fitness-reader/index.js';
+import { computeMuscleLoad, computeSetVolumeKg } from '../domain/muscle-load.js';
+import { resolveQueryWindow } from '../domain/window.js';
 import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
 import {
   clampLimit,
   compareUtf16,
-  getWindowSqlBounds,
   parseNumberRecord,
   parseStringArray,
   roundTo,
@@ -50,6 +36,7 @@ export function queryRecentTraining(
   params?: RecentTrainingQueryParams,
 ): QueryEnvelope<RecentTrainingQueryData> {
   const nowDate = params?.now ?? new Date();
+  const reader = createCachedFitnessReader(db);
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
   const includeDuplicates = params?.includeDuplicates ?? false;
@@ -59,29 +46,18 @@ export function queryRecentTraining(
     unitSystem,
     nowMs: nowDate.getTime(),
   });
+  const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
-  const bounds = getWindowSqlBounds(window);
-  const workoutConds: SQL[] = [lt(workouts.startedAt, bounds.upperBoundExclusive)];
-  if (bounds.lowerBound !== null) {
-    workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
-  }
-  const allWorkouts = db
-    .select()
-    .from(workouts)
-    .where(and(...workoutConds))
-    .all()
-    .filter((w) => inIsoWindow(w.startedAt, window));
-
+  const allWorkouts = reader.readWorkouts(readWindow, {
+    includeDuplicates: true,
+    order: 'desc',
+  });
   const hiddenDuplicates = allWorkouts.filter((w) => w.isDuplicate).length;
-  const visibleWorkouts = allWorkouts
-    .filter((w) => includeDuplicates || !w.isDuplicate)
-    .sort((a, b) => compareTimestampsAsc(b.startedAt, a.startedAt) || compareUtf16(a.id, b.id));
+  const visibleWorkouts = includeDuplicates
+    ? allWorkouts
+    : allWorkouts.filter((w) => !w.isDuplicate);
 
-  const visibleWorkoutIds = visibleWorkouts.map((w) => w.id);
-  const sets = queryInChunks(visibleWorkoutIds, (chunk) =>
-    db.select().from(workoutSets).where(inArray(workoutSets.workoutId, chunk)).all(),
-  );
-
+  const sets = reader.readWorkoutSetsByWorkoutIds(visibleWorkouts.map((w) => w.id));
   const setsByWorkout = new Map<string, typeof sets>();
   const exerciseAgg = new Map<
     string,
@@ -162,29 +138,19 @@ export function queryRecentTraining(
     )
     .slice(0, 10);
 
-  const prConds: SQL[] = [lt(personalRecords.achievedAt, bounds.upperBoundExclusive)];
-  if (bounds.lowerBound !== null) {
-    prConds.push(gte(personalRecords.achievedAt, bounds.lowerBound));
-  }
-  const prRows = db
-    .select()
-    .from(personalRecords)
-    .where(and(...prConds))
-    .all()
-    .filter((pr) => inIsoWindow(pr.achievedAt, window))
-    .sort((a, b) => compareTimestampsAsc(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id))
-    .slice(0, limit);
-
-  const prItems: QueryPersonalRecordItem[] = prRows.map((pr) => ({
-    id: pr.id,
-    exerciseName: pr.exerciseName,
-    metricType: pr.metricType,
-    value: pr.value,
-    unit: pr.unit,
-    formattedValue: formatPersonalRecordValue(pr.value, pr.unit, unitSystem),
-    achievedAt: pr.achievedAt,
-    workoutId: pr.workoutId,
-  }));
+  const prItems: QueryPersonalRecordItem[] = reader
+    .readPersonalRecords(readWindow, { order: 'desc' })
+    .slice(0, limit)
+    .map((pr) => ({
+      id: pr.id,
+      exerciseName: pr.exerciseName,
+      metricType: pr.metricType,
+      value: pr.value,
+      unit: pr.unit,
+      formattedValue: formatPersonalRecordValue(pr.value, pr.unit, unitSystem),
+      achievedAt: pr.achievedAt,
+      workoutId: pr.workoutId,
+    }));
 
   return {
     query: 'recent-training',
@@ -217,6 +183,7 @@ export function queryMuscleBalance(
   params?: MuscleBalanceQueryParams,
 ): QueryEnvelope<MuscleBalanceQueryData> {
   const nowDate = params?.now ?? new Date();
+  const reader = createCachedFitnessReader(db);
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
   const requestedRange = params?.range ?? settings.timeRange;
@@ -225,44 +192,13 @@ export function queryMuscleBalance(
     unitSystem,
     nowMs: nowDate.getTime(),
   });
+  const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
-  const bounds = getWindowSqlBounds(window);
-  const workoutConds: SQL[] = [
-    eq(workouts.isDuplicate, false),
-    lt(workouts.startedAt, bounds.upperBoundExclusive),
-  ];
-  if (bounds.lowerBound !== null) {
-    workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
-  }
-  const workoutsInWindow = db
-    .select()
-    .from(workouts)
-    .where(and(...workoutConds))
-    .all()
-    .filter((w) => inIsoWindow(w.startedAt, window));
-
-  const workoutIds = workoutsInWindow.map((w) => w.id);
-  const setCountsByWorkoutId = new Map<string, number>();
-  const countRows = queryInChunks(workoutIds, (chunk) =>
-    db
-      .select({
-        workoutId: workoutSets.workoutId,
-        count: sql<number>`count(*)`,
-      })
-      .from(workoutSets)
-      .where(inArray(workoutSets.workoutId, chunk))
-      .groupBy(workoutSets.workoutId)
-      .all(),
+  const workoutsInWindow = reader.readWorkouts(readWindow, { includeDuplicates: false });
+  const setCountsByWorkoutId = reader.readWorkoutSetCountsByWorkoutIds(
+    workoutsInWindow.map((w) => w.id),
   );
-  for (const row of countRows) {
-    setCountsByWorkoutId.set(row.workoutId, (setCountsByWorkoutId.get(row.workoutId) ?? 0) + Number(row.count));
-  }
-
-  const snapshotRows = db
-    .select()
-    .from(muscleBalanceSnapshots)
-    .where(inArray(muscleBalanceSnapshots.windowKey, [...VALID_MUSCLE_WINDOW_KEYS]))
-    .all();
+  const snapshotRows = reader.readMuscleBalanceSnapshots();
   const computed = computeMuscleLoad({
     range: window.range,
     workoutsInWindow,
@@ -271,13 +207,7 @@ export function queryMuscleBalance(
     explicitWindowKey: params?.windowKey,
   });
 
-  const latestStrengthRow = db
-    .select()
-    .from(strengthScoreSnapshots)
-    .orderBy(desc(strengthScoreSnapshots.capturedAt), asc(strengthScoreSnapshots.id))
-    .limit(1)
-    .get();
-
+  const latestStrengthRow = reader.readLatestStrengthScoreSnapshot();
   const strengthScore: StrengthScoreSnapshot | null = latestStrengthRow
     ? {
         id: latestStrengthRow.id,
