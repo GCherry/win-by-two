@@ -6,17 +6,10 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import {
-  bodyMeasurements,
-  dailyHealthMetrics,
-  personalRecords,
-  sleepSessions,
-} from '../db/schema.js';
-import { isPreferredSleepSession } from '../domain/sleep.js';
-import {
-  compareTimestampsAsc,
-  resolveUtcDateWindow,
-  toUtcDateFromTimestamp,
-} from '../domain/window.js';
+  createCachedFitnessReader,
+  type FitnessReadWindow,
+} from '../db/fitness-reader/index.js';
+import { resolveUtcDateWindow } from '../domain/window.js';
 import { compareUtf16 } from '../shared/sort.js';
 import {
   DEFAULT_PR_LIMIT,
@@ -97,26 +90,22 @@ export function queryPersonalRecords(
   params: ValidatedPersonalRecordsParams & { now?: Date },
 ): PersonalRecordsResponse {
   const nowDate = params.now ?? new Date();
-  const allPrs = db.select().from(personalRecords).all();
-
-  let earliestDate: string | undefined;
-  for (const pr of allPrs) {
-    const datePrefix = toUtcDateFromTimestamp(pr.achievedAt);
-    if (datePrefix && (!earliestDate || datePrefix < earliestDate)) {
-      earliestDate = datePrefix;
-    }
-  }
-
+  const reader = createCachedFitnessReader(db);
+  const earliestDate =
+    params.range === 'All'
+      ? reader.findEarliestCachedDate({ tables: ['personalRecords'] })
+      : undefined;
   const { windowStartDate, windowEndDate } = resolveUtcDateWindow(
     params.range,
     nowDate,
     earliestDate,
   );
-
-  const inRange = allPrs.filter((pr) => {
-    const datePrefix = toUtcDateFromTimestamp(pr.achievedAt);
-    return datePrefix !== null && datePrefix >= windowStartDate && datePrefix <= windowEndDate;
-  });
+  const prWindow: FitnessReadWindow = {
+    kind: 'utc-dates',
+    startDate: windowStartDate,
+    endDate: windowEndDate,
+  };
+  const inRange = reader.readPersonalRecords(prWindow, { order: 'desc' });
 
   // Collect distinct exercises across the active range BEFORE applying the exercise filter
   const exerciseMap = new Map<string, string>();
@@ -133,11 +122,9 @@ export function queryPersonalRecords(
   );
 
   const exerciseFilterLower = params.exercise?.toLowerCase();
-  const matched = (
-    exerciseFilterLower
-      ? inRange.filter((pr) => pr.exerciseName.trim().toLowerCase() === exerciseFilterLower)
-      : inRange
-  ).sort((a, b) => compareTimestampsAsc(b.achievedAt, a.achievedAt) || compareUtf16(a.id, b.id));
+  const matched = exerciseFilterLower
+    ? inRange.filter((pr) => pr.exerciseName.trim().toLowerCase() === exerciseFilterLower)
+    : inRange;
 
   return {
     range: params.range,
@@ -180,33 +167,27 @@ export function queryBiometrics(
   params: ValidatedBiometricsParams & { now?: Date },
 ): BiometricsResponse {
   const nowDate = params.now ?? new Date();
-  const dailyRows = db.select().from(dailyHealthMetrics).all();
-  const sleepRows = db.select().from(sleepSessions).all();
-  const bodyRows = db.select().from(bodyMeasurements).all();
-
-  let earliestDate: string | undefined;
-  const trackEarliest = (candidate: string | null) => {
-    if (candidate && (!earliestDate || candidate < earliestDate)) {
-      earliestDate = candidate;
-    }
-  };
-  for (const row of dailyRows) {
-    trackEarliest(parseDatePrefix(row.date));
-  }
-  for (const row of sleepRows) {
-    trackEarliest(toUtcDateFromTimestamp(row.endedAt));
-  }
-  for (const row of bodyRows) {
-    trackEarliest(toUtcDateFromTimestamp(row.measuredAt));
-  }
-
+  const reader = createCachedFitnessReader(db);
+  const earliestDate =
+    params.range === 'All'
+      ? reader.findEarliestCachedDate({
+          tables: ['dailyHealthMetrics', 'sleepSessions', 'bodyMeasurements'],
+        })
+      : undefined;
   const { windowStartDate, windowEndDate } = resolveUtcDateWindow(
     params.range,
     nowDate,
     earliestDate,
   );
-  const inWindow = (date: string | null): date is string =>
-    date !== null && date >= windowStartDate && date <= windowEndDate;
+  const bioWindow: FitnessReadWindow = {
+    kind: 'utc-dates',
+    startDate: windowStartDate,
+    endDate: windowEndDate,
+  };
+
+  const dailyRows = reader.readDailyMetrics(bioWindow).inWindow;
+  const sleepSlice = reader.readSleepSessions(bioWindow);
+  const bodyRows = reader.readBodyMeasurements(bioWindow).inWindow;
 
   const byDate = new Map<string, BiometricDayRow>();
   const getOrCreateDay = (date: string): BiometricDayRow => {
@@ -220,7 +201,7 @@ export function queryBiometrics(
 
   for (const row of dailyRows) {
     const date = parseDatePrefix(row.date);
-    if (!inWindow(date)) continue;
+    if (!date) continue;
     const day = getOrCreateDay(date);
     day.hrvMs = row.hrvMs;
     day.restingHeartRateBpm = row.restingHeartRateBpm;
@@ -229,16 +210,7 @@ export function queryBiometrics(
     day.caloriesKcal = row.caloriesKcal;
   }
 
-  // Pick longest sleep session per endedAt UTC date via canonical tie-breaking
-  const bestSleepByDate = new Map<string, typeof sleepSessions.$inferSelect>();
-  for (const session of sleepRows) {
-    const date = toUtcDateFromTimestamp(session.endedAt);
-    if (!inWindow(date)) continue;
-    if (isPreferredSleepSession(session, bestSleepByDate.get(date))) {
-      bestSleepByDate.set(date, session);
-    }
-  }
-  for (const [date, session] of bestSleepByDate.entries()) {
+  for (const [date, session] of sleepSlice.primaryByDate.entries()) {
     const day = getOrCreateDay(date);
     day.sleepDurationSec = session.durationSec;
     day.sleepEfficiencyPct = session.efficiency;
@@ -248,20 +220,9 @@ export function queryBiometrics(
     day.sleepAwakeSec = session.awakeSec;
   }
 
-  // Sort body measurements oldest-first so newest non-null weightKg / bodyFatPct wins per day
-  const sortedBody = bodyRows
-    .map((row) => ({ row, date: toUtcDateFromTimestamp(row.measuredAt) }))
-    .filter((entry): entry is { row: typeof bodyMeasurements.$inferSelect; date: string } =>
-      inWindow(entry.date),
-    )
-    .sort(
-      (a, b) =>
-        compareTimestampsAsc(a.row.measuredAt, b.row.measuredAt) ||
-        compareUtf16(a.row.id, b.row.id),
-    );
-
-  for (const { row, date } of sortedBody) {
-    const day = getOrCreateDay(date);
+  // bodyRows are already sorted oldest-first so newest non-null weightKg / bodyFatPct wins per day
+  for (const row of bodyRows) {
+    const day = getOrCreateDay(row.date);
     if (row.weightKg !== null) {
       day.weightKg = row.weightKg;
     }

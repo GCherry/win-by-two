@@ -1,4 +1,3 @@
-import { and, gte, lt, lte, type SQL } from 'drizzle-orm';
 import { BASELINE_LOOKBACK_DAYS } from '@wb2/core/domain';
 import {
   formatDistance,
@@ -8,37 +7,32 @@ import {
 } from '@wb2/core/format';
 import type {
   ActivityBalanceQueryData,
+  BiometricBaselineRange,
   QueryEnvelope,
   RecoveryDailyEntry,
   RecoveryMetricRange,
   RecoveryQueryData,
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
-import { dailyHealthMetrics, sleepSessions } from '../db/schema.js';
+import {
+  createCachedFitnessReader,
+  type FitnessReadWindow,
+} from '../db/fitness-reader/index.js';
 import { evaluateDedupSnapshot } from '../dedup/engine.js';
-import { computeBiometricBaseline, type ExplicitPersonalRange } from '../domain/biometric-baseline.js';
-import { isPreferredSleepSession } from '../domain/sleep.js';
 import {
   BASELINE_LOOKBACK_MAX_DAYS,
   BASELINE_LOOKBACK_MIN_DAYS,
   clampLookbackDays,
-  compareTimestampsAsc,
-  inDateWindow,
-  inIsoWindow,
   normalizePositiveTarget,
   parseTimestampMs,
   resolveQueryWindow,
-  resolveTrailingUtcDateWindow,
-  toUtcDateFromTimestamp,
 } from '../domain/window.js';
-import { extractGooglePersonalRange } from '../google/parsers.js';
 import { buildUnifiedFeedItems, compareRecordsNewestFirst } from '../workouts/feed.js';
 import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
 import {
   averageOrNull,
   clampLimit,
   compareUtf16,
-  getWindowSqlBounds,
   maxFinite,
   minFinite,
   roundTo,
@@ -48,29 +42,17 @@ import {
 
 function buildBaselineMetric(
   windowValues: readonly number[],
-  baselineValues: readonly number[],
   latestValue: number | null,
-  explicitRange: ExplicitPersonalRange | null,
-  baselineDays: number,
+  baseline: BiometricBaselineRange,
 ): RecoveryMetricRange {
   const avg = averageOrNull(windowValues, 1);
   const rawMin = minFinite(windowValues);
   const rawMax = maxFinite(windowValues);
-  const min = rawMin !== null ? roundTo(rawMin, 1) : null;
-  const max = rawMax !== null ? roundTo(rawMax, 1) : null;
-
-  const baseline = computeBiometricBaseline({
-    latestValue,
-    explicitRange,
-    trailingSamples: baselineValues,
-    lookbackDays: baselineDays,
-  });
-
   return {
     latest: latestValue !== null ? roundTo(latestValue, 1) : null,
     avg,
-    min,
-    max,
+    min: rawMin !== null ? roundTo(rawMin, 1) : null,
+    max: rawMax !== null ? roundTo(rawMax, 1) : null,
     baseline,
   };
 }
@@ -80,6 +62,7 @@ export function queryRecovery(
   params?: RecoveryQueryParams,
 ): QueryEnvelope<RecoveryQueryData> {
   const nowDate = params?.now ?? new Date();
+  const reader = createCachedFitnessReader(db);
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
   const baselineDays = clampLookbackDays(
@@ -94,73 +77,24 @@ export function queryRecovery(
     unitSystem,
     nowMs: nowDate.getTime(),
   });
+  const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
-  const toDate = window.to.slice(0, 10);
-  const baselineSpan = resolveTrailingUtcDateWindow(toDate, baselineDays);
-  const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, toDate)];
-  if (window.from !== null) {
-    const windowFromDate = window.from.slice(0, 10);
-    const earliestNeeded =
-      windowFromDate < baselineSpan.startDate ? windowFromDate : baselineSpan.startDate;
-    dailyConds.push(gte(dailyHealthMetrics.date, earliestNeeded));
-  }
-
-  const allDaily = db
-    .select()
-    .from(dailyHealthMetrics)
-    .where(and(...dailyConds))
-    .all()
-    .sort((a, b) => compareUtf16(a.date, b.date));
-
-  const windowDaily = allDaily.filter((d) => inDateWindow(d.date, window));
-  const baselineDaily = allDaily.filter(
-    (d) => d.date >= baselineSpan.startDate && d.date <= baselineSpan.endDate,
-  );
-
-  const windowHrvRows = windowDaily.filter(
-    (d) => d.hrvMs !== null && Number.isFinite(d.hrvMs),
-  );
-  const windowHrv = windowHrvRows.map((d) => d.hrvMs!);
-  const baselineHrv = baselineDaily
+  const dailySlice = reader.readDailyMetrics(readWindow, { baselineDays });
+  const windowDaily = dailySlice.inWindow;
+  const windowHrv = windowDaily
     .map((d) => d.hrvMs)
     .filter((v): v is number => v !== null && Number.isFinite(v));
-  const latestHrvRow =
-    windowHrvRows.length > 0
-      ? { value: windowHrvRows[windowHrvRows.length - 1]!.hrvMs!, rawJson: windowHrvRows[windowHrvRows.length - 1]!.rawJson }
-      : null;
-
-  const windowRhrRows = windowDaily.filter(
-    (d) => d.restingHeartRateBpm !== null && Number.isFinite(d.restingHeartRateBpm),
-  );
-  const windowRhr = windowRhrRows.map((d) => d.restingHeartRateBpm!);
-  const baselineRhr = baselineDaily
+  const windowRhr = windowDaily
     .map((d) => d.restingHeartRateBpm)
     .filter((v): v is number => v !== null && Number.isFinite(v));
-  const latestRhrRow =
-    windowRhrRows.length > 0
-      ? {
-          value: windowRhrRows[windowRhrRows.length - 1]!.restingHeartRateBpm!,
-          rawJson: windowRhrRows[windowRhrRows.length - 1]!.rawJson,
-        }
-      : null;
 
-  const sleepBounds = getWindowSqlBounds(window);
-  const sleepConds: SQL[] = [lt(sleepSessions.endedAt, sleepBounds.upperBoundExclusive)];
-  if (sleepBounds.lowerBound !== null) {
-    sleepConds.push(gte(sleepSessions.endedAt, sleepBounds.lowerBound));
-  }
-  const sleepRows = db
-    .select()
-    .from(sleepSessions)
-    .where(and(...sleepConds))
-    .all()
-    .filter((s) => inIsoWindow(s.endedAt, window))
-    .sort((a, b) => compareTimestampsAsc(a.endedAt, b.endedAt) || compareUtf16(a.id, b.id));
-
-  const sleepDurations = sleepRows
+  // Primary longest sleep session per UTC wake date (matches Dashboard, Export, Biometrics, Rollup)
+  const sleepSlice = reader.readSleepSessions(readWindow);
+  const primarySleeps = sleepSlice.primarySessions;
+  const sleepDurations = primarySleeps
     .map((s) => s.durationSec)
     .filter((v) => Number.isFinite(v));
-  const sleepEfficiencies = sleepRows
+  const sleepEfficiencies = primarySleeps
     .map((s) => s.efficiency)
     .filter((v): v is number => v !== null && Number.isFinite(v));
   const avgSleepSec =
@@ -172,24 +106,16 @@ export function queryRecovery(
   const targetDeltaSec =
     avgSleepSec !== null && targetSec !== null ? avgSleepSec - targetSec : null;
 
-  const sleepByDate = new Map<string, typeof sleepSessions.$inferSelect>();
-  for (const s of sleepRows) {
-    const date = toUtcDateFromTimestamp(s.endedAt);
-    if (!date) continue;
-    if (isPreferredSleepSession(s, sleepByDate.get(date))) {
-      sleepByDate.set(date, s);
-    }
-  }
-
   const dailyByDate = new Map(windowDaily.map((d) => [d.date, d]));
-  const allDates = new Set<string>([...dailyByDate.keys(), ...sleepByDate.keys()]);
+  const allDates = new Set<string>([...dailyByDate.keys(), ...sleepSlice.primaryByDate.keys()]);
   const daily: RecoveryDailyEntry[] = [...allDates]
     .sort((a, b) => compareUtf16(b, a))
     .slice(0, limit)
     .map((date) => {
       const m = dailyByDate.get(date);
-      const sl = sleepByDate.get(date);
-      const hrvMs = m?.hrvMs !== null && m?.hrvMs !== undefined && Number.isFinite(m.hrvMs) ? m.hrvMs : null;
+      const sl = sleepSlice.primaryByDate.get(date);
+      const hrvMs =
+        m?.hrvMs !== null && m?.hrvMs !== undefined && Number.isFinite(m.hrvMs) ? m.hrvMs : null;
       const restingHeartRateBpm =
         m?.restingHeartRateBpm !== null &&
         m?.restingHeartRateBpm !== undefined &&
@@ -226,7 +152,7 @@ export function queryRecovery(
       window,
       baselineDays,
       sleep: {
-        nightsCount: sleepRows.length,
+        nightsCount: primarySleeps.length,
         avgDurationSec: avgSleepSec,
         avgDurationLabel: avgSleepSec !== null ? formatSleepHours(avgSleepSec) : null,
         minDurationSec: minFinite(sleepDurations),
@@ -238,17 +164,13 @@ export function queryRecovery(
       },
       hrv: buildBaselineMetric(
         windowHrv,
-        baselineHrv,
-        latestHrvRow?.value ?? null,
-        extractGooglePersonalRange(latestHrvRow?.rawJson, 'daily-heart-rate-variability'),
-        baselineDays,
+        dailySlice.latestHrvRow?.hrvMs ?? null,
+        dailySlice.hrvBaseline!,
       ),
       rhr: buildBaselineMetric(
         windowRhr,
-        baselineRhr,
-        latestRhrRow?.value ?? null,
-        extractGooglePersonalRange(latestRhrRow?.rawJson, 'daily-resting-heart-rate'),
-        baselineDays,
+        dailySlice.latestRhrRow?.restingHeartRateBpm ?? null,
+        dailySlice.rhrBaseline!,
       ),
       daily,
     },
@@ -260,6 +182,7 @@ export function queryActivityBalance(
   params?: ActivityBalanceQueryParams,
 ): QueryEnvelope<ActivityBalanceQueryData> {
   const nowDate = params?.now ?? new Date();
+  const reader = createCachedFitnessReader(db);
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
   const includeDuplicates = params?.includeDuplicates ?? false;
@@ -306,7 +229,8 @@ export function queryActivityBalance(
   );
   const fitbodVolumeKg = roundTo(
     fitbodItems.reduce(
-      (sum, i) => sum + (i.totalVolumeKg !== null && Number.isFinite(i.totalVolumeKg) ? i.totalVolumeKg : 0),
+      (sum, i) =>
+        sum + (i.totalVolumeKg !== null && Number.isFinite(i.totalVolumeKg) ? i.totalVolumeKg : 0),
       0,
     ),
     2,
@@ -323,27 +247,18 @@ export function queryActivityBalance(
     1,
   );
   const googleCaloriesKcal = googleItems.reduce(
-    (sum, i) => sum + (i.caloriesKcal !== null && Number.isFinite(i.caloriesKcal) ? i.caloriesKcal : 0),
+    (sum, i) =>
+      sum + (i.caloriesKcal !== null && Number.isFinite(i.caloriesKcal) ? i.caloriesKcal : 0),
     0,
   );
 
-  const dailyConds: SQL[] = [lte(dailyHealthMetrics.date, window.to.slice(0, 10))];
-  if (window.from !== null) {
-    dailyConds.push(gte(dailyHealthMetrics.date, window.from.slice(0, 10)));
-  }
-  const dailyRows = db
-    .select()
-    .from(dailyHealthMetrics)
-    .where(and(...dailyConds))
-    .all()
-    .filter((d) => inDateWindow(d.date, window));
+  const dailyRows = reader.readDailyMetrics({ kind: 'iso-window', window }).inWindow;
 
   const stepValues = dailyRows
     .map((d) => d.steps)
     .filter((v): v is number => v !== null && Number.isFinite(v));
   const totalSteps = stepValues.reduce((sum, v) => sum + v, 0);
-  const avgDailySteps =
-    stepValues.length > 0 ? Math.round(totalSteps / stepValues.length) : null;
+  const avgDailySteps = stepValues.length > 0 ? Math.round(totalSteps / stepValues.length) : null;
 
   const azmValues = dailyRows
     .map((d) => d.activeZoneMinutes)

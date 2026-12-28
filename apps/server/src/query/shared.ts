@@ -2,8 +2,9 @@ import type { DataSourceId, QueryName, RollupPeriod, TimeRange, UnitSystem } fro
 import type { MuscleWindowKey } from '../domain/muscle-load.js';
 import { getSqlPaddedIsoWindowBounds } from '../domain/window.js';
 import { compareUtf16 } from '../shared/sort.js';
+import { parseStringArray } from '../shared/stats.js';
 
-export { compareUtf16 };
+export { compareUtf16, parseStringArray };
 
 export interface QueryCatalogEntry {
   name: QueryName;
@@ -96,18 +97,6 @@ export type CacheStatusQueryParams = Pick<BaseQueryParams, 'units' | 'now'>;
 export function roundTo(value: number, decimals = 1): number {
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
-}
-
-export function parseStringArray(json: string): string[] {
-  try {
-    const parsed = JSON.parse(json);
-    if (Array.isArray(parsed)) {
-      return parsed.filter((x): x is string => typeof x === 'string');
-    }
-  } catch {
-    // ignore malformed JSON
-  }
-  return [];
 }
 
 export function parseNumberRecord(json: string): Record<string, number> {

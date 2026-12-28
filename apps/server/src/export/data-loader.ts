@@ -1,44 +1,25 @@
-import { and, eq, gte, inArray, lt, lte, ne, type SQL } from 'drizzle-orm';
 import {
   BASELINE_LOOKBACK_DAYS,
   buildExportFilename,
   buildExportWorkbookTitle,
 } from '@wb2/core/domain';
-import { queryInChunks } from '../db/chunks.js';
 import type { Wb2Database } from '../db/client.js';
 import {
-  activities,
-  bodyMeasurements,
-  dailyHealthMetrics,
-  muscleBalanceSnapshots,
-  personalRecords,
-  sleepSessions,
-  strengthScoreSnapshots,
-  workouts,
-  workoutSets,
-} from '../db/schema.js';
+  createCachedFitnessReader,
+  type FitnessReadWindow,
+  type WorkoutSetRow,
+} from '../db/fitness-reader/index.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
-import { findEarliestCachedDate, meanOf } from '../dashboard/builders.js';
-import { computeBiometricBaseline } from '../domain/biometric-baseline.js';
-import {
-  computeMuscleLoad,
-  computeSetVolumeKg,
-  VALID_MUSCLE_WINDOW_KEYS,
-} from '../domain/muscle-load.js';
-import { isPreferredSleepSession } from '../domain/sleep.js';
+import { computeMuscleLoad, computeSetVolumeKg } from '../domain/muscle-load.js';
 import {
   addDaysToUtcDateStr,
-  compareTimestampsAsc,
   diffDaysInclusive,
-  getSqlPaddedIsoWindowBounds,
-  resolveTrailingUtcDateWindow,
   resolveUtcDateWindow,
-  toUtcDateFromTimestamp,
   toUtcDateStr,
 } from '../domain/window.js';
 import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
-import { extractGooglePersonalRange } from '../google/parsers.js';
 import { compareUtf16 } from '../shared/sort.js';
+import { meanOf, parseStringArray } from '../shared/stats.js';
 import type {
   ExportActivityRow,
   ExportDailyRollupRow,
@@ -60,27 +41,13 @@ export type {
 
 const CONTINUOUS_DAILY_ROLLUP_MAX_DAYS = 400;
 
-function parseMuscleGroupsJson(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) {
-      return parsed
-        .filter((item): item is string => typeof item === 'string')
-        .map((item) => item.trim())
-        .filter(Boolean);
-    }
-  } catch {
-    // Ignore malformed JSON array in cached workout metadata.
-  }
-  return [];
-}
-
 export function loadExportData(
   db: Wb2Database,
   request: ValidatedExportRequest,
   options: { now: Date; googleOAuthConfigured?: boolean },
 ): LoadedExportData {
   const nowDate = options.now;
+  const reader = createCachedFitnessReader(db);
   const exportedDate = toUtcDateStr(nowDate);
   const exportedAt = nowDate.toISOString();
 
@@ -94,42 +61,22 @@ export function loadExportData(
       : resolveUtcDateWindow(
           request.range,
           nowDate,
-          request.range === 'All' ? findEarliestCachedDate(db) : undefined,
+          request.range === 'All' ? reader.findEarliestCachedDate() : undefined,
         );
   const { windowStartDate, windowEndDate, windowDays } = resolvedWindow;
 
-  const isUnboundedStart = request.dateMode === 'preset' && request.range === 'All';
-  const bounds = getSqlPaddedIsoWindowBounds(
-    isUnboundedStart ? null : windowStartDate,
-    windowEndDate,
-  );
+  const exportWindow: FitnessReadWindow = {
+    kind: 'utc-dates',
+    startDate: windowStartDate,
+    endDate: windowEndDate,
+    unboundedSqlStart: request.dateMode === 'preset' && request.range === 'All',
+  };
 
   // Deduplicated Fitbod Workouts (honoring persisted Deduplication Overrides)
-  const workoutConds: SQL[] = [
-    eq(workouts.isDuplicate, false),
-    lt(workouts.startedAt, bounds.upperBoundExclusive),
-  ];
-  if (bounds.lowerBound !== null) {
-    workoutConds.push(gte(workouts.startedAt, bounds.lowerBound));
-  }
-  const workoutDbRows = db
-    .select()
-    .from(workouts)
-    .where(and(...workoutConds))
-    .all()
-    .map((row) => ({ row, date: toUtcDateFromTimestamp(row.startedAt) }))
-    .filter(
-      (entry): entry is { row: typeof workouts.$inferSelect; date: string } =>
-        entry.date !== null && entry.date >= windowStartDate && entry.date <= windowEndDate,
-    )
-    .sort((a, b) => compareTimestampsAsc(a.row.startedAt, b.row.startedAt) || compareUtf16(a.row.id, b.row.id));
-
-  const setDbRows = queryInChunks(
-    workoutDbRows.map((entry) => entry.row.id),
-    (chunk) => db.select().from(workoutSets).where(inArray(workoutSets.workoutId, chunk)).all(),
-  );
+  const workoutDbRows = reader.readWorkouts(exportWindow, { order: 'asc' });
+  const setDbRows = reader.readWorkoutSetsByWorkoutIds(workoutDbRows.map((row) => row.id));
   const setCountByWorkoutId = new Map<string, number>();
-  const setsByWorkoutId = new Map<string, Array<typeof workoutSets.$inferSelect>>();
+  const setsByWorkoutId = new Map<string, WorkoutSetRow[]>();
   for (const s of setDbRows) {
     setCountByWorkoutId.set(s.workoutId, (setCountByWorkoutId.get(s.workoutId) ?? 0) + 1);
     const list = setsByWorkoutId.get(s.workoutId) ?? [];
@@ -139,14 +86,12 @@ export function loadExportData(
 
   const exportWorkouts: ExportWorkoutRow[] = [];
   const exportSets: ExportWorkoutSetRow[] = [];
-  for (const { row, date } of workoutDbRows) {
-    const muscleGroups = parseMuscleGroupsJson(row.muscleGroupsJson);
-    const wSets = (setsByWorkoutId.get(row.id) ?? []).sort(
-      (a, b) => a.setOrder - b.setOrder || compareUtf16(a.id, b.id),
-    );
+  for (const row of workoutDbRows) {
+    const muscleGroups = parseStringArray(row.muscleGroupsJson, { trim: true });
+    const wSets = setsByWorkoutId.get(row.id) ?? [];
     exportWorkouts.push({
       id: row.id,
-      date,
+      date: row.date,
       startedAt: row.startedAt,
       durationSec: finiteOrNull(row.durationSec) ?? 0,
       totalVolumeKg: finiteOrNull(row.totalVolumeKg) ?? 0,
@@ -159,7 +104,7 @@ export function loadExportData(
       const weightKg = finiteOrNull(s.weightKg);
       const reps = finiteOrNull(s.reps);
       exportSets.push({
-        date,
+        date: row.date,
         workoutId: row.id,
         exerciseName: s.exerciseName,
         muscleGroup: exerciseMuscles.get(s.exerciseName.toLowerCase()) ?? null,
@@ -174,28 +119,11 @@ export function loadExportData(
   }
 
   // Deduplicated non-Fitbod Google Health Activities
-  const activityConds: SQL[] = [
-    eq(activities.isDuplicate, false),
-    ne(activities.source, 'fitbod'),
-    lt(activities.startedAt, bounds.upperBoundExclusive),
-  ];
-  if (bounds.lowerBound !== null) {
-    activityConds.push(gte(activities.startedAt, bounds.lowerBound));
-  }
-  const exportActivities: ExportActivityRow[] = db
-    .select()
-    .from(activities)
-    .where(and(...activityConds))
-    .all()
-    .map((row) => ({ row, date: toUtcDateFromTimestamp(row.startedAt) }))
-    .filter(
-      (entry): entry is { row: typeof activities.$inferSelect; date: string } =>
-        entry.date !== null && entry.date >= windowStartDate && entry.date <= windowEndDate,
-    )
-    .sort((a, b) => compareTimestampsAsc(a.row.startedAt, b.row.startedAt) || compareUtf16(a.row.id, b.row.id))
-    .map(({ row, date }) => ({
+  const exportActivities: ExportActivityRow[] = reader
+    .readActivities(exportWindow, { excludeFitbod: true, order: 'asc' })
+    .map((row) => ({
       id: row.id,
-      date,
+      date: row.date,
       startedAt: row.startedAt,
       name: row.name,
       durationSec: finiteOrNull(row.durationSec) ?? 0,
@@ -205,27 +133,11 @@ export function loadExportData(
     }));
 
   // Personal Records in window
-  const prConds: SQL[] = [lt(personalRecords.achievedAt, bounds.upperBoundExclusive)];
-  if (bounds.lowerBound !== null) {
-    prConds.push(gte(personalRecords.achievedAt, bounds.lowerBound));
-  }
-  const exportPrs: ExportPrRow[] = db
-    .select()
-    .from(personalRecords)
-    .where(and(...prConds))
-    .all()
-    .map((row) => ({ row, date: toUtcDateFromTimestamp(row.achievedAt) }))
-    .filter(
-      (entry): entry is { row: typeof personalRecords.$inferSelect; date: string } =>
-        entry.date !== null &&
-        entry.date >= windowStartDate &&
-        entry.date <= windowEndDate &&
-        Number.isFinite(entry.row.value),
-    )
-    .sort((a, b) => compareTimestampsAsc(b.row.achievedAt, a.row.achievedAt) || compareUtf16(a.row.id, b.row.id))
-    .map(({ row, date }) => ({
+  const exportPrs: ExportPrRow[] = reader
+    .readPersonalRecords(exportWindow, { requireFiniteValue: true, order: 'desc' })
+    .map((row) => ({
       id: row.id,
-      date,
+      date: row.date,
       achievedAt: row.achievedAt,
       exerciseName: row.exerciseName,
       metricType: row.metricType,
@@ -234,141 +146,64 @@ export function loadExportData(
       workoutId: row.workoutId,
     }));
 
-  // Daily health metrics (extended back for 30-day Personal Baseline Range)
-  const baselineSpan = resolveTrailingUtcDateWindow(windowEndDate, BASELINE_LOOKBACK_DAYS);
-  const dailyQueryStart =
-    baselineSpan.startDate < windowStartDate ? baselineSpan.startDate : windowStartDate;
-  const dailyAllRows = db
-    .select()
-    .from(dailyHealthMetrics)
-    .where(
-      and(
-        gte(dailyHealthMetrics.date, dailyQueryStart),
-        lte(dailyHealthMetrics.date, windowEndDate),
-      ),
-    )
-    .all()
-    .sort((a, b) => compareUtf16(a.date, b.date));
-  const dailyInWindow = dailyAllRows.filter(
-    (row) => row.date >= windowStartDate && row.date <= windowEndDate,
-  );
+  // Daily health metrics with in-window latest reading and trailing 30-day Personal Baseline Range
+  const dailySlice = reader.readDailyMetrics(exportWindow, {
+    baselineDays: BASELINE_LOOKBACK_DAYS,
+  });
+  const dailyInWindow = dailySlice.inWindow;
   const dailyByDate = new Map(dailyInWindow.map((row) => [row.date, row]));
+  const rhrBaseline = dailySlice.rhrBaseline!;
+  const hrvBaseline = dailySlice.hrvBaseline!;
 
-  const baselineDailyRows = dailyAllRows.filter(
-    (row) => row.date >= baselineSpan.startDate && row.date <= windowEndDate,
-  );
-  const rhrSamples = baselineDailyRows
-    .map((r) => finiteOrNull(r.restingHeartRateBpm))
-    .filter((v): v is number => v !== null);
-  const hrvSamples = baselineDailyRows
-    .map((r) => finiteOrNull(r.hrvMs))
-    .filter((v): v is number => v !== null);
-  const latestRhrRow = [...baselineDailyRows]
-    .reverse()
-    .find((r) => finiteOrNull(r.restingHeartRateBpm) !== null);
-  const latestHrvRow = [...baselineDailyRows]
-    .reverse()
-    .find((r) => finiteOrNull(r.hrvMs) !== null);
-
-  const rhrBaseline = computeBiometricBaseline({
-    latestValue: latestRhrRow?.restingHeartRateBpm ?? null,
-    explicitRange: extractGooglePersonalRange(
-      latestRhrRow?.rawJson,
-      'daily-resting-heart-rate',
-    ),
-    trailingSamples: rhrSamples,
-    lookbackDays: BASELINE_LOOKBACK_DAYS,
-  });
-  const hrvBaseline = computeBiometricBaseline({
-    latestValue: latestHrvRow?.hrvMs ?? null,
-    explicitRange: extractGooglePersonalRange(
-      latestHrvRow?.rawJson,
-      'daily-heart-rate-variability',
-    ),
-    trailingSamples: hrvSamples,
-    lookbackDays: BASELINE_LOOKBACK_DAYS,
-  });
-
-  // Sleep sessions (keep primary longest session per UTC wake date)
-  const sleepConds: SQL[] = [lt(sleepSessions.endedAt, bounds.upperBoundExclusive)];
-  if (bounds.lowerBound !== null) {
-    sleepConds.push(gte(sleepSessions.endedAt, bounds.lowerBound));
-  }
-  const sleepByDate = new Map<string, typeof sleepSessions.$inferSelect>();
-  const sleepsInWindow = db
-    .select()
-    .from(sleepSessions)
-    .where(and(...sleepConds))
-    .all()
-    .map((row) => ({ row, date: toUtcDateFromTimestamp(row.endedAt) }))
-    .filter(
-      (entry): entry is { row: typeof sleepSessions.$inferSelect; date: string } =>
-        entry.date !== null && entry.date >= windowStartDate && entry.date <= windowEndDate,
-    )
-    .sort((a, b) => compareTimestampsAsc(a.row.endedAt, b.row.endedAt) || compareUtf16(a.row.id, b.row.id));
-
-  for (const { row, date } of sleepsInWindow) {
-    if (isPreferredSleepSession(row, sleepByDate.get(date))) {
-      sleepByDate.set(date, row);
-    }
-  }
+  // Sleep sessions (primary longest session per UTC wake date; raw count kept for metadata)
+  const sleepSlice = reader.readSleepSessions(exportWindow);
+  const sleepByDate = sleepSlice.primaryByDate;
 
   // Body measurements (up to windowEndDate for latest value + in-window delta)
-  const bodyUpToEnd = db
-    .select()
-    .from(bodyMeasurements)
-    .where(lt(bodyMeasurements.measuredAt, bounds.upperBoundExclusive))
-    .all()
-    .map((row) => ({ row, date: toUtcDateFromTimestamp(row.measuredAt) }))
-    .filter(
-      (entry): entry is { row: typeof bodyMeasurements.$inferSelect; date: string } =>
-        entry.date !== null && entry.date <= windowEndDate,
-    )
-    .sort((a, b) => compareTimestampsAsc(a.row.measuredAt, b.row.measuredAt) || compareUtf16(a.row.id, b.row.id));
-
-  const bodyInWindow = bodyUpToEnd.filter((e) => e.date >= windowStartDate);
+  const bodySlice = reader.readBodyMeasurements(exportWindow, {
+    includePriorToWindowStart: true,
+  });
+  const bodyUpToEnd = bodySlice.upToEnd;
+  const bodyInWindow = bodySlice.inWindow;
   const bodyByDate = new Map<string, { weightKg: number | null; bodyFatPct: number | null }>();
-  for (const { row, date } of bodyInWindow) {
-    const prev = bodyByDate.get(date) ?? { weightKg: null, bodyFatPct: null };
-    bodyByDate.set(date, {
+  for (const row of bodyInWindow) {
+    const prev = bodyByDate.get(row.date) ?? { weightKg: null, bodyFatPct: null };
+    bodyByDate.set(row.date, {
       weightKg: finiteOrNull(row.weightKg) ?? prev.weightKg,
       bodyFatPct: finiteOrNull(row.bodyFatPct) ?? prev.bodyFatPct,
     });
   }
 
-  const latestWeightEntry = [...bodyUpToEnd].reverse().find((e) => finiteOrNull(e.row.weightKg) !== null);
-  const firstWeightInWindow = bodyInWindow.find((e) => finiteOrNull(e.row.weightKg) !== null);
-  const latestWeightKg = latestWeightEntry ? finiteOrNull(latestWeightEntry.row.weightKg) : null;
+  const latestWeightEntry = [...bodyUpToEnd]
+    .reverse()
+    .find((row) => finiteOrNull(row.weightKg) !== null);
+  const firstWeightInWindow = bodyInWindow.find((row) => finiteOrNull(row.weightKg) !== null);
+  const latestWeightKg = latestWeightEntry ? finiteOrNull(latestWeightEntry.weightKg) : null;
   const weightDeltaKg =
-    latestWeightKg !== null && firstWeightInWindow && firstWeightInWindow.row.id !== latestWeightEntry?.row.id
-      ? latestWeightKg - (finiteOrNull(firstWeightInWindow.row.weightKg) ?? latestWeightKg)
+    latestWeightKg !== null &&
+    firstWeightInWindow &&
+    firstWeightInWindow.id !== latestWeightEntry?.id
+      ? latestWeightKg - (finiteOrNull(firstWeightInWindow.weightKg) ?? latestWeightKg)
       : null;
-  const latestBodyFatEntry = [...bodyUpToEnd].reverse().find((e) => finiteOrNull(e.row.bodyFatPct) !== null);
-  const latestBodyFatPct = latestBodyFatEntry ? finiteOrNull(latestBodyFatEntry.row.bodyFatPct) : null;
+  const latestBodyFatEntry = [...bodyUpToEnd]
+    .reverse()
+    .find((row) => finiteOrNull(row.bodyFatPct) !== null);
+  const latestBodyFatPct = latestBodyFatEntry ? finiteOrNull(latestBodyFatEntry.bodyFatPct) : null;
 
   // Strength score & muscle balance snapshots
-  const strengthRows = db
-    .select()
-    .from(strengthScoreSnapshots)
-    .where(lt(strengthScoreSnapshots.capturedAt, bounds.upperBoundExclusive))
-    .all()
-    .map((row) => ({ row, date: toUtcDateFromTimestamp(row.capturedAt) }))
-    .filter(
-      (entry): entry is { row: typeof strengthScoreSnapshots.$inferSelect; date: string } =>
-        entry.date !== null && entry.date <= windowEndDate && Number.isFinite(entry.row.overallScore),
-    )
-    .sort((a, b) => compareTimestampsAsc(a.row.capturedAt, b.row.capturedAt) || compareUtf16(a.row.id, b.row.id));
+  const strengthSlice = reader.readStrengthScoreSnapshots(exportWindow, {
+    includePriorToWindowStart: true,
+    requireFiniteScore: true,
+  });
   const latestStrengthScore =
-    strengthRows.length > 0 ? strengthRows[strengthRows.length - 1]!.row.overallScore : null;
+    strengthSlice.upToEnd.length > 0
+      ? strengthSlice.upToEnd[strengthSlice.upToEnd.length - 1]!.overallScore
+      : null;
 
-  const muscleSnapshots = db
-    .select()
-    .from(muscleBalanceSnapshots)
-    .where(inArray(muscleBalanceSnapshots.windowKey, [...VALID_MUSCLE_WINDOW_KEYS]))
-    .all();
+  const muscleSnapshots = reader.readMuscleBalanceSnapshots();
   const muscleLoad = computeMuscleLoad({
     range: request.dateMode === 'custom' ? (windowDays <= 30 ? '30D' : '90D') : request.range,
-    workoutsInWindow: workoutDbRows.map((entry) => entry.row),
+    workoutsInWindow: workoutDbRows,
     setCountsByWorkoutId: setCountByWorkoutId,
     snapshotRows: muscleSnapshots,
   }).allItems;
@@ -457,7 +292,10 @@ export function loadExportData(
     sources,
     fitbodRowsInRange: exportWorkouts.length + exportPrs.length,
     googleHealthRowsInRange:
-      dailyInWindow.length + sleepsInWindow.length + exportActivities.length + bodyInWindow.length,
+      dailyInWindow.length +
+      sleepSlice.rawRows.length +
+      exportActivities.length +
+      bodyInWindow.length,
     workouts: exportWorkouts,
     workoutSets: exportSets,
     activities: exportActivities,
@@ -471,12 +309,12 @@ export function loadExportData(
     rhrBaseline,
     hrvBaseline,
     avgSleepSec: meanOf(
-      [...sleepByDate.values()]
+      sleepSlice.primarySessions
         .map((s) => finiteOrNull(s.durationSec))
         .filter((v): v is number => v !== null),
     ),
     avgSleepEfficiencyPct: meanOf(
-      [...sleepByDate.values()]
+      sleepSlice.primarySessions
         .map((s) => finiteOrNull(s.efficiency))
         .filter((v): v is number => v !== null),
     ),

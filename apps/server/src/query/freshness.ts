@@ -27,6 +27,7 @@ import {
   workoutSets,
 } from '../db/schema.js';
 import { getSyncSourceStatuses, rowToAppSettings } from '../db/settings.js';
+import { hasAnyCacheRowsBySource } from '../db/fitness-reader/index.js';
 
 const SETTINGS_ROW_ID = 1;
 
@@ -73,6 +74,7 @@ export interface BuildQueryFreshnessOptions {
   unitSystem?: UnitSystem;
   nowMs?: number;
   tableCounts?: CacheTableCounts;
+  hasDataBySource?: Readonly<Record<DataSourceId, boolean>>;
 }
 
 export function buildQueryFreshness(
@@ -83,22 +85,29 @@ export function buildQueryFreshness(
   const nowMs = options?.nowMs ?? Date.now();
   const settings = readActiveSettingsReadOnly(db);
   const unitSystem = options?.unitSystem ?? settings.unitSystem;
-  const counts = options?.tableCounts ?? readTableCounts(db);
   const statuses = getSyncSourceStatuses(db, { nowMs });
   const statusBySource = new Map(statuses.map((s) => [s.source, s]));
 
-  const hasDataBySource: Record<DataSourceId, boolean> = {
-    fitbod:
-      counts.workouts > 0 ||
-      counts.personalRecords > 0 ||
-      counts.muscleBalanceSnapshots > 0 ||
-      counts.strengthScoreSnapshots > 0,
-    'google-health':
-      counts.dailyHealthMetrics > 0 ||
-      counts.sleepSessions > 0 ||
-      counts.activities > 0 ||
-      counts.bodyMeasurements > 0,
-  };
+  let hasDataBySource: Readonly<Record<DataSourceId, boolean>>;
+  if (options?.hasDataBySource) {
+    hasDataBySource = options.hasDataBySource;
+  } else if (options?.tableCounts) {
+    const counts = options.tableCounts;
+    hasDataBySource = {
+      fitbod:
+        counts.workouts > 0 ||
+        counts.personalRecords > 0 ||
+        counts.muscleBalanceSnapshots > 0 ||
+        counts.strengthScoreSnapshots > 0,
+      'google-health':
+        counts.dailyHealthMetrics > 0 ||
+        counts.sleepSessions > 0 ||
+        counts.activities > 0 ||
+        counts.bodyMeasurements > 0,
+    };
+  } else {
+    hasDataBySource = hasAnyCacheRowsBySource(db, { includeDuplicates: true });
+  }
 
   const warnings: string[] = [];
   const requiredSet = new Set<DataSourceId>(requiredSources);

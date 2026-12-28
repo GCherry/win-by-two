@@ -1,4 +1,3 @@
-import { and, eq, gte, lt, or, sql, type Column, type SQL } from 'drizzle-orm';
 import { getCurrentMonthIso, TIME_RANGES } from '@wb2/core/domain';
 import { formatMonthLabel } from '@wb2/core/format';
 import type {
@@ -8,29 +7,28 @@ import type {
   TimeRange,
   WaveGranularity,
 } from '@wb2/core/types';
-import type { Wb2Database } from '../db/client.js';
 import {
-  activities,
-  bodyMeasurements,
-  dailyHealthMetrics,
-  muscleBalanceSnapshots,
-  personalRecords,
-  sleepSessions,
-  strengthScoreSnapshots,
-  workouts,
-} from '../db/schema.js';
-import {
-  addDaysToUtcDateStr,
-  DATE_PREFIX_RE,
-  parseDatePrefix,
-  toUtcDateFromTimestamp,
-} from '../domain/window.js';
+  buildDisjointDateWindowSql,
+  findEarliestCachedDate,
+  hasAnyFitbodCacheRow,
+  hasAnyGoogleHealthCacheRow,
+  type PaddedDateWindowBounds,
+} from '../db/fitness-reader/index.js';
+import { addDaysToUtcDateStr } from '../domain/window.js';
 import { compareUtf16 } from '../shared/sort.js';
+import { meanOf } from '../shared/stats.js';
 
-export { compareUtf16 };
+export {
+  buildDisjointDateWindowSql,
+  compareUtf16,
+  findEarliestCachedDate,
+  hasAnyFitbodCacheRow,
+  hasAnyGoogleHealthCacheRow,
+  meanOf,
+  type PaddedDateWindowBounds,
+};
 
 const MONTH_ISO_RE = /^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/;
-const SQL_DATE_PREFIX_GLOB = '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*';
 const SHORT_MONTHS = [
   'Jan',
   'Feb',
@@ -59,49 +57,6 @@ export class DashboardQueryError extends Error {
 export interface ValidatedDashboardParams {
   range: TimeRange;
   month?: string;
-}
-
-export interface PaddedDateWindowBounds {
-  lowerBound: string | null;
-  upperBoundExclusive: string;
-}
-
-function toRangeExpr(column: Column, bounds: PaddedDateWindowBounds): SQL {
-  if (bounds.lowerBound === null) {
-    return lt(column, bounds.upperBoundExclusive);
-  }
-  return and(gte(column, bounds.lowerBound), lt(column, bounds.upperBoundExclusive))!;
-}
-
-/**
- * Builds a SQL predicate covering two padded ISO date windows without stretching across
- * multi-year gaps when the requested attendance `?month=` is far from the active range.
- */
-export function buildDisjointDateWindowSql(
-  column: Column,
-  primary: PaddedDateWindowBounds,
-  secondary: PaddedDateWindowBounds,
-): SQL {
-  if (primary.lowerBound === null || secondary.lowerBound === null) {
-    const upper =
-      primary.upperBoundExclusive >= secondary.upperBoundExclusive
-        ? primary.upperBoundExclusive
-        : secondary.upperBoundExclusive;
-    return lt(column, upper);
-  }
-  const overlapsOrTouches =
-    primary.lowerBound <= secondary.upperBoundExclusive &&
-    secondary.lowerBound <= primary.upperBoundExclusive;
-  if (overlapsOrTouches) {
-    const lower =
-      primary.lowerBound < secondary.lowerBound ? primary.lowerBound : secondary.lowerBound;
-    const upper =
-      primary.upperBoundExclusive > secondary.upperBoundExclusive
-        ? primary.upperBoundExclusive
-        : secondary.upperBoundExclusive;
-    return and(gte(column, lower), lt(column, upper))!;
-  }
-  return or(toRangeExpr(column, primary), toRangeExpr(column, secondary))!;
 }
 
 export function validateDashboardQueryParams(
@@ -142,14 +97,11 @@ export function formatShortDayLabel(dateStr: string): string {
   return `${SHORT_MONTHS[monthIdx] ?? monthStr} ${Number(dayStr)}`;
 }
 
-export function meanOf(values: readonly number[]): number | null {
-  const finite = values.filter((v) => Number.isFinite(v));
-  if (finite.length === 0) return null;
-  const sum = finite.reduce((acc, v) => acc + v, 0);
-  return sum / finite.length;
-}
-
-export function getMonthDateSpan(targetMonth: string): { startDate: string; endDate: string; daysInMonth: number } {
+export function getMonthDateSpan(targetMonth: string): {
+  startDate: string;
+  endDate: string;
+  daysInMonth: number;
+} {
   const [y, m] = targetMonth.split('-').map(Number);
   const daysInMonth = new Date(Date.UTC(y!, m!, 0)).getUTCDate();
   return {
@@ -157,75 +109,6 @@ export function getMonthDateSpan(targetMonth: string): { startDate: string; endD
     endDate: `${targetMonth}-${String(daysInMonth).padStart(2, '0')}`,
     daysInMonth,
   };
-}
-
-export function hasAnyFitbodCacheRow(db: Wb2Database): boolean {
-  return (
-    db.select({ id: workouts.id }).from(workouts).where(eq(workouts.isDuplicate, false)).limit(1).get() !== undefined ||
-    db.select({ id: personalRecords.id }).from(personalRecords).limit(1).get() !== undefined ||
-    db.select({ id: strengthScoreSnapshots.id }).from(strengthScoreSnapshots).limit(1).get() !== undefined ||
-    db.select({ id: muscleBalanceSnapshots.id }).from(muscleBalanceSnapshots).limit(1).get() !== undefined
-  );
-}
-
-export function hasAnyGoogleHealthCacheRow(db: Wb2Database): boolean {
-  return (
-    db.select({ date: dailyHealthMetrics.date }).from(dailyHealthMetrics).limit(1).get() !== undefined ||
-    db.select({ id: sleepSessions.id }).from(sleepSessions).limit(1).get() !== undefined ||
-    db.select({ id: activities.id }).from(activities).where(eq(activities.isDuplicate, false)).limit(1).get() !== undefined ||
-    db.select({ id: bodyMeasurements.id }).from(bodyMeasurements).limit(1).get() !== undefined
-  );
-}
-
-export function findEarliestCachedDate(db: Wb2Database): string | undefined {
-  const candidates = [
-    toUtcDateFromTimestamp(
-      db.select({ minVal: sql<string | null>`min(${workouts.startedAt})` })
-        .from(workouts)
-        .where(
-          and(
-            eq(workouts.isDuplicate, false),
-            sql`${workouts.startedAt} GLOB ${SQL_DATE_PREFIX_GLOB}`,
-          ),
-        )
-        .get()?.minVal,
-    ),
-    toUtcDateFromTimestamp(
-      db.select({ minVal: sql<string | null>`min(${activities.startedAt})` })
-        .from(activities)
-        .where(
-          and(
-            eq(activities.isDuplicate, false),
-            sql`${activities.startedAt} GLOB ${SQL_DATE_PREFIX_GLOB}`,
-          ),
-        )
-        .get()?.minVal,
-    ),
-    parseDatePrefix(
-      db.select({ minVal: sql<string | null>`min(${dailyHealthMetrics.date})` })
-        .from(dailyHealthMetrics)
-        .where(sql`${dailyHealthMetrics.date} GLOB ${SQL_DATE_PREFIX_GLOB}`)
-        .get()?.minVal,
-    ),
-    toUtcDateFromTimestamp(
-      db.select({ minVal: sql<string | null>`min(${sleepSessions.endedAt})` })
-        .from(sleepSessions)
-        .where(sql`${sleepSessions.endedAt} GLOB ${SQL_DATE_PREFIX_GLOB}`)
-        .get()?.minVal,
-    ),
-    toUtcDateFromTimestamp(
-      db.select({ minVal: sql<string | null>`min(${bodyMeasurements.measuredAt})` })
-        .from(bodyMeasurements)
-        .where(sql`${bodyMeasurements.measuredAt} GLOB ${SQL_DATE_PREFIX_GLOB}`)
-        .get()?.minVal,
-    ),
-  ].filter((d): d is string => d !== null && DATE_PREFIX_RE.test(d));
-
-  if (candidates.length === 0) {
-    return undefined;
-  }
-  candidates.sort(compareUtf16);
-  return candidates[0];
 }
 
 export function buildWaveSeries(
@@ -236,7 +119,8 @@ export function buildWaveSeries(
   workoutsInWindow: ReadonlyArray<{ date: string; totalVolumeKg: number }>,
   hrvByDate: ReadonlyMap<string, number>,
 ): { granularity: WaveGranularity; series: DualWavePoint[] } {
-  const buckets: Array<{ bucketKey: string; label: string; startDate: string; endDate: string }> = [];
+  const buckets: Array<{ bucketKey: string; label: string; startDate: string; endDate: string }> =
+    [];
   let granularity: WaveGranularity;
 
   if (range === '7D' || range === '30D') {
