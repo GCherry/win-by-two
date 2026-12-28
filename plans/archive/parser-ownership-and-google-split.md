@@ -16,7 +16,7 @@ file per the real-work skill (Section 3).
 
 **Branch:** `refactor/parser-ownership-and-google-split` off `main` (`a43409b`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md).
 
 **Related skills:** `tdd`, `code-review`, `real-work`.
 
