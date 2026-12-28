@@ -169,18 +169,20 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 #### Verification Plan
 
 - `pnpm verify && pnpm exec eslint . --max-warnings 0` exits `0`.
-  - **Result (`exit 0`, task-190):**
-    - `eslint .` and `eslint . --max-warnings 0`: `0` errors, `0` warnings
+  - **Result (`pnpm verify`, `exit 0`, `task-190`):**
+    - `eslint .`: `0` errors, `0` warnings
     - `pnpm -r typecheck` & `pnpm build`: all 3 workspace packages clean
     - `packages/core`: `4 passed (4)` test files, `41 passed (41)` tests
     - `apps/server`: `34 passed | 2 skipped (36)` test files, `234 passed | 2 skipped (236)` tests (opt-in `fitbod.live.test.ts` and `google.live.test.ts` skipped)
     - `apps/web`: `6 passed (6)` test files, `46 passed (46)` tests
     - `pnpm validate:repo`: `9/9` `[PASS]` (`30` archived plans checked, `53` Markdown files / `0` broken relative links, `18` glossary `_Avoid_` terms checked)
     - Explicitly skipped locally: opt-in `*.live.test.ts` smoke tests and Playwright `pnpm test:e2e` (covered by PR CI).
+  - **Result (`pnpm exec eslint . --max-warnings 0`, `exit 0`, standalone run after `2376c97`):** `ESLINT_MAX_WARNINGS_0_EXIT=0` (`0` errors, `0` warnings; `eslint` emits no stdout when clean).
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two --base main` exits `0`.
   - **Result (`exit 0`):** `[PASS] Zero [DEBUG-...] probes detected.`
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role engineering --root /home/antigravity/GCherry/win-by-two --base main` exits `0`.
   - **Result (`exit 0`):** `[PASS] Role 'engineering' write-scope check passed.`
+  - *(Note: Wave 0 `guard.py --role planner --base main` exited `0` prior to Wave 1 with no persisted log file; `git show --stat 67d8d22` confirms Wave 0 modified only `plans/README.md` and `plans/unify-oauth-lifecycle.md`.)*
 
 #### Phase Summary
 
