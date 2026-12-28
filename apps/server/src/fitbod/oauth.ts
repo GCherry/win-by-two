@@ -1,26 +1,17 @@
-import { eq } from 'drizzle-orm';
 import type { SyncSourceStatus } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
-import {
-  deleteOAuthToken,
-  getOAuthToken,
-  OAuthRefreshLockTimeoutError,
-  upsertOAuthToken,
-  withTokenRefreshLock,
-  type OAuthTokenRecord,
-} from '../db/oauth.js';
-import { syncState } from '../db/schema.js';
+import type { OAuthTokenRecord } from '../db/oauth.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
+import type { OAuthCallbackPendingValidation } from '../shared/oauth-callback.js';
+import type { PendingAuthEntry, PendingOAuthStateStore } from '../shared/oauth-common.js';
 import {
-  createOAuthTimeoutSignal,
-  DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
-  generatePkcePair,
-  PendingOAuthStateStore,
-  revokeOAuthTokenBestEffort,
-  sanitizeReturnPath,
-  type PendingAuthEntry,
-} from '../shared/oauth-common.js';
-import { recordSyncState } from '../shared/sync-state.js';
+  buildOAuthAuthUrl,
+  disconnectOAuthToken,
+  exchangeOAuthAuthCode,
+  getValidOAuthAccessToken,
+  refreshOAuthAccessToken,
+  type OAuthProviderAdapter,
+} from '../shared/oauth-lifecycle.js';
 import { FITBOD_DEFAULT_ACCESS_TTL_SEC, type FitbodOAuthConfig } from './config.js';
 import {
   clearFitbodOAuthMetadataCache,
@@ -46,16 +37,96 @@ export {
   type FitbodOAuthMetadata,
 };
 
-interface FitbodTokenResponse {
-  access_token: string;
-  refresh_token?: string;
-  expires_in?: number;
-  refresh_token_expires_in?: number;
-  scope?: string;
-  token_type?: string;
+const ACCESS_TOKEN_REFRESH_BUFFER_MS = 30 * 1000;
+
+export function createFitbodOAuthAdapter(
+  config: FitbodOAuthConfig,
+  preDiscoveredMetadata?: FitbodOAuthMetadata,
+): OAuthProviderAdapter<FitbodSyncError> {
+  return {
+    source: 'fitbod',
+    syncStateSource: 'fitbod',
+    accessTokenRefreshBufferMs: ACCESS_TOKEN_REFRESH_BUFFER_MS,
+    // Preserve PR #93 real-refresh-first behavior (A1): never short-circuit on local refresh expiry.
+    shortCircuitOnExpiredRefreshToken: false,
+    defaultAccessTtlSec: FITBOD_DEFAULT_ACCESS_TTL_SEC,
+    clearRefreshExpiryOnRotationWithoutTtl: true,
+    recordMissingTokenInSyncState: false,
+    recordTransientErrorInSyncState: false,
+    tokenRequestHeaders: { Accept: 'application/json' },
+    resolveDefaultScope: () => config.scope,
+    resolveTokenEndpoint: async (deps) => {
+      if (preDiscoveredMetadata) {
+        return preDiscoveredMetadata.tokenEndpoint;
+      }
+      const metadata = await discoverFitbodOAuthMetadata(config, deps);
+      return metadata.tokenEndpoint;
+    },
+    buildExchangeParams: ({ code, pending }) =>
+      new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id: config.clientId,
+        redirect_uri: pending.redirectUri,
+        code_verifier: pending.codeVerifier,
+        resource: config.resource,
+      }),
+    buildRefreshParams: (refreshToken) =>
+      new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+        client_id: config.clientId,
+        resource: config.resource,
+      }),
+    resolveRevocationParams: async (deps) => {
+      let revocationEndpoint = config.revocationUri;
+      if (!revocationEndpoint) {
+        const metadata = await discoverFitbodOAuthMetadata(config, deps);
+        revocationEndpoint = metadata.revocationEndpoint;
+      }
+      if (!revocationEndpoint) {
+        return null;
+      }
+      return { revocationEndpoint, clientId: config.clientId };
+    },
+    onTokenEndpointFailure: (deps) => invalidateFitbodOAuthMetadataCache(config, deps),
+    createTokenExpiredError: createFitbodTokenExpiredError,
+    createMissingAccessTokenError: (phase) =>
+      new FitbodSyncError({
+        code: 'upstream_error',
+        userMessage:
+          phase === 'exchange'
+            ? 'Fitbod OAuth response did not include an access token'
+            : 'Fitbod token refresh did not return an access token',
+        retryable: false,
+        requiresReconnect: true,
+      }),
+    classifyHttpError: (status, bodyText) => classifyFitbodHttpError(status, bodyText),
+    classifyError: classifyFitbodError,
+  };
 }
 
-const ACCESS_TOKEN_REFRESH_BUFFER_MS = 30 * 1000;
+// RFC 9207 §2.4: reject duplicate, mismatched, or missing required issuer before exchanging the code.
+export function validateFitbodCallbackIssuer(
+  pending: PendingAuthEntry,
+  issValues: readonly string[],
+): OAuthCallbackPendingValidation {
+  const callbackIss = issValues[0];
+  if (
+    pending.expectedIssuer !== undefined &&
+    (issValues.length > 1 ||
+      (pending.requireIssuerParam && !callbackIss) ||
+      (callbackIss !== undefined && callbackIss !== pending.expectedIssuer))
+  ) {
+    return {
+      ok: false,
+      reason: 'invalid_issuer',
+      errorCode: 'auth_revoked',
+      errorMessage: 'Fitbod OAuth issuer mismatch — Reconnect required',
+    };
+  }
+  return { ok: true };
+}
 
 export function buildFitbodAuthUrl(
   config: FitbodOAuthConfig,
@@ -67,35 +138,25 @@ export function buildFitbodAuthUrl(
     nowMs?: number;
   },
 ): { url: string; state: string } {
-  const redirectUri = options?.redirectUri ?? config.redirectUri;
-  const returnPath = sanitizeReturnPath(options?.returnPath);
-  const { codeVerifier, codeChallenge } = generatePkcePair();
-  const state = stateStore.create(
+  return buildOAuthAuthUrl(
     {
-      codeVerifier,
-      redirectUri,
-      returnPath,
+      authorizationEndpoint: metadata.authorizationEndpoint,
+      clientId: config.clientId,
+      redirectUri: config.redirectUri,
+      scope: config.scope,
+      extraParams: { resource: config.resource },
       ...(metadata.issuer !== undefined
         ? {
-            expectedIssuer: metadata.issuer,
-            requireIssuerParam: metadata.authorizationResponseIssParameterSupported === true,
+            pendingState: {
+              expectedIssuer: metadata.issuer,
+              requireIssuerParam: metadata.authorizationResponseIssParameterSupported === true,
+            },
           }
         : {}),
     },
-    options?.nowMs ?? Date.now(),
+    stateStore,
+    options,
   );
-
-  const authUrl = new URL(metadata.authorizationEndpoint);
-  authUrl.searchParams.set('client_id', config.clientId);
-  authUrl.searchParams.set('redirect_uri', redirectUri);
-  authUrl.searchParams.set('response_type', 'code');
-  authUrl.searchParams.set('scope', config.scope);
-  authUrl.searchParams.set('resource', config.resource);
-  authUrl.searchParams.set('state', state);
-  authUrl.searchParams.set('code_challenge', codeChallenge);
-  authUrl.searchParams.set('code_challenge_method', 'S256');
-
-  return { url: authUrl.toString(), state };
 }
 
 export async function exchangeFitbodAuthCode(
@@ -105,85 +166,7 @@ export async function exchangeFitbodAuthCode(
   params: { code: string; pending: PendingAuthEntry },
   deps?: FitbodOAuthDeps,
 ): Promise<{ token: OAuthTokenRecord; returnPath: string }> {
-  const nowDate = deps?.now ? deps.now() : new Date();
-  const nowMs = nowDate.getTime();
-  const nowIso = nowDate.toISOString();
-  const { pending } = params;
-
-  const fetchFn = deps?.fetchFn ?? fetch;
-  const body = new URLSearchParams({
-    grant_type: 'authorization_code',
-    code: params.code,
-    client_id: config.clientId,
-    redirect_uri: pending.redirectUri,
-    code_verifier: pending.codeVerifier,
-    resource: config.resource,
-  });
-
-  let response: Response;
-  try {
-    response = await fetchFn(metadata.tokenEndpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-      },
-      body: body.toString(),
-    });
-  } catch (err) {
-    invalidateFitbodOAuthMetadataCache(config, deps);
-    throw classifyFitbodError(err);
-  }
-
-  if (!response.ok) {
-    invalidateFitbodOAuthMetadataCache(config, deps);
-    const errorText = await response.text().catch(() => '');
-    throw classifyFitbodHttpError(response.status, errorText);
-  }
-
-  const payload = (await response.json()) as FitbodTokenResponse;
-  if (!payload.access_token) {
-    throw new FitbodSyncError({
-      code: 'upstream_error',
-      userMessage: 'Fitbod OAuth response did not include an access token',
-      retryable: false,
-      requiresReconnect: true,
-    });
-  }
-
-  const accessTtlSec =
-    typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in) && payload.expires_in > 0
-      ? payload.expires_in
-      : FITBOD_DEFAULT_ACCESS_TTL_SEC;
-
-  const expiresAt = new Date(nowMs + accessTtlSec * 1000).toISOString();
-  // Store null when upstream omits refresh_token_expires_in instead of guessing a Day-7 cutoff.
-  const refreshTokenExpiresAt =
-    typeof payload.refresh_token_expires_in === 'number' &&
-    Number.isFinite(payload.refresh_token_expires_in) &&
-    payload.refresh_token_expires_in > 0
-      ? new Date(nowMs + payload.refresh_token_expires_in * 1000).toISOString()
-      : null;
-
-  const token = upsertOAuthToken(db, {
-    source: 'fitbod',
-    accessToken: payload.access_token,
-    refreshToken: payload.refresh_token,
-    tokenType: payload.token_type ?? 'Bearer',
-    scope: payload.scope ?? config.scope,
-    expiresAt,
-    refreshTokenExpiresAt,
-  });
-
-  recordSyncState(db, 'fitbod', {
-    status: 'syncing',
-    lastAttemptAt: nowIso,
-    lastErrorCode: null,
-    lastErrorMessage: null,
-    updatedAt: nowIso,
-  });
-
-  return { token, returnPath: pending.returnPath };
+  return exchangeOAuthAuthCode(db, createFitbodOAuthAdapter(config, metadata), params, deps);
 }
 
 export async function refreshFitbodAccessToken(
@@ -191,161 +174,7 @@ export async function refreshFitbodAccessToken(
   config: FitbodOAuthConfig,
   deps?: FitbodOAuthDeps & { force?: boolean; staleAccessToken?: string },
 ): Promise<OAuthTokenRecord> {
-  try {
-    return await withTokenRefreshLock(
-      db,
-      'fitbod',
-      async () => {
-        const nowDate = deps?.now ? deps.now() : new Date();
-        const nowMs = nowDate.getTime();
-        const nowIso = nowDate.toISOString();
-
-        const current = getOAuthToken(db, 'fitbod');
-        if (!current) throw createFitbodTokenExpiredError();
-
-        if (deps?.staleAccessToken && current.accessToken !== deps.staleAccessToken && current.expiresAt) {
-          const expiresMs = Date.parse(current.expiresAt);
-          if (Number.isFinite(expiresMs) && expiresMs - nowMs > ACCESS_TOKEN_REFRESH_BUFFER_MS) {
-            return current;
-          }
-        }
-
-        if (!deps?.force && current.expiresAt) {
-          const expiresMs = Date.parse(current.expiresAt);
-          if (Number.isFinite(expiresMs) && expiresMs - nowMs > ACCESS_TOKEN_REFRESH_BUFFER_MS) {
-            return current;
-          }
-        }
-
-        if (!current.refreshToken) {
-          recordSyncState(db, 'fitbod', {
-            status: 'needs-reconnect',
-            lastAttemptAt: nowIso,
-            lastErrorCode: 'token_expired',
-            lastErrorMessage: 'Token expired — Reconnect required',
-            updatedAt: nowIso,
-          });
-          throw createFitbodTokenExpiredError();
-        }
-
-        const { signal, cleanup } = createOAuthTimeoutSignal(
-          deps?.refreshTimeoutMs ?? DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
-          deps?.signal,
-        );
-        try {
-          const metadata = await discoverFitbodOAuthMetadata(config, { ...deps, signal });
-          const fetchFn = deps?.fetchFn ?? fetch;
-          const body = new URLSearchParams({
-            grant_type: 'refresh_token',
-            refresh_token: current.refreshToken,
-            client_id: config.clientId,
-            resource: config.resource,
-          });
-
-          let response: Response;
-          try {
-            response = await fetchFn(metadata.tokenEndpoint, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-              body: body.toString(),
-              signal,
-            });
-          } catch (err) {
-            invalidateFitbodOAuthMetadataCache(config, deps);
-            throw classifyFitbodError(err);
-          }
-
-          if (!response.ok) {
-            invalidateFitbodOAuthMetadataCache(config, deps);
-            const errorText = await response.text().catch(() => '');
-            const classified = classifyFitbodHttpError(response.status, errorText);
-            if (classified.requiresReconnect) {
-              recordSyncState(db, 'fitbod', {
-                status: 'needs-reconnect',
-                lastAttemptAt: nowIso,
-                lastErrorCode: classified.code,
-                lastErrorMessage: classified.userMessage,
-                updatedAt: nowIso,
-              });
-            }
-            throw classified;
-          }
-
-          const payload = (await response.json()) as FitbodTokenResponse;
-          if (!payload.access_token) {
-            throw new FitbodSyncError({
-              code: 'upstream_error',
-              userMessage: 'Fitbod token refresh did not return an access token',
-              retryable: false,
-              requiresReconnect: true,
-            });
-          }
-
-          const accessTtlSec =
-            typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in) && payload.expires_in > 0
-              ? payload.expires_in
-              : FITBOD_DEFAULT_ACCESS_TTL_SEC;
-          const expiresAt = new Date(nowMs + accessTtlSec * 1000).toISOString();
-          const refreshRotated =
-            typeof payload.refresh_token === 'string' &&
-            payload.refresh_token.length > 0 &&
-            payload.refresh_token !== current.refreshToken;
-          // Drop stale pre-rotation expiry when Fitbod rotates the refresh token without a new TTL.
-          const refreshTokenExpiresAt =
-            typeof payload.refresh_token_expires_in === 'number' &&
-            Number.isFinite(payload.refresh_token_expires_in) &&
-            payload.refresh_token_expires_in > 0
-              ? new Date(nowMs + payload.refresh_token_expires_in * 1000).toISOString()
-              : refreshRotated
-                ? null
-                : current.refreshTokenExpiresAt;
-
-          const updated = db.transaction((tx) => {
-            const saved = upsertOAuthToken(tx, {
-              source: 'fitbod',
-              accessToken: payload.access_token,
-              refreshToken: payload.refresh_token ?? current.refreshToken,
-              tokenType: payload.token_type ?? current.tokenType ?? 'Bearer',
-              scope: payload.scope ?? current.scope,
-              expiresAt,
-              refreshTokenExpiresAt,
-            });
-
-            const existingState = tx
-              .select({
-                status: syncState.status,
-                lastErrorCode: syncState.lastErrorCode,
-              })
-              .from(syncState)
-              .where(eq(syncState.source, 'fitbod'))
-              .get();
-            if (
-              existingState?.status === 'needs-reconnect' &&
-              existingState.lastErrorCode === 'token_expired'
-            ) {
-              recordSyncState(tx, 'fitbod', {
-                status: 'connected',
-                lastErrorCode: null,
-                lastErrorMessage: null,
-                updatedAt: nowIso,
-              });
-            }
-            return saved;
-          });
-
-          return updated;
-        } finally {
-          cleanup();
-        }
-      },
-      { ...deps?.lockOptions, now: deps?.now, sleep: deps?.sleep },
-    );
-  } catch (err) {
-    if (err instanceof OAuthRefreshLockTimeoutError) {
-      throw classifyFitbodError(err);
-    }
-    throw err;
-  }
+  return refreshOAuthAccessToken(db, createFitbodOAuthAdapter(config), deps);
 }
 
 export async function getValidFitbodAccessToken(
@@ -353,27 +182,7 @@ export async function getValidFitbodAccessToken(
   config: FitbodOAuthConfig,
   deps?: FitbodOAuthDeps & { forceRefresh?: boolean; staleAccessToken?: string },
 ): Promise<string> {
-  const nowDate = deps?.now ? deps.now() : new Date();
-  const nowMs = nowDate.getTime();
-  const current = getOAuthToken(db, 'fitbod');
-
-  if (!current) {
-    throw createFitbodTokenExpiredError();
-  }
-
-  if (!deps?.forceRefresh && current.expiresAt) {
-    const expiresMs = Date.parse(current.expiresAt);
-    if (Number.isFinite(expiresMs) && expiresMs - nowMs > ACCESS_TOKEN_REFRESH_BUFFER_MS) {
-      return current.accessToken;
-    }
-  }
-
-  const refreshed = await refreshFitbodAccessToken(db, config, {
-    ...deps,
-    force: deps?.forceRefresh,
-    staleAccessToken: deps?.staleAccessToken,
-  });
-  return refreshed.accessToken;
+  return getValidOAuthAccessToken(db, createFitbodOAuthAdapter(config), deps);
 }
 
 export async function disconnectFitbod(
@@ -382,38 +191,7 @@ export async function disconnectFitbod(
   deps?: FitbodOAuthDeps,
 ): Promise<SyncSourceStatus> {
   const nowDate = deps?.now ? deps.now() : new Date();
-  const nowIso = nowDate.toISOString();
-  const existing = getOAuthToken(db, 'fitbod');
-
-  if (existing) {
-    let revocationEndpoint = config.revocationUri;
-    if (!revocationEndpoint) {
-      try {
-        const metadata = await discoverFitbodOAuthMetadata(config, deps);
-        revocationEndpoint = metadata.revocationEndpoint;
-      } catch {
-        // Best-effort discovery; local disconnect always succeeds.
-      }
-    }
-    if (revocationEndpoint) {
-      const fetchFn = deps?.fetchFn ?? fetch;
-      const tokenToRevoke = existing.refreshToken ?? existing.accessToken;
-      await revokeOAuthTokenBestEffort(fetchFn, {
-        revocationEndpoint,
-        token: tokenToRevoke,
-        clientId: config.clientId,
-      });
-    }
-  }
-
-  deleteOAuthToken(db, 'fitbod');
-  recordSyncState(db, 'fitbod', {
-    status: 'disconnected',
-    syncCursor: null,
-    lastErrorCode: null,
-    lastErrorMessage: null,
-    updatedAt: nowIso,
-  });
+  await disconnectOAuthToken(db, createFitbodOAuthAdapter(config), deps);
 
   const statuses = getSyncSourceStatuses(db, {
     nowMs: nowDate.getTime(),

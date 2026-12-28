@@ -1,5 +1,12 @@
 import type { SyncErrorCode } from '@wb2/core/types';
 import { OAuthRefreshLockTimeoutError } from '../db/oauth.js';
+import {
+  createNetworkErrorOptions,
+  createRefreshLockTimeoutErrorOptions,
+  createTokenExpiredErrorOptions,
+  ProviderSyncError,
+  type ProviderSyncErrorOptions,
+} from '../shared/oauth-errors.js';
 
 export const MAX_RETRY_AFTER_MS = 60_000;
 
@@ -30,45 +37,15 @@ export function parseRetryAfterMs(
   return undefined;
 }
 
-export class FitbodSyncError extends Error {
-  readonly code: SyncErrorCode;
-  readonly userMessage: string;
-  readonly status?: number;
-  readonly retryable: boolean;
-  readonly requiresReconnect: boolean;
-  readonly retryAfterMs?: number;
-
-  constructor(options: {
-    code: SyncErrorCode;
-    userMessage: string;
-    message?: string;
-    status?: number;
-    retryable: boolean;
-    requiresReconnect: boolean;
-    retryAfterMs?: number;
-    cause?: unknown;
-  }) {
-    super(
-      options.message ?? options.userMessage,
-      options.cause !== undefined ? { cause: options.cause } : undefined,
-    );
+export class FitbodSyncError extends ProviderSyncError<SyncErrorCode> {
+  constructor(options: ProviderSyncErrorOptions<SyncErrorCode>) {
+    super(options);
     this.name = 'FitbodSyncError';
-    this.code = options.code;
-    this.userMessage = options.userMessage;
-    this.status = options.status;
-    this.retryable = options.retryable;
-    this.requiresReconnect = options.requiresReconnect;
-    this.retryAfterMs = options.retryAfterMs;
   }
 }
 
 export function createFitbodTokenExpiredError(): FitbodSyncError {
-  return new FitbodSyncError({
-    code: 'token_expired',
-    userMessage: 'Token expired — Reconnect required',
-    retryable: false,
-    requiresReconnect: true,
-  });
+  return new FitbodSyncError(createTokenExpiredErrorOptions());
 }
 
 export function classifyFitbodHttpError(
@@ -135,14 +112,7 @@ export function classifyFitbodError(err: unknown): FitbodSyncError {
   }
   // Check before the HTTP status regex below so numeric millisecond timeouts (e.g. 500ms) never misclassify.
   if (err instanceof OAuthRefreshLockTimeoutError) {
-    return new FitbodSyncError({
-      code: 'upstream_error',
-      userMessage: 'Another sync is currently refreshing credentials — please retry in a moment',
-      message: err.message,
-      retryable: true,
-      requiresReconnect: false,
-      cause: err,
-    });
+    return new FitbodSyncError(createRefreshLockTimeoutErrorOptions(err));
   }
 
   if (err && typeof err === 'object') {
@@ -165,12 +135,5 @@ export function classifyFitbodError(err: unknown): FitbodSyncError {
     }
   }
 
-  const detail = err instanceof Error ? err.message : String(err);
-  return new FitbodSyncError({
-    code: 'network_error',
-    userMessage: 'Network unreachable',
-    message: `Network unreachable: ${detail}`,
-    retryable: true,
-    requiresReconnect: false,
-  });
+  return new FitbodSyncError(createNetworkErrorOptions(err));
 }

@@ -20,14 +20,4 @@ export interface AppRouteContext {
   onAutoSyncScheduled?: (promise: Promise<unknown>) => void;
 }
 
-export function buildWebRedirectUrl(
-  webAppUrl: string,
-  returnPath: string,
-  params: Record<string, string>,
-): string {
-  const target = new URL(returnPath, `${webAppUrl}/`);
-  for (const [key, value] of Object.entries(params)) {
-    target.searchParams.set(key, value);
-  }
-  return target.toString();
-}
+export { buildWebRedirectUrl } from '../shared/oauth-callback.js';

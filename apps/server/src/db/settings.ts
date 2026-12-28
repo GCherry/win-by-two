@@ -5,8 +5,6 @@ import {
   DEFAULT_TIME_RANGE,
   DEFAULT_UNIT_SYSTEM,
   DEFAULT_USER_TARGETS,
-  isRefreshTokenExpired,
-  isRefreshTokenExpiringSoon,
   THEME_MODES,
   THEME_PALETTES,
   TIME_RANGES,
@@ -23,6 +21,7 @@ import type {
   UnitSystem,
   UpdateAppSettingsInput,
 } from '@wb2/core/types';
+import { projectOAuthTokenExpiry } from '../shared/oauth-lifecycle.js';
 import type { Wb2Database } from './client.js';
 import { appSettings, oauthTokens, syncState } from './schema.js';
 
@@ -327,10 +326,7 @@ export function getSyncSourceStatuses(
       source === 'google-health'
         ? options?.googleOAuthConfigured
         : (options?.fitbodOAuthConfigured ?? true);
-    const refreshTokenExpiresAt = token?.refreshTokenExpiresAt ?? null;
-    const expired = token !== undefined && isRefreshTokenExpired(refreshTokenExpiresAt, nowMs);
-    const expiringSoon =
-      token !== undefined && !expired && isRefreshTokenExpiringSoon(refreshTokenExpiresAt, nowMs);
+    const { refreshTokenExpiresAt, expired, expiringSoon } = projectOAuthTokenExpiry(token, nowMs);
 
     if (!row && !token) {
       return {
