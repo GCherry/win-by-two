@@ -5,7 +5,8 @@ WB2 integrates with the **Google Health API (`v4`)** (`https://health.googleapis
 ## Implementation Files
 
 - [config.ts](../../apps/server/src/google/config.ts) — strict `GOOGLE_HEALTH_SCOPES`, API base URL, `.env` / `client_secret.json` loading
-- [oauth.ts](../../apps/server/src/google/oauth.ts) — OAuth 2.0 loopback flow, `withTokenRefreshLock('google-health', ...)`, token persistence & revocation
+- [oauth.ts](../../apps/server/src/google/oauth.ts) — declarative OAuth 2.0 adapters over [oauth-lifecycle.ts](../../apps/server/src/shared/oauth-lifecycle.ts) (`withTokenRefreshLock`, pre-lock fast-path, `staleAccessToken` dedup, post-fast-path `isRefreshTokenExpired`, revocation)
+- [shared/](../../apps/server/src/shared/) — shared OAuth modules (`oauth-common.ts`, `oauth-errors.ts`, `oauth-lifecycle.ts`, `oauth-callback.ts`)
 - [client.ts](../../apps/server/src/google/client.ts) — typed `dailyRollUp` and `reconcile` HTTP client, pagination, retries, expired sync-token detection
 - [parsers.ts](../../apps/server/src/google/parsers.ts) — response normalization for daily rollups, sleep, exercise, body metrics, HRV, and RHR
 - [sync.ts](../../apps/server/src/google/sync.ts) — `365d` backfill, `7d` incremental lookback, AIP-160 filters, sync-token recovery
@@ -24,7 +25,7 @@ WB2 integrates with the **Google Health API (`v4`)** (`https://health.googleapis
 
 > **Strict scope separation (PR #48, #47, #22):** Google Health API `v4` rejects access tokens carrying non-Health scopes with `403 DISALLOWED_OAUTH_SCOPES` (for example, `drive.file`). Never add Drive/Sheets scopes to `GOOGLE_HEALTH_SCOPES`. One-click Google Sheets export (`#22`) uses the separate `GOOGLE_DRIVE_SCOPES` constant and dedicated `OAuthTokenSource = 'google-drive'` token entry (without extending **Sync Source** `DataSourceId`, writing to `sync_state`, or appearing in `/api/health`'s `sources[]`).
 
-Google Drive OAuth routes live in [routes/export.ts](../../apps/server/src/routes/export.ts) and [routes/google-callback.ts](../../apps/server/src/routes/google-callback.ts):
+Google Drive OAuth routes live in [routes/export.ts](../../apps/server/src/routes/export.ts) and [routes/oauth-callback.ts](../../apps/server/src/routes/oauth-callback.ts):
 
 - `GET /auth/google-drive/start` starts a separate PKCE flow requesting strictly `drive.file` (omitting `include_granted_scopes` unconditionally, never calling `revokePoisonedGoogleHealthTokenIfNeeded`).
 - `/auth/google/callback` (and alias `GET /auth/google-drive/callback`) dispatches strictly on `PendingAuthEntry.tokenSource` stored in single-use server state, so zero extra redirect URI setup is needed for default Desktop or Web OAuth clients. Set `GOOGLE_DRIVE_REDIRECT_URI` in `.env` only if you want a separate redirect URI.

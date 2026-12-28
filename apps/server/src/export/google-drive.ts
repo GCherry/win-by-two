@@ -1,30 +1,29 @@
 import { randomBytes } from 'node:crypto';
-import { isRefreshTokenExpired, isRefreshTokenExpiringSoon } from '@wb2/core/domain';
-import type {
-  ExportErrorCode,
-  GoogleDriveExportStatus,
-} from '@wb2/core/types';
+import type { ExportErrorCode, GoogleDriveExportStatus } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
-import { getOAuthToken } from '../db/oauth.js';
+import { getOAuthToken, OAuthRefreshLockTimeoutError } from '../db/oauth.js';
 import {
   DEFAULT_GOOGLE_DRIVE_UPLOAD_URI,
   GOOGLE_DRIVE_SCOPES,
   type GoogleOAuthConfig,
 } from '../google/config.js';
-import { GoogleSyncError } from '../google/errors.js';
-import { getValidGoogleAccessToken, type GoogleOAuthDeps } from '../google/oauth.js';
+import { isGoogleInvalidGrantBody } from '../google/errors.js';
+import {
+  createGoogleDriveOAuthAdapter,
+  type GoogleOAuthDeps,
+  type GoogleOAuthErrorFactory,
+} from '../google/oauth.js';
 import { createOAuthTimeoutSignal, type ServerFetch } from '../shared/oauth-common.js';
+import { ProviderSyncError } from '../shared/oauth-errors.js';
+import { getValidOAuthAccessToken, projectOAuthTokenExpiry } from '../shared/oauth-lifecycle.js';
 
 export const GOOGLE_DRIVE_UPLOAD_TIMEOUT_MS = 30_000;
 const XLSX_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const GOOGLE_SHEETS_MIME_TYPE = 'application/vnd.google-apps.spreadsheet';
 
-export class GoogleDriveExportError extends Error {
-  readonly code: ExportErrorCode;
-  readonly status: 400 | 401 | 403 | 429 | 502 | 503;
-  readonly userMessage: string;
-  readonly requiresReconnect: boolean;
+export class GoogleDriveExportError extends ProviderSyncError<ExportErrorCode> {
+  override readonly status: 400 | 401 | 403 | 429 | 502 | 503;
 
   constructor(params: {
     code: ExportErrorCode;
@@ -34,14 +33,76 @@ export class GoogleDriveExportError extends Error {
     message?: string;
     cause?: unknown;
   }) {
-    super(params.message ?? params.userMessage, params.cause ? { cause: params.cause } : undefined);
+    super({
+      ...params,
+      retryable: params.status === 429 || params.status === 502,
+    });
     this.name = 'GoogleDriveExportError';
-    this.code = params.code;
     this.status = params.status;
-    this.userMessage = params.userMessage;
-    this.requiresReconnect = params.requiresReconnect;
   }
 }
+
+const GOOGLE_DRIVE_EXPORT_OAUTH_ERRORS: GoogleOAuthErrorFactory<GoogleDriveExportError> = {
+  createTokenExpiredError: () =>
+    new GoogleDriveExportError({
+      code: 'token_expired',
+      status: 401,
+      userMessage: 'Google Drive connection expired — reconnect to export to Google Sheets.',
+      requiresReconnect: true,
+    }),
+  createMissingAccessTokenError: () =>
+    new GoogleDriveExportError({
+      code: 'upstream_error',
+      status: 502,
+      userMessage: 'Google Drive OAuth response did not include an access token.',
+      requiresReconnect: true,
+    }),
+  classifyHttpError: (status, bodyText) => {
+    if (status === 401 || status === 403 || (status === 400 && isGoogleInvalidGrantBody(bodyText))) {
+      return new GoogleDriveExportError({
+        code: 'auth_revoked',
+        status: 403,
+        userMessage: 'Google Drive permission was revoked — reconnect to export to Google Sheets.',
+        requiresReconnect: true,
+      });
+    }
+    if (status === 429) {
+      return new GoogleDriveExportError({
+        code: 'rate_limited',
+        status: 429,
+        userMessage: 'Google Drive rate limit reached — please wait a moment and try again.',
+        requiresReconnect: false,
+      });
+    }
+    return new GoogleDriveExportError({
+      code: 'upstream_error',
+      status: 502,
+      userMessage: 'Could not reach Google Drive to refresh your connection. Please try again.',
+      requiresReconnect: false,
+    });
+  },
+  classifyError: (err) => {
+    if (err instanceof GoogleDriveExportError) {
+      return err;
+    }
+    if (err instanceof OAuthRefreshLockTimeoutError) {
+      return new GoogleDriveExportError({
+        code: 'upstream_error',
+        status: 502,
+        userMessage: 'Another sync is currently refreshing credentials — please retry in a moment.',
+        requiresReconnect: false,
+        cause: err,
+      });
+    }
+    return new GoogleDriveExportError({
+      code: 'network_error',
+      status: 502,
+      userMessage: 'Could not reach Google Drive to refresh your connection. Please try again.',
+      requiresReconnect: false,
+      cause: err,
+    });
+  },
+};
 
 export function getGoogleDriveExportStatus(
   db: Wb2Database,
@@ -65,74 +126,30 @@ export function getGoogleDriveExportStatus(
     };
   }
 
-  if (isRefreshTokenExpired(token.refreshTokenExpiresAt, nowMs)) {
+  const expiry = projectOAuthTokenExpiry(token, nowMs);
+  if (expiry.expired) {
     return {
       source: 'google-drive',
       label: 'Google Drive',
       state: 'needs-reconnect',
       oauthConfigured,
-      refreshTokenExpiresAt: token.refreshTokenExpiresAt,
+      refreshTokenExpiresAt: expiry.refreshTokenExpiresAt,
       expiringSoon: false,
       detail: 'Google Drive token expired — reconnect required',
     };
   }
 
-  const expiringSoon = isRefreshTokenExpiringSoon(token.refreshTokenExpiresAt, nowMs);
   return {
     source: 'google-drive',
     label: 'Google Drive',
     state: 'connected',
     oauthConfigured,
-    refreshTokenExpiresAt: token.refreshTokenExpiresAt,
-    expiringSoon,
-    detail: expiringSoon ? 'Token expires within 24h — reconnect soon' : 'Connected (drive.file scope)',
+    refreshTokenExpiresAt: expiry.refreshTokenExpiresAt,
+    expiringSoon: expiry.expiringSoon,
+    detail: expiry.expiringSoon
+      ? 'Token expires within 24h — reconnect soon'
+      : 'Connected (drive.file scope)',
   };
-}
-
-function mapGoogleSyncErrorToDriveError(err: GoogleSyncError): GoogleDriveExportError {
-  if (err.code === 'token_expired') {
-    return new GoogleDriveExportError({
-      code: 'token_expired',
-      status: 401,
-      userMessage: 'Google Drive connection expired — reconnect to export to Google Sheets.',
-      requiresReconnect: true,
-      cause: err,
-    });
-  }
-  if (err.code === 'auth_revoked') {
-    return new GoogleDriveExportError({
-      code: 'auth_revoked',
-      status: 403,
-      userMessage: 'Google Drive permission was revoked — reconnect to export to Google Sheets.',
-      requiresReconnect: true,
-      cause: err,
-    });
-  }
-  if (err.code === 'rate_limited') {
-    return new GoogleDriveExportError({
-      code: 'rate_limited',
-      status: 429,
-      userMessage: 'Google Drive rate limit reached — please wait a moment and try again.',
-      requiresReconnect: false,
-      cause: err,
-    });
-  }
-  if (err.code === 'missing_credentials') {
-    return new GoogleDriveExportError({
-      code: 'missing_credentials',
-      status: 503,
-      userMessage: 'Google OAuth credentials are not configured (.env or client_secret.json).',
-      requiresReconnect: false,
-      cause: err,
-    });
-  }
-  return new GoogleDriveExportError({
-    code: err.code === 'network_error' ? 'network_error' : 'upstream_error',
-    status: 502,
-    userMessage: 'Could not reach Google Drive to refresh your connection. Please try again.',
-    requiresReconnect: false,
-    cause: err,
-  });
 }
 
 function classifyDriveUploadHttpError(status: number, rawBody: string): GoogleDriveExportError {
@@ -220,23 +237,17 @@ export async function uploadWorkbookToGoogleSheets(
     });
   }
 
-  let accessToken: string;
-  try {
-    accessToken = await getValidGoogleAccessToken(db, googleConfig, {
-      source: 'google-drive',
-      scopes: GOOGLE_DRIVE_SCOPES,
-      fetchFn: deps?.fetchFn,
-      now: deps?.now,
-      sleep: deps?.sleep,
-      lockOptions: deps?.lockOptions,
-      signal: deps?.signal,
-    });
-  } catch (err) {
-    if (err instanceof GoogleSyncError) {
-      throw mapGoogleSyncErrorToDriveError(err);
-    }
-    throw err;
-  }
+  const adapter = createGoogleDriveOAuthAdapter(googleConfig, {
+    scopes: GOOGLE_DRIVE_SCOPES,
+    errors: GOOGLE_DRIVE_EXPORT_OAUTH_ERRORS,
+  });
+  const accessToken = await getValidOAuthAccessToken(db, adapter, {
+    fetchFn: deps?.fetchFn,
+    now: deps?.now,
+    sleep: deps?.sleep,
+    lockOptions: deps?.lockOptions,
+    signal: deps?.signal,
+  });
 
   const boundary = `wb2_${randomBytes(16).toString('hex')}`;
   const metadataJson = JSON.stringify({

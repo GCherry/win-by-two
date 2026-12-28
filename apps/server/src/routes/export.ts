@@ -14,7 +14,7 @@ import { GOOGLE_DRIVE_SCOPES } from '../google/config.js';
 import { buildGoogleAuthUrl, disconnectGoogleToken } from '../google/oauth.js';
 import { readOptionalJsonObject } from '../shared/http-errors.js';
 import type { AppRouteContext } from './context.js';
-import { handleGoogleOAuthCallback } from './google-callback.js';
+import { handleGoogleOAuthCallback } from './oauth-callback.js';
 
 const XLSX_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';

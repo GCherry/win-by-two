@@ -4,10 +4,11 @@ WB2 integrates with Fitbod's official beta MCP server (`https://fitbod-mcp.fitbo
 
 ## Implementation Files
 
-- [shared/](../../apps/server/src/shared/) — shared server plumbing (`env.ts`, `oauth-common.ts`, `sync-state.ts`, `http-errors.ts`, `sleep.ts`) reused by Fitbod and Google integrations
+- [shared/](../../apps/server/src/shared/) — shared server plumbing (`env.ts`, `oauth-common.ts`, `oauth-errors.ts`, `oauth-lifecycle.ts`, `oauth-callback.ts`, `sync-state.ts`, `http-errors.ts`, `sleep.ts`) reused by Fitbod and Google integrations
 - [config.ts](../../apps/server/src/fitbod/config.ts) — defaults, `.env`/`PORT` overrides, and HTTPS endpoint pinning (`assertSafeOAuthEndpoint`)
 - [discovery.ts](../../apps/server/src/fitbod/discovery.ts) — RFC 9728 / RFC 8414 discovery, per-`fetchFn` `WeakMap` 1h TTL cache, error invalidation, exact RFC 9207 `issuer` capture
-- [oauth.ts](../../apps/server/src/fitbod/oauth.ts) — PKCE `S256` flow, real-refresh-first token rotation (calling `withTokenRefreshLock` from [db/oauth.ts](../../apps/server/src/db/oauth.ts)), and best-effort revocation
+- [oauth.ts](../../apps/server/src/fitbod/oauth.ts) — thin PKCE `S256` adapter over [oauth-lifecycle.ts](../../apps/server/src/shared/oauth-lifecycle.ts) with real-refresh-first token rotation (calling `withTokenRefreshLock` from [db/oauth.ts](../../apps/server/src/db/oauth.ts)), RFC 9207 `iss` validation, and best-effort revocation
+- [oauth-callback.ts](../../apps/server/src/routes/oauth-callback.ts) — unified callback handler delegating to [oauth-callback.ts](../../apps/server/src/shared/oauth-callback.ts)
 - [client.ts](../../apps/server/src/fitbod/client.ts) — Streamable HTTP MCP client (`@modelcontextprotocol/sdk`), concurrency helper, retry/backoff logic
 - [parsers.ts](../../apps/server/src/fitbod/parsers.ts) — structured/JSON MCP payload extraction and SI unit normalization (`kg`, `m`)
 - [sync.ts](../../apps/server/src/fitbod/sync.ts) — backfill/incremental/full sync orchestration with in-process `WeakMap` single-flight deduplication (`createDbSingleFlight`), cached detail skip, SQLite checkpointing

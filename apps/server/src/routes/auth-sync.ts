@@ -6,7 +6,6 @@ import {
   buildFitbodAuthUrl,
   disconnectFitbod,
   discoverFitbodOAuthMetadata,
-  exchangeFitbodAuthCode,
 } from '../fitbod/oauth.js';
 import { syncFitbod } from '../fitbod/sync.js';
 import { GoogleSyncError } from '../google/errors.js';
@@ -17,10 +16,9 @@ import {
 } from '../google/oauth.js';
 import { syncGoogleHealth } from '../google/sync.js';
 import { mapSyncErrorCodeToHttpStatus, readOptionalJsonObject } from '../shared/http-errors.js';
-import { recordSyncState } from '../shared/sync-state.js';
 import { runParallelSync } from '../sync/orchestrator.js';
-import { buildWebRedirectUrl, type AppRouteContext } from './context.js';
-import { handleGoogleOAuthCallback } from './google-callback.js';
+import type { AppRouteContext } from './context.js';
+import { handleFitbodOAuthCallback, handleGoogleOAuthCallback } from './oauth-callback.js';
 
 export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void {
   const {
@@ -115,129 +113,7 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
     }
   });
 
-  app.get('/auth/fitbod/callback', async (c) => {
-    const fitbodConfig = resolveFitbodConfig();
-    const oauthError = c.req.query('error');
-    const state = c.req.query('state');
-
-    if (oauthError) {
-      const validPending = state ? fitbodStateStore.consume(state, getNow().getTime()) : null;
-      if (validPending) {
-        const nowIso = getNow().toISOString();
-        recordSyncState(dbHandle.db, 'fitbod', {
-          status: 'needs-reconnect',
-          lastAttemptAt: nowIso,
-          lastErrorCode: 'auth_revoked',
-          lastErrorMessage: `Fitbod OAuth denied (${oauthError}) — Reconnect required`,
-          updatedAt: nowIso,
-        });
-      }
-      return c.redirect(
-        buildWebRedirectUrl(fitbodConfig.webAppUrl, validPending?.returnPath ?? '/', {
-          oauth: 'fitbod',
-          status: 'error',
-          reason: oauthError,
-        }),
-        302,
-      );
-    }
-
-    const code = c.req.query('code');
-    if (!code || !state) {
-      return c.json({ error: 'Missing OAuth code or state parameter' }, 400);
-    }
-
-    const pending = fitbodStateStore.consume(state, getNow().getTime());
-    if (!pending) {
-      return c.redirect(
-        buildWebRedirectUrl(fitbodConfig.webAppUrl, '/', {
-          oauth: 'fitbod',
-          status: 'error',
-          reason: 'invalid_state',
-        }),
-        302,
-      );
-    }
-
-    // RFC 9207 §2.4: reject duplicate, mismatched, or missing required issuer before exchanging the code.
-    const issValues = c.req.queries('iss') ?? [];
-    const callbackIss = issValues[0];
-    if (
-      pending.expectedIssuer !== undefined &&
-      (issValues.length > 1 ||
-        (pending.requireIssuerParam && !callbackIss) ||
-        (callbackIss !== undefined && callbackIss !== pending.expectedIssuer))
-    ) {
-      const nowIso = getNow().toISOString();
-      recordSyncState(dbHandle.db, 'fitbod', {
-        status: 'needs-reconnect',
-        lastAttemptAt: nowIso,
-        lastErrorCode: 'auth_revoked',
-        lastErrorMessage: 'Fitbod OAuth issuer mismatch — Reconnect required',
-        updatedAt: nowIso,
-      });
-      return c.redirect(
-        buildWebRedirectUrl(fitbodConfig.webAppUrl, pending.returnPath, {
-          oauth: 'fitbod',
-          status: 'error',
-          reason: 'invalid_issuer',
-        }),
-        302,
-      );
-    }
-
-    try {
-      const metadata = await discoverFitbodOAuthMetadata(fitbodConfig, {
-        fetchFn: options?.fetchFn,
-        now: getNow,
-      });
-      const { returnPath } = await exchangeFitbodAuthCode(
-        dbHandle.db,
-        fitbodConfig,
-        metadata,
-        { code, pending },
-        {
-          fetchFn: options?.fetchFn,
-          now: getNow,
-        },
-      );
-
-      // Trigger automatic sync immediately after OAuth callback without blocking browser redirect
-      const syncPromise = syncFitbod(dbHandle.db, fitbodConfig, {
-        fetchFn: options?.fetchFn,
-        now: getNow,
-        sleep: options?.sleep,
-        mcpClientFactory: options?.fitbodMcpClientFactory,
-      }).catch(() => undefined);
-      options?.onAutoSyncScheduled?.(syncPromise);
-
-      return c.redirect(
-        buildWebRedirectUrl(fitbodConfig.webAppUrl, returnPath, {
-          oauth: 'fitbod',
-          status: 'connected',
-        }),
-        302,
-      );
-    } catch (err) {
-      const message =
-        err instanceof FitbodSyncError ? err.userMessage : 'Fitbod OAuth callback failed';
-      const nowIso = getNow().toISOString();
-      recordSyncState(dbHandle.db, 'fitbod', {
-        status: 'needs-reconnect',
-        lastAttemptAt: nowIso,
-        lastErrorCode: err instanceof FitbodSyncError ? err.code : 'auth_revoked',
-        lastErrorMessage: message,
-        updatedAt: nowIso,
-      });
-      return c.redirect(
-        buildWebRedirectUrl(fitbodConfig.webAppUrl, pending.returnPath, {
-          oauth: 'fitbod',
-          status: 'error',
-        }),
-        302,
-      );
-    }
-  });
+  app.get('/auth/fitbod/callback', (c) => handleFitbodOAuthCallback(c, ctx));
 
   app.post('/auth/fitbod/disconnect', async (c) => {
     const fitbodConfig = resolveFitbodConfig();

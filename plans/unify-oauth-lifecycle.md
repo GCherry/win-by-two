@@ -118,66 +118,78 @@ Issue `#98` triaged and claimed (`@me`, `ready-for-agent`, `work-started`, `enha
 
 ### Phase 1: Failing-Before Regression & Structural Guard Tests (Red)
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 06:36:27 AM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 06:37:36 AM PST
 
-- [ ] Add `apps/server/src/__tests__/oauth-lifecycle.test.ts` covering Google pre-lock fast-path, `staleAccessToken` dedup, transactional stale `token_expired` recovery, `isRefreshTokenExpired` gating (`A1`), missing `access_token` on refresh, direct `GoogleDriveExportError` throwing without `GoogleSyncError` wrapping, `projectOAuthTokenExpiry` parity, `executeOAuthCallback` single-use state + ADR-0002 + RFC 9207 `iss` invariants, and static structural checks (pinned clocks, low-entropy synthetic tokens)
-- [ ] Run targeted server tests and confirm expected failing-before Red phase prior to production edits
+- [x] Add `apps/server/src/__tests__/oauth-lifecycle.test.ts` covering Google pre-lock fast-path, `staleAccessToken` dedup, transactional stale `token_expired` recovery, `isRefreshTokenExpired` gating (`A1`), missing `access_token` on refresh, direct `GoogleDriveExportError` throwing without `GoogleSyncError` wrapping, `projectOAuthTokenExpiry` parity, `executeOAuthCallback` single-use state + ADR-0002 + RFC 9207 `iss` invariants, and static structural checks (pinned clocks, low-entropy synthetic tokens)
+- [x] Run targeted server tests and confirm expected failing-before Red phase prior to production edits
 
 #### Verification Plan
 
 - `pnpm --filter @wb2/server test -- src/__tests__/oauth-lifecycle.test.ts` exits `1` on the expected pre-refactor gaps before editing production code.
+  - **Result (`exit 1`, task-149):** `1 failed | 33 passed | 2 skipped (36)` test files, `6 failed | 228 passed | 2 skipped (236)` tests. Expected failures: (1) Google pre-lock fast-path, (2) Google transactional stale `token_expired` recovery, (3) Google `isRefreshTokenExpired` post-fast-path gating, (4) Google refresh HTTP 200 missing `access_token`, (5) `GoogleDriveExportError` direct throw without `GoogleSyncError` wrapping, (6) static structural invariants (`mapGoogleSyncErrorToDriveError`, `recordGoogleSyncStateIfApplicable`, `routes/google-callback.ts` removal, and `=== 'google-health'` branching).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Added `apps/server/src/__tests__/oauth-lifecycle.test.ts` using pinned clocks and low-entropy synthetic fixture tokens. Confirmed 6 expected failing-before tests prior to editing production code.
 
 ### Phase 2: Shared OAuth Engine, Provider Adapters, Callback State Machine & Doc Sync (Green + Refactor)
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 06:36:27 AM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 06:38:25 AM PST
 
-- [ ] Create `apps/server/src/shared/oauth-errors.ts` (`ProviderSyncError` and shared error constants/option helpers)
-- [ ] Create `apps/server/src/shared/oauth-lifecycle.ts` (`OAuthProviderAdapter`, `projectOAuthTokenExpiry`, `isAccessTokenFresh`, `buildOAuthAuthUrl`, `exchangeOAuthAuthCode`, `refreshOAuthAccessToken`, `getValidOAuthAccessToken`, `disconnectOAuthToken`)
-- [ ] Create `apps/server/src/shared/oauth-callback.ts` (`buildWebRedirectUrl` with `sanitizeReturnPath` and `executeOAuthCallback`)
-- [ ] Refactor `apps/server/src/fitbod/{errors,oauth}.ts` (`FitbodSyncError`, `createFitbodOAuthAdapter`, `validateFitbodCallbackIssuer`)
-- [ ] Refactor `apps/server/src/google/{errors,oauth}.ts` (`GoogleSyncError`, `isGoogleInvalidGrantBody`, `createGoogleHealthOAuthAdapter`, `createGoogleDriveOAuthAdapter`, delete `recordGoogleSyncStateIfApplicable` and `=== 'google-health'` branching)
-- [ ] Refactor `apps/server/src/export/google-drive.ts` (`GoogleDriveExportError` direct adapter factory, delete `mapGoogleSyncErrorToDriveError`, reuse `projectOAuthTokenExpiry`) and `apps/server/src/db/settings.ts` (reuse `projectOAuthTokenExpiry`)
-- [ ] Add `apps/server/src/routes/oauth-callback.ts`, remove `apps/server/src/routes/google-callback.ts`, and wire `routes/{auth-sync,export,context}.ts`
-- [ ] Update `docs/integrations/fitbod-mcp.md` and `docs/integrations/google-health-api.md` module links
+- [x] Create `apps/server/src/shared/oauth-errors.ts` (`ProviderSyncError` and shared error constants/option helpers)
+- [x] Create `apps/server/src/shared/oauth-lifecycle.ts` (`OAuthProviderAdapter`, `projectOAuthTokenExpiry`, `isAccessTokenFresh`, `buildOAuthAuthUrl`, `exchangeOAuthAuthCode`, `refreshOAuthAccessToken`, `getValidOAuthAccessToken`, `disconnectOAuthToken`)
+- [x] Create `apps/server/src/shared/oauth-callback.ts` (`buildWebRedirectUrl` with `sanitizeReturnPath` and `executeOAuthCallback`)
+- [x] Refactor `apps/server/src/fitbod/{errors,oauth}.ts` (`FitbodSyncError`, `createFitbodOAuthAdapter`, `validateFitbodCallbackIssuer`)
+- [x] Refactor `apps/server/src/google/{errors,oauth}.ts` (`GoogleSyncError`, `isGoogleInvalidGrantBody`, `createGoogleHealthOAuthAdapter`, `createGoogleDriveOAuthAdapter`, delete `recordGoogleSyncStateIfApplicable` and conditional `=== 'google-health'` branching)
+- [x] Refactor `apps/server/src/export/google-drive.ts` (`GoogleDriveExportError` direct adapter factory, delete `mapGoogleSyncErrorToDriveError`, reuse `projectOAuthTokenExpiry`) and `apps/server/src/db/settings.ts` (reuse `projectOAuthTokenExpiry`)
+- [x] Add `apps/server/src/routes/oauth-callback.ts`, remove `apps/server/src/routes/google-callback.ts`, and wire `routes/{auth-sync,export,context}.ts`
+- [x] Update `docs/integrations/fitbod-mcp.md` and `docs/integrations/google-health-api.md` module links
 
 #### Verification Plan
 
 - All tests in `apps/server/src/__tests__/oauth-lifecycle.test.ts` and existing OAuth/security/export/contract test suites pass with zero regressions.
+  - **Result (`exit 0`, task-190):** `oauth-lifecycle.test.ts` and all 34 server test files passed (`234 passed | 2 skipped`). Note: Strengthened the `staleAccessToken` test to assert both rotated (`0` HTTP calls) and matching (`1` HTTP call) paths without type casts, and narrowed the static `google/oauth.ts` check to forbid conditional `if (...) === 'google-health'` and ternary branching while allowing the `.find((s) => s.source === 'google-health')` lookup inside `disconnectGoogleHealth`.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Implemented `shared/oauth-errors.ts`, `shared/oauth-lifecycle.ts`, and `shared/oauth-callback.ts`; migrated Fitbod, Google Health, Google Drive, `db/settings.ts`, and callback route handlers onto declarative adapter/target maps; removed `mapGoogleSyncErrorToDriveError`, `recordGoogleSyncStateIfApplicable`, and `routes/google-callback.ts`; and updated integration docs links.
 
 ### Phase 3: Full Verification, Self-Review & Plan Write-Back
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 06:36:27 AM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 06:41:46 AM PST
 
-- [ ] Run `pnpm verify && pnpm exec eslint . --max-warnings 0` (exit `0`, `0` errors, `0` warnings)
-- [ ] Run `guard.py --check-probes` and `guard.py --role engineering --base main` (exit `0`)
-- [ ] Verify `git diff --stat main` touches zero forbidden surfaces (`gh-pages`, `oauth-client.json`, `pnpm-lock.yaml`, `apps/server/drizzle/`, `apps/server/src/db/schema.ts`, `eslint.config.mjs`)
-- [ ] Complete self-review of `git diff main`, record exact Verification Evidence, fill `## Final Recap` and `## Deployment Plan`, commit cleanly, and sync Issue `#98` checkboxes
+- [x] Run `pnpm verify && pnpm exec eslint . --max-warnings 0` (exit `0`, `0` errors, `0` warnings)
+- [x] Run `guard.py --check-probes` and `guard.py --role engineering --base main` (exit `0`)
+- [x] Verify `git diff --stat main` touches zero forbidden surfaces (`gh-pages`, `oauth-client.json`, `pnpm-lock.yaml`, `apps/server/drizzle/`, `apps/server/src/db/schema.ts`, `eslint.config.mjs`)
+- [x] Complete self-review of `git diff main`, record exact Verification Evidence, fill `## Final Recap` and `## Deployment Plan`, commit cleanly, and sync Issue `#98` checkboxes
 
 #### Verification Plan
 
 - `pnpm verify && pnpm exec eslint . --max-warnings 0` exits `0`.
+  - **Result (`exit 0`, task-190):**
+    - `eslint .` and `eslint . --max-warnings 0`: `0` errors, `0` warnings
+    - `pnpm -r typecheck` & `pnpm build`: all 3 workspace packages clean
+    - `packages/core`: `4 passed (4)` test files, `41 passed (41)` tests
+    - `apps/server`: `34 passed | 2 skipped (36)` test files, `234 passed | 2 skipped (236)` tests (opt-in `fitbod.live.test.ts` and `google.live.test.ts` skipped)
+    - `apps/web`: `6 passed (6)` test files, `46 passed (46)` tests
+    - `pnpm validate:repo`: `9/9` `[PASS]` (`30` archived plans checked, `53` Markdown files / `0` broken relative links, `18` glossary `_Avoid_` terms checked)
+    - Explicitly skipped locally: opt-in `*.live.test.ts` smoke tests and Playwright `pnpm test:e2e` (covered by PR CI).
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two --base main` exits `0`.
+  - **Result (`exit 0`):** `[PASS] Zero [DEBUG-...] probes detected.`
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role engineering --root /home/antigravity/GCherry/win-by-two --base main` exits `0`.
+  - **Result (`exit 0`):** `[PASS] Role 'engineering' write-scope check passed.`
 
 #### Phase Summary
 
-_(write when phase completes)_
+All verification gates passed with `0` errors and `0` warnings. Diff touches zero forbidden surfaces (`gh-pages`, `oauth-client.json`, `pnpm-lock.yaml`, migrations, `schema.ts`, `eslint.config.mjs`). Ready for independent read-only `Reviewer` (`L2`) and `Planner` `Acceptance Check` (`T4`).
 
 ## Final Recap
 
-_(write when all phases complete)_
+Unified OAuth token acquisition, serialized refresh locking, callback state consumption, best-effort revocation, refresh-token expiry projection, and base provider error mapping behind three shared modules under `apps/server/src/shared/` (`oauth-errors.ts`, `oauth-lifecycle.ts`, `oauth-callback.ts`), migrating Fitbod, Google Health, Google Drive, `db/settings.ts`, and `routes/oauth-callback.ts` (replacing `routes/google-callback.ts`). Preserved PR #93 real-refresh-first on Fitbod and post-fast-path `isRefreshTokenExpired` gating on Google (`A1`), maintained strict `fitbod/` <-> `google/` isolation (`A2`), and eliminated `mapGoogleSyncErrorToDriveError`, `recordGoogleSyncStateIfApplicable`, and scattered `=== 'google-health'` branching.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+**Two-way door (local server refactor):** Zero SQLite migrations, zero `gh-pages`/`oauth-client.json` changes, zero `pnpm-lock.yaml` edits, and zero wire-contract changes. Reverting the squash-merge PR cleanly restores the prior per-provider OAuth implementations. Archive this plan to `plans/archive/unify-oauth-lifecycle.md` during `Release` (`pre-merge`) after `Reviewer` (`L2`) and `Acceptance Check` (`T4`) pass.

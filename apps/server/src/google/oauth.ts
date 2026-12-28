@@ -1,29 +1,27 @@
 import { eq } from 'drizzle-orm';
-import { isRefreshTokenExpired } from '@wb2/core/domain';
-import type { SyncSourceStatus } from '@wb2/core/types';
+import type { DataSourceId, SyncSourceStatus } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import {
   deleteOAuthToken,
   getOAuthToken,
-  OAuthRefreshLockTimeoutError,
-  upsertOAuthToken,
-  withTokenRefreshLock,
   type OAuthTokenRecord,
-  type TokenRefreshLockOptions,
 } from '../db/oauth.js';
 import { syncState } from '../db/schema.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
 import {
-  createOAuthTimeoutSignal,
-  DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
-  generatePkcePair,
   PendingOAuthStateStore,
   revokeOAuthTokenBestEffort,
-  sanitizeReturnPath,
   type PendingAuthEntry,
-  type ServerFetch,
 } from '../shared/oauth-common.js';
-import { recordSyncState, type SyncStatePatch } from '../shared/sync-state.js';
+import type { ProviderSyncError } from '../shared/oauth-errors.js';
+import {
+  buildOAuthAuthUrl,
+  disconnectOAuthToken,
+  exchangeOAuthAuthCode,
+  getValidOAuthAccessToken,
+  type OAuthLifecycleDeps,
+  type OAuthProviderAdapter,
+} from '../shared/oauth-lifecycle.js';
 import {
   GOOGLE_DRIVE_SCOPES,
   GOOGLE_HEALTH_SCOPES,
@@ -32,40 +30,160 @@ import {
 import {
   classifyGoogleError,
   classifyGoogleHttpError,
+  createMissingCredentialsError,
   createTokenExpiredError,
   GoogleSyncError,
 } from './errors.js';
 
 export type GoogleOAuthTokenSource = 'google-health' | 'google-drive';
 
-export interface GoogleOAuthDeps {
+export interface GoogleOAuthDeps extends OAuthLifecycleDeps {
   source?: GoogleOAuthTokenSource;
   scopes?: readonly string[];
-  fetchFn?: ServerFetch;
-  now?: () => Date;
-  sleep?: (ms: number) => Promise<void>;
-  lockOptions?: Omit<TokenRefreshLockOptions, 'now' | 'sleep'>;
-  refreshTimeoutMs?: number;
-  signal?: AbortSignal;
+  forceRefresh?: boolean;
+  staleAccessToken?: string;
+}
+
+export interface GoogleOAuthErrorFactory<TError extends ProviderSyncError<string>> {
+  createTokenExpiredError(): TError;
+  createMissingAccessTokenError(phase: 'exchange' | 'refresh'): TError;
+  classifyHttpError(status: number, bodyText: string): TError;
+  classifyError(err: unknown): TError;
+}
+
+interface GoogleSourcePolicy {
+  readonly syncStateSource: DataSourceId | null;
+  readonly defaultScopes: readonly string[];
+  readonly recordMissingTokenInSyncState: boolean;
+  readonly recordTransientErrorInSyncState: boolean;
 }
 
 const ACCESS_TOKEN_REFRESH_BUFFER_MS = 60 * 1000;
 
-function defaultScopesForSource(source: GoogleOAuthTokenSource): readonly string[] {
-  return source === 'google-drive' ? GOOGLE_DRIVE_SCOPES : GOOGLE_HEALTH_SCOPES;
+// Declarative policy map isolates export-only 'google-drive' from sync_state and /api/health (ADR-0002).
+const GOOGLE_SOURCE_POLICIES: Record<GoogleOAuthTokenSource, GoogleSourcePolicy> = {
+  'google-health': {
+    syncStateSource: 'google-health',
+    defaultScopes: GOOGLE_HEALTH_SCOPES,
+    recordMissingTokenInSyncState: true,
+    recordTransientErrorInSyncState: true,
+  },
+  'google-drive': {
+    syncStateSource: null,
+    defaultScopes: GOOGLE_DRIVE_SCOPES,
+    recordMissingTokenInSyncState: false,
+    recordTransientErrorInSyncState: false,
+  },
+};
+
+const GOOGLE_SYNC_OAUTH_ERRORS: GoogleOAuthErrorFactory<GoogleSyncError> = {
+  createTokenExpiredError,
+  createMissingAccessTokenError: (phase) =>
+    new GoogleSyncError({
+      code: 'upstream_error',
+      userMessage:
+        phase === 'exchange'
+          ? 'Google OAuth response did not include an access token'
+          : 'Google token refresh did not return an access token',
+      retryable: false,
+      requiresReconnect: true,
+    }),
+  classifyHttpError: classifyGoogleHttpError,
+  classifyError: classifyGoogleError,
+};
+
+function requireGoogleConfig(config: GoogleOAuthConfig | null): GoogleOAuthConfig {
+  if (!config) {
+    throw createMissingCredentialsError();
+  }
+  return config;
 }
 
-// Only 'google-health' is a Sync Source in sync_state; export-only tokens such as 'google-drive'
-// live strictly in oauth_tokens / oauth_refresh_locks so they never leak into /api/health.
-function recordGoogleSyncStateIfApplicable(
-  db: Wb2Database,
+function buildGoogleOAuthAdapter<TError extends ProviderSyncError<string>>(
   source: GoogleOAuthTokenSource,
-  patch: SyncStatePatch,
-): void {
-  if (source === 'google-health') {
-    recordSyncState(db, 'google-health', patch);
-  }
+  config: GoogleOAuthConfig | null,
+  options: {
+    scopes?: readonly string[];
+    errors: GoogleOAuthErrorFactory<TError>;
+  },
+): OAuthProviderAdapter<TError> {
+  const policy = GOOGLE_SOURCE_POLICIES[source];
+  const defaultScope = (options.scopes ?? policy.defaultScopes).join(' ');
+
+  return {
+    source,
+    syncStateSource: policy.syncStateSource,
+    accessTokenRefreshBufferMs: ACCESS_TOKEN_REFRESH_BUFFER_MS,
+    // Evaluate local refresh expiry only after the pre-lock access-token freshness fast-path (A1).
+    shortCircuitOnExpiredRefreshToken: true,
+    clearRefreshExpiryOnRotationWithoutTtl: false,
+    recordMissingTokenInSyncState: policy.recordMissingTokenInSyncState,
+    recordTransientErrorInSyncState: policy.recordTransientErrorInSyncState,
+    resolveDefaultScope: (deps) => {
+      const overrideScopes = (deps as GoogleOAuthDeps | undefined)?.scopes;
+      return overrideScopes ? overrideScopes.join(' ') : defaultScope;
+    },
+    resolveTokenEndpoint: async () => requireGoogleConfig(config).tokenUri,
+    buildExchangeParams: ({ code, pending }) => {
+      const cfg = requireGoogleConfig(config);
+      return new URLSearchParams({
+        code,
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        redirect_uri: pending.redirectUri,
+        grant_type: 'authorization_code',
+        code_verifier: pending.codeVerifier,
+      });
+    },
+    buildRefreshParams: (refreshToken) => {
+      const cfg = requireGoogleConfig(config);
+      return new URLSearchParams({
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+      });
+    },
+    resolveRevocationParams: async () =>
+      config ? { revocationEndpoint: config.revokeUri } : null,
+    createTokenExpiredError: () => options.errors.createTokenExpiredError(),
+    createMissingAccessTokenError: (phase) => options.errors.createMissingAccessTokenError(phase),
+    classifyHttpError: (status, bodyText) => options.errors.classifyHttpError(status, bodyText),
+    classifyError: (err) => options.errors.classifyError(err),
+  };
 }
+
+export function createGoogleHealthOAuthAdapter(
+  config: GoogleOAuthConfig | null,
+  scopes?: readonly string[],
+): OAuthProviderAdapter<GoogleSyncError> {
+  return buildGoogleOAuthAdapter('google-health', config, {
+    scopes,
+    errors: GOOGLE_SYNC_OAUTH_ERRORS,
+  });
+}
+
+export function createGoogleDriveOAuthAdapter<TError extends ProviderSyncError<string>>(
+  config: GoogleOAuthConfig | null,
+  options: {
+    scopes?: readonly string[];
+    errors: GoogleOAuthErrorFactory<TError>;
+  },
+): OAuthProviderAdapter<TError> {
+  return buildGoogleOAuthAdapter('google-drive', config, options);
+}
+
+const GOOGLE_ADAPTER_FACTORIES: Record<
+  GoogleOAuthTokenSource,
+  (config: GoogleOAuthConfig | null, scopes?: readonly string[]) => OAuthProviderAdapter<GoogleSyncError>
+> = {
+  'google-health': createGoogleHealthOAuthAdapter,
+  'google-drive': (config, scopes) =>
+    createGoogleDriveOAuthAdapter(config, {
+      scopes,
+      errors: GOOGLE_SYNC_OAUTH_ERRORS,
+    }),
+};
 
 export function isDisallowedOAuthScopesSyncState(
   row:
@@ -130,38 +248,22 @@ export function buildGoogleAuthUrl(
   },
 ): { url: string; state: string } {
   const source: GoogleOAuthTokenSource = options?.source ?? 'google-health';
-  const scopes = options?.scopes ?? defaultScopesForSource(source);
-  const redirectUri = options?.redirectUri ?? config.redirectUri;
-  const returnPath = sanitizeReturnPath(options?.returnPath);
-  const { codeVerifier, codeChallenge } = generatePkcePair();
-  const state = stateStore.create(
-    { codeVerifier, redirectUri, returnPath, tokenSource: source },
-    options?.nowMs ?? Date.now(),
-  );
+  const scopes = options?.scopes ?? GOOGLE_SOURCE_POLICIES[source].defaultScopes;
 
   // Never set include_granted_scopes=true: Google would re-attach non-Health scopes and trigger
   // 403 DISALLOWED_OAUTH_SCOPES on Google Health API v4 (ADR-0002).
-  const authUrl = new URL(config.authUri);
-  authUrl.searchParams.set('client_id', config.clientId);
-  authUrl.searchParams.set('redirect_uri', redirectUri);
-  authUrl.searchParams.set('response_type', 'code');
-  authUrl.searchParams.set('scope', scopes.join(' '));
-  authUrl.searchParams.set('access_type', 'offline');
-  authUrl.searchParams.set('prompt', 'consent');
-  authUrl.searchParams.set('state', state);
-  authUrl.searchParams.set('code_challenge', codeChallenge);
-  authUrl.searchParams.set('code_challenge_method', 'S256');
-
-  return { url: authUrl.toString(), state };
-}
-
-interface GoogleTokenResponse {
-  access_token: string;
-  refresh_token?: string;
-  expires_in?: number;
-  refresh_token_expires_in?: number;
-  scope?: string;
-  token_type?: string;
+  return buildOAuthAuthUrl(
+    {
+      authorizationEndpoint: config.authUri,
+      clientId: config.clientId,
+      redirectUri: config.redirectUri,
+      scope: scopes.join(' '),
+      extraParams: { access_type: 'offline', prompt: 'consent' },
+      pendingState: { tokenSource: source },
+    },
+    stateStore,
+    options,
+  );
 }
 
 export async function exchangeGoogleAuthCode(
@@ -171,79 +273,12 @@ export async function exchangeGoogleAuthCode(
   deps?: GoogleOAuthDeps,
 ): Promise<{ token: OAuthTokenRecord; returnPath: string }> {
   const source: GoogleOAuthTokenSource = deps?.source ?? 'google-health';
-  const defaultScopes = deps?.scopes ?? defaultScopesForSource(source);
-  const nowDate = deps?.now ? deps.now() : new Date();
-  const nowMs = nowDate.getTime();
-  const nowIso = nowDate.toISOString();
-  const { pending } = params;
-
-  const fetchFn = deps?.fetchFn ?? fetch;
-  const body = new URLSearchParams({
-    code: params.code,
-    client_id: config.clientId,
-    client_secret: config.clientSecret,
-    redirect_uri: pending.redirectUri,
-    grant_type: 'authorization_code',
-    code_verifier: pending.codeVerifier,
-  });
-
-  let response: Response;
-  try {
-    response = await fetchFn(config.tokenUri, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-    });
-  } catch (err) {
-    throw classifyGoogleError(err);
-  }
-
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => '');
-    throw classifyGoogleHttpError(response.status, errorText);
-  }
-
-  const payload = (await response.json()) as GoogleTokenResponse;
-  if (!payload.access_token) {
-    throw new GoogleSyncError({
-      code: 'upstream_error',
-      userMessage: 'Google OAuth response did not include an access token',
-      retryable: false,
-      requiresReconnect: true,
-    });
-  }
-
-  const expiresAt =
-    typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in)
-      ? new Date(nowMs + payload.expires_in * 1000).toISOString()
-      : null;
-
-  const refreshTokenExpiresAt =
-    typeof payload.refresh_token_expires_in === 'number' &&
-    Number.isFinite(payload.refresh_token_expires_in)
-      ? new Date(nowMs + payload.refresh_token_expires_in * 1000).toISOString()
-      : null;
-
-  const token = upsertOAuthToken(db, {
-    source,
-    accessToken: payload.access_token,
-    refreshToken: payload.refresh_token,
-    tokenType: payload.token_type ?? 'Bearer',
-    scope: payload.scope ?? defaultScopes.join(' '),
-    expiresAt,
-    refreshTokenExpiresAt,
-  });
-
-  // Match Fitbod's callback transition so UI immediately reflects the background auto-sync run.
-  recordGoogleSyncStateIfApplicable(db, source, {
-    status: 'syncing',
-    lastAttemptAt: nowIso,
-    lastErrorCode: null,
-    lastErrorMessage: null,
-    updatedAt: nowIso,
-  });
-
-  return { token, returnPath: pending.returnPath };
+  return exchangeOAuthAuthCode(
+    db,
+    GOOGLE_ADAPTER_FACTORIES[source](config, deps?.scopes),
+    params,
+    deps,
+  );
 }
 
 export async function getValidGoogleAccessToken(
@@ -252,140 +287,11 @@ export async function getValidGoogleAccessToken(
   deps?: GoogleOAuthDeps,
 ): Promise<string> {
   const source: GoogleOAuthTokenSource = deps?.source ?? 'google-health';
-  try {
-    return await withTokenRefreshLock(
-      db,
-      source,
-      async () => {
-        const nowDate = deps?.now ? deps.now() : new Date();
-        const nowMs = nowDate.getTime();
-        const nowIso = nowDate.toISOString();
-
-        const token = getOAuthToken(db, source);
-        if (!token) {
-          const err = createTokenExpiredError();
-          recordGoogleSyncStateIfApplicable(db, source, {
-            status: 'needs-reconnect',
-            lastAttemptAt: nowIso,
-            lastErrorCode: err.code,
-            lastErrorMessage: err.userMessage,
-            updatedAt: nowIso,
-          });
-          throw err;
-        }
-
-        if (isRefreshTokenExpired(token.refreshTokenExpiresAt, nowMs)) {
-          const err = createTokenExpiredError();
-          recordGoogleSyncStateIfApplicable(db, source, {
-            status: 'needs-reconnect',
-            lastAttemptAt: nowIso,
-            lastErrorCode: err.code,
-            lastErrorMessage: err.userMessage,
-            updatedAt: nowIso,
-          });
-          throw err;
-        }
-
-        const accessExpiresMs = token.expiresAt ? Date.parse(token.expiresAt) : Number.NaN;
-        if (
-          Number.isFinite(accessExpiresMs) &&
-          accessExpiresMs - nowMs > ACCESS_TOKEN_REFRESH_BUFFER_MS
-        ) {
-          return token.accessToken;
-        }
-
-        if (!token.refreshToken) {
-          const err = createTokenExpiredError();
-          recordGoogleSyncStateIfApplicable(db, source, {
-            status: 'needs-reconnect',
-            lastAttemptAt: nowIso,
-            lastErrorCode: err.code,
-            lastErrorMessage: err.userMessage,
-            updatedAt: nowIso,
-          });
-          throw err;
-        }
-
-        const { signal, cleanup } = createOAuthTimeoutSignal(
-          deps?.refreshTimeoutMs ?? DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
-          deps?.signal,
-        );
-        try {
-          const fetchFn = deps?.fetchFn ?? fetch;
-          const body = new URLSearchParams({
-            client_id: config.clientId,
-            client_secret: config.clientSecret,
-            refresh_token: token.refreshToken,
-            grant_type: 'refresh_token',
-          });
-
-          let response: Response;
-          try {
-            response = await fetchFn(config.tokenUri, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-              body: body.toString(),
-              signal,
-            });
-          } catch (err) {
-            const classified = classifyGoogleError(err);
-            recordGoogleSyncStateIfApplicable(db, source, {
-              status: 'error',
-              lastAttemptAt: nowIso,
-              lastErrorCode: classified.code,
-              lastErrorMessage: classified.userMessage,
-              updatedAt: nowIso,
-            });
-            throw classified;
-          }
-
-          if (!response.ok) {
-            const errorText = await response.text().catch(() => '');
-            const classified = classifyGoogleHttpError(response.status, errorText);
-            recordGoogleSyncStateIfApplicable(db, source, {
-              status: classified.requiresReconnect ? 'needs-reconnect' : 'error',
-              lastAttemptAt: nowIso,
-              lastErrorCode: classified.code,
-              lastErrorMessage: classified.userMessage,
-              updatedAt: nowIso,
-            });
-            throw classified;
-          }
-
-          const payload = (await response.json()) as GoogleTokenResponse;
-          const expiresAt =
-            typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in)
-              ? new Date(nowMs + payload.expires_in * 1000).toISOString()
-              : token.expiresAt;
-          const refreshTokenExpiresAt =
-            typeof payload.refresh_token_expires_in === 'number' &&
-            Number.isFinite(payload.refresh_token_expires_in)
-              ? new Date(nowMs + payload.refresh_token_expires_in * 1000).toISOString()
-              : token.refreshTokenExpiresAt;
-
-          const updated = upsertOAuthToken(db, {
-            source,
-            accessToken: payload.access_token,
-            refreshToken: payload.refresh_token ?? token.refreshToken,
-            tokenType: payload.token_type ?? token.tokenType,
-            scope: payload.scope ?? token.scope,
-            expiresAt,
-            refreshTokenExpiresAt,
-          });
-
-          return updated.accessToken;
-        } finally {
-          cleanup();
-        }
-      },
-      { ...deps?.lockOptions, now: deps?.now, sleep: deps?.sleep },
-    );
-  } catch (err) {
-    if (err instanceof OAuthRefreshLockTimeoutError) {
-      throw classifyGoogleError(err);
-    }
-    throw err;
-  }
+  return getValidOAuthAccessToken(
+    db,
+    GOOGLE_ADAPTER_FACTORIES[source](config, deps?.scopes),
+    deps,
+  );
 }
 
 export async function disconnectGoogleToken(
@@ -394,27 +300,7 @@ export async function disconnectGoogleToken(
   deps?: GoogleOAuthDeps,
 ): Promise<void> {
   const source: GoogleOAuthTokenSource = deps?.source ?? 'google-health';
-  const nowDate = deps?.now ? deps.now() : new Date();
-  const nowIso = nowDate.toISOString();
-  const existingToken = getOAuthToken(db, source);
-
-  if (existingToken && config) {
-    const tokenToRevoke = existingToken.refreshToken ?? existingToken.accessToken;
-    const fetchFn = deps?.fetchFn ?? fetch;
-    await revokeOAuthTokenBestEffort(fetchFn, {
-      revocationEndpoint: config.revokeUri,
-      token: tokenToRevoke,
-    });
-  }
-
-  deleteOAuthToken(db, source);
-  recordGoogleSyncStateIfApplicable(db, source, {
-    status: 'disconnected',
-    syncCursor: null,
-    lastErrorCode: null,
-    lastErrorMessage: null,
-    updatedAt: nowIso,
-  });
+  await disconnectOAuthToken(db, GOOGLE_ADAPTER_FACTORIES[source](config, deps?.scopes), deps);
 }
 
 export async function disconnectGoogleHealth(
