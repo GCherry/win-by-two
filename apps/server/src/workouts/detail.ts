@@ -26,7 +26,7 @@ import { DATE_PREFIX_RE, parseDatePrefix } from '../domain/window.js';
 import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
 import { extractActivitySessionMetrics } from '../google/parsers.js';
 
-export { DATE_PREFIX_RE, extractActivitySessionMetrics, parseDatePrefix, WorkoutsQueryError };
+export { DATE_PREFIX_RE, parseDatePrefix, WorkoutsQueryError };
 export const POSITIVE_INT_RE = /^\d+$/;
 export const MAX_PR_LIMIT = 1000;
 export const DEFAULT_PR_LIMIT = 200;

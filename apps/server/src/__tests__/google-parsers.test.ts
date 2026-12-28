@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   extractActivitySessionMetrics,
@@ -7,6 +10,22 @@ import {
   parseExerciseDataPoint,
   parseSleepDataPoint,
 } from '../google/parsers.js';
+
+const SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function walkProdTsFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === '__tests__') continue;
+      results.push(...walkProdTsFiles(full));
+    } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+      results.push(full);
+    }
+  }
+  return results;
+}
 
 describe('Google Health parsers boundary validation (#73 & G3)', () => {
   it('validates civil calendar dates and rejects out-of-range or non-integer values', () => {
@@ -182,5 +201,105 @@ describe('Google Health parsers boundary validation (#73 & G3)', () => {
       steps: null,
       elevationGainM: null,
     });
+  });
+});
+
+describe('parser ownership & seam isolation (#100)', () => {
+  const GOOGLE_FIELD_RE =
+    /\b(?:personalRange|baselineRange|metricsSummary|elevationGainMillimeters|distanceMillimeters|weightGrams|dailyHeartRateVariability|dailyRestingHeartRate|averageHeartRateBeatsPerMinute|maxHeartRateBeatsPerMinute)\b/;
+  const RAW_JSON_PARSE_RE = /JSON\.parse\([^)]*raw[_]?[Jj]son/i;
+  const GOOGLE_EXPORTS = [
+    'parseDailyRollUpPoint',
+    'parseDailyBiometricPoint',
+    'parseBodyMeasurementDataPoint',
+    'extractGooglePersonalRange',
+    'parseSleepDataPoint',
+    'parseExerciseDataPoint',
+    'extractActivitySessionMetrics',
+  ];
+
+  it('keeps Google upstream payload fields and declarations exclusively inside google/', () => {
+    const fieldLeaks: string[] = [];
+    const declLeaks: string[] = [];
+    const rawJsonParseLeaks: string[] = [];
+
+    for (const file of walkProdTsFiles(SRC_ROOT)) {
+      const rel = path.relative(SRC_ROOT, file).replaceAll('\\', '/');
+      const content = fs.readFileSync(file, 'utf8');
+      const inGoogle = rel.startsWith('google/');
+      const inFitbod = rel.startsWith('fitbod/');
+
+      if (!inGoogle && GOOGLE_FIELD_RE.test(content)) {
+        fieldLeaks.push(rel);
+      }
+      if (
+        !inGoogle &&
+        (/function extractGooglePersonalRange\b/.test(content) ||
+          /function extractActivitySessionMetrics\b/.test(content))
+      ) {
+        declLeaks.push(rel);
+      }
+      if (!inGoogle && !inFitbod && RAW_JSON_PARSE_RE.test(content)) {
+        rawJsonParseLeaks.push(rel);
+      }
+    }
+
+    expect(fieldLeaks).toEqual([]);
+    expect(declLeaks).toEqual([]);
+    expect(rawJsonParseLeaks).toEqual([]);
+  });
+
+  it('keeps domain/biometric-baseline.ts provider-agnostic and removes unused detail re-export', () => {
+    const baselineSrc = fs.readFileSync(
+      path.join(SRC_ROOT, 'domain/biometric-baseline.ts'),
+      'utf8',
+    );
+    expect(baselineSrc).not.toMatch(/from\s+['"]\.\.\/google\//);
+    expect(baselineSrc).not.toMatch(
+      /\b(?:rawJson|rawKey|extractGooglePersonalRange|JSON\.parse)\b|daily-heart-rate-variability|daily-resting-heart-rate/,
+    );
+
+    const detailSrc = fs.readFileSync(path.join(SRC_ROOT, 'workouts/detail.ts'), 'utf8');
+    expect(detailSrc).toMatch(
+      /import\s*\{[^}]*\bextractActivitySessionMetrics\b[^}]*\}\s*from\s*'\.\.\/google\/parsers\.js'/,
+    );
+    expect(detailSrc).not.toMatch(/export\s*\{[^}]*\bextractActivitySessionMetrics\b/);
+  });
+
+  it('reuses @wb2/core/domain computeSetVolumeKg in fitbod/ with zero fitbod/ -> domain/ cycle', () => {
+    const workoutParsersSrc = fs.readFileSync(
+      path.join(SRC_ROOT, 'fitbod/workout-parsers.ts'),
+      'utf8',
+    );
+    expect(workoutParsersSrc).toMatch(
+      /import\s*\{[^}]*\bcomputeSetVolumeKg\b[^}]*\}\s*from\s*'@wb2\/core\/domain'/,
+    );
+    expect(workoutParsersSrc).toContain('computeSetVolumeKg(');
+    expect(workoutParsersSrc).not.toMatch(/\bweightKg\s*\*\s*reps\b/);
+
+    const cycleHits: string[] = [];
+    for (const file of walkProdTsFiles(path.join(SRC_ROOT, 'fitbod'))) {
+      const content = fs.readFileSync(file, 'utf8');
+      if (/from\s+['"]\.\.\/domain\//.test(content)) {
+        cycleHits.push(path.relative(SRC_ROOT, file).replaceAll('\\', '/'));
+      }
+    }
+    expect(cycleHits).toEqual([]);
+  });
+
+  it('splits Google parsers into cohesive modules behind a thin parsers.ts barrel', () => {
+    expect(fs.existsSync(path.join(SRC_ROOT, 'google/parser-utils.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(SRC_ROOT, 'google/metrics-parsers.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(SRC_ROOT, 'google/session-parsers.ts'))).toBe(true);
+
+    const barrelSrc = fs.readFileSync(path.join(SRC_ROOT, 'google/parsers.ts'), 'utf8');
+    const nonBlankLines = barrelSrc
+      .split(/\r?\n/)
+      .filter((line) => line.trim() !== '' && !line.trim().startsWith('//'));
+    expect(nonBlankLines.length).toBeLessThan(60);
+
+    for (const fnName of GOOGLE_EXPORTS) {
+      expect(barrelSrc).toContain(fnName);
+    }
   });
 });

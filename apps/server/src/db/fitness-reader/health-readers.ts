@@ -9,6 +9,7 @@ import {
   resolveTrailingUtcDateWindow,
   toUtcDateFromTimestamp,
 } from '../../domain/window.js';
+import { extractGooglePersonalRange } from '../../google/parsers.js';
 import { compareUtf16 } from '../../shared/sort.js';
 import type { Wb2Database } from '../client.js';
 import { bodyMeasurements, dailyHealthMetrics, sleepSessions } from '../schema.js';
@@ -97,15 +98,19 @@ export function readDailyMetrics(
     latestRhrRow,
     hrvBaseline: computeBiometricBaseline({
       latestValue: latestHrvRow?.hrvMs ?? null,
-      latestRawJson: latestHrvRow?.rawJson,
-      rawKey: 'daily-heart-rate-variability',
+      explicitRange: extractGooglePersonalRange(
+        latestHrvRow?.rawJson,
+        'daily-heart-rate-variability',
+      ),
       trailingSamples: trailingHrv,
       lookbackDays: safeBaselineDays,
     }),
     rhrBaseline: computeBiometricBaseline({
       latestValue: latestRhrRow?.restingHeartRateBpm ?? null,
-      latestRawJson: latestRhrRow?.rawJson,
-      rawKey: 'daily-resting-heart-rate',
+      explicitRange: extractGooglePersonalRange(
+        latestRhrRow?.rawJson,
+        'daily-resting-heart-rate',
+      ),
       trailingSamples: trailingRhr,
       lookbackDays: safeBaselineDays,
     }),

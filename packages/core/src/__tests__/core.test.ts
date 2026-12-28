@@ -7,6 +7,7 @@ import {
   buildConversationContextWindow,
   compactConversationProvenance,
   computePercentileRange,
+  computeSetVolumeKg,
   computeTargetRingProgress,
   CONVERSATION_CONTEXT_WINDOW_SIZE,
   DEFAULT_THEME_MODE,
@@ -954,5 +955,18 @@ describe('@wb2/core Ask WB2 LLM provenance, SSE parser & client', () => {
     expect(received.join('')).toBe('Hello!');
 
     await expect(client.getLlmSettings()).rejects.toThrow('API key missing');
+  });
+
+  it('computes canonical set volume and rejects negative, non-positive-rep, non-finite, and overflowing inputs', () => {
+    expect(computeSetVolumeKg(80, 5)).toBe(400);
+    expect(computeSetVolumeKg(0, 10)).toBe(0);
+    expect(computeSetVolumeKg(-10, 5)).toBeNull();
+    expect(computeSetVolumeKg(80, 0)).toBeNull();
+    expect(computeSetVolumeKg(80, -3)).toBeNull();
+    expect(computeSetVolumeKg(null, 5)).toBeNull();
+    expect(computeSetVolumeKg(80, null)).toBeNull();
+    expect(computeSetVolumeKg(Number.NaN, 5)).toBeNull();
+    expect(computeSetVolumeKg(Number.POSITIVE_INFINITY, 5)).toBeNull();
+    expect(computeSetVolumeKg(1e308, 2)).toBeNull();
   });
 });

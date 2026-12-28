@@ -14,6 +14,8 @@ import {
   type FitbodWorkoutSummary,
 } from '../fitbod/parsers.js';
 import {
+  extractActivitySessionMetrics,
+  extractGooglePersonalRange,
   parseBodyMeasurementDataPoint,
   parseDailyBiometricPoint,
   parseDailyRollUpPoint,
@@ -160,7 +162,7 @@ describe('External payload parser fuzzing properties (Cluster 4)', () => {
     );
   });
 
-  it('all 5 Google Health exported parsers are crash-free, emit valid calendar dates, finite numbers, and clamped sleep efficiency', () => {
+  it('all 7 Google Health exported parsers/extractors are crash-free, emit valid calendar dates, finite numbers, ordered ranges, and clamped sleep efficiency', () => {
     const rollUpTypeArb = fc.constantFrom(
       'steps' as const,
       'active-zone-minutes' as const,
@@ -216,6 +218,17 @@ describe('External payload parser fuzzing properties (Cluster 4)', () => {
             assertAllNumbersFinite(body);
             expect(Number.isFinite(Date.parse(body.measuredAt))).toBe(true);
           }
+
+          const rawJson = JSON.stringify(raw) ?? '';
+          const personalRange = extractGooglePersonalRange(rawJson, bioType);
+          if (personalRange !== null) {
+            assertAllNumbersFinite(personalRange);
+            expect(personalRange.min).toBeGreaterThanOrEqual(0);
+            expect(personalRange.max).toBeGreaterThanOrEqual(personalRange.min);
+          }
+
+          const sessionMetrics = extractActivitySessionMetrics(rawJson);
+          assertAllNumbersFinite(sessionMetrics);
         },
       ),
       getServerPbtParams(50),

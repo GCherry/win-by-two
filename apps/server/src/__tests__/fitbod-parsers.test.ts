@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractMcpToolPayload,
+  extractMuscleLoadFromWorkoutRawJson,
   normalizeDistanceToMeters,
   normalizeWeightToKg,
   parseFitbodMuscleBalance,
@@ -324,5 +325,33 @@ describe('Fitbod MCP parsers & defensive SI normalization (unit)', () => {
     );
     expect(Number.isFinite(workout.durationSec)).toBe(true);
     expect(Number.isFinite(Date.parse(workout.endedAt))).toBe(true);
+  });
+
+  it('guards overflow, negative weight, and non-positive reps in extractMuscleLoadFromWorkoutRawJson (#100)', () => {
+    const rawJson = JSON.stringify({
+      units: { weight: 'kg' },
+      data: {
+        exercises: [
+          {
+            name: 'Bench Press',
+            muscle_group_name: 'Chest',
+            breakdowns: [
+              { reps: 10, weight_kg: 1e308 },
+              { reps: 10, weight_kg: -50 },
+              { reps: 0, weight_kg: 100 },
+              { reps: 0.4, weight_kg: 100 },
+              { reps: 5, weight_kg: 80 },
+            ],
+          },
+        ],
+      },
+    });
+
+    const result = extractMuscleLoadFromWorkoutRawJson(rawJson);
+    const chest = result.get('Chest');
+    expect(chest).toBeDefined();
+    expect(chest!.setsCount).toBe(5);
+    expect(Number.isFinite(chest!.volumeKg)).toBe(true);
+    expect(chest!.volumeKg).toBe(400);
   });
 });

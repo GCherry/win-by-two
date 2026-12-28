@@ -11,14 +11,12 @@ import {
   workouts,
   workoutSets,
 } from '../db/schema.js';
-import {
-  computeBiometricBaseline,
-  extractGooglePersonalRange,
-} from '../domain/biometric-baseline.js';
+import { computeBiometricBaseline } from '../domain/biometric-baseline.js';
 import {
   extractMuscleLoadFromWorkoutRawJson,
   parseFitbodWorkoutDetails,
 } from '../fitbod/parsers.js';
+import { extractGooglePersonalRange } from '../google/parsers.js';
 import {
   queryActivityBalance,
   queryBodyTrends,
@@ -531,10 +529,9 @@ describe('query-engine vs dashboard formula parity & architectural contracts', (
     expect(res.data.muscles.map((m) => m.muscleGroup)).toEqual(['Chest']);
   });
 
-  it('guards non-finite lookbackDays, rejects negative Google personalRange bounds, and keeps RHR baseline parity', () => {
+  it('guards non-finite lookbackDays, rejects negative Google personalRange bounds, validates explicitRange, and keeps RHR baseline parity', () => {
     const nanBaseline = computeBiometricBaseline({
       latestValue: 62,
-      rawKey: 'daily-heart-rate-variability',
       trailingSamples: [55, 60, 62, 65, 70],
       lookbackDays: Number.NaN,
     });
@@ -542,11 +539,36 @@ describe('query-engine vs dashboard formula parity & architectural contracts', (
 
     const infBaseline = computeBiometricBaseline({
       latestValue: 62,
-      rawKey: 'daily-heart-rate-variability',
       trailingSamples: [55, 60, 62, 65, 70],
       lookbackDays: Number.POSITIVE_INFINITY,
     });
     expect(infBaseline.source).toBe('derived-30d');
+
+    const explicitValid = computeBiometricBaseline({
+      latestValue: 60,
+      explicitRange: { min: 52, max: 66 },
+      trailingSamples: [55, 60, 62, 65, 70],
+    });
+    expect(explicitValid).toMatchObject({
+      source: 'google',
+      min: 52,
+      max: 66,
+      status: 'in-range',
+    });
+
+    for (const badRange of [
+      { min: -5, max: 10 },
+      { min: 70, max: 50 },
+      { min: Number.NaN, max: 66 },
+      { min: 52, max: Number.POSITIVE_INFINITY },
+    ]) {
+      const fallback = computeBiometricBaseline({
+        latestValue: 62,
+        explicitRange: badRange,
+        trailingSamples: [55, 60, 62, 65, 70],
+      });
+      expect(fallback.source).toBe('derived-30d');
+    }
 
     expect(
       extractGooglePersonalRange(

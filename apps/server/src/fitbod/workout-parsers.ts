@@ -1,3 +1,4 @@
+import { computeSetVolumeKg } from '@wb2/core/domain';
 import {
   asNumber,
   asString,
@@ -201,11 +202,9 @@ export function parseFitbodWorkoutDetails(
         return normalizeDistanceToMeters(dg, du);
       })();
 
-      if (weightKg !== null && weightKg > 0 && reps !== null && reps > 0) {
-        const setVolume = weightKg * reps;
-        if (Number.isFinite(setVolume) && Number.isFinite(computedVolumeKg + setVolume)) {
-          computedVolumeKg += setVolume;
-        }
+      const setVolume = computeSetVolumeKg(weightKg, reps);
+      if (setVolume !== null && Number.isFinite(computedVolumeKg + setVolume)) {
+        computedVolumeKg += setVolume;
       }
 
       const rawSetId = asString(setItem.id) ?? asString(setItem.set_id);
@@ -297,8 +296,9 @@ export function extractMuscleLoadFromWorkoutRawJson(
         const repsRaw = asNumber(rawSet.reps);
         const reps = repsRaw !== null ? Math.round(repsRaw) : null;
         const weightKg = extractRawSetWeightKg(rawSet, exWeightUnit);
-        if (reps !== null && reps > 0 && weightKg !== null && weightKg > 0) {
-          volumeKg += weightKg * reps;
+        const setVolume = computeSetVolumeKg(weightKg, reps);
+        if (setVolume !== null && Number.isFinite(volumeKg + setVolume)) {
+          volumeKg += setVolume;
         }
       }
     } else {
@@ -306,8 +306,9 @@ export function extractMuscleLoadFromWorkoutRawJson(
     }
 
     const prev = map.get(muscleGroup) ?? { volumeKg: 0, setsCount: 0 };
+    const nextVolumeKg = prev.volumeKg + volumeKg;
     map.set(muscleGroup, {
-      volumeKg: prev.volumeKg + volumeKg,
+      volumeKg: Number.isFinite(nextVolumeKg) ? nextVolumeKg : prev.volumeKg,
       setsCount: prev.setsCount + setsCount,
     });
   }
