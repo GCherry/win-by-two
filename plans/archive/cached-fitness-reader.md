@@ -16,7 +16,7 @@ file per the real-work skill (Section 3).
 
 **Branch:** `fix/cached-fitness-reader` off `main` (`a43409b`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0003-lossless-dedup-and-override-precedence.md`](../docs/adr/0003-lossless-dedup-and-override-precedence.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0003-lossless-dedup-and-override-precedence.md`](../../docs/adr/0003-lossless-dedup-and-override-precedence.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md).
 
 **Related skills:** `tdd`, `code-review`, `real-work`.
 
@@ -34,7 +34,7 @@ file per the real-work skill (Section 3).
 | G2 | Which rows supply `latestHrvRow` and `latestRhrRow` for **Personal Baseline Range** evaluation? | Resolved Dec 28, 2026 01:48:35 AM UTC — **Critical**: always select latest finite readings from **in-window** `daily_health_metrics` rows (matching ADR-0004, Dashboard, and Recovery), while `trailingSamples` come from the trailing `baselineDays` window ending on the range end date. Export adopts this policy via `readDailyMetrics`. |
 | G3 | Should `buildQueryFreshness` count duplicate rows when checking source existence via `LIMIT 1`? | Resolved Dec 28, 2026 01:48:35 AM UTC — **Critical**: pass `{ includeDuplicates: true }` to `hasAnyCacheRowsBySource` in `buildQueryFreshness` (matching prior `count(*)` semantics) while keeping Dashboard's default `{ includeDuplicates: false }`. Keep `readTableCounts` for `queryCacheStatus`. |
 | G4 | How should the reader preserve ADR-0004 whole-day vs. instant window cutoffs? | Resolved Dec 28, 2026 01:48:35 AM UTC — **Critical**: accept discriminated `FitnessReadWindow` supporting `{ kind: 'utc-dates'; startDate: string | null; endDate: string; unboundedSqlStart?: boolean }` for Dashboard/Export/Workouts and `{ kind: 'iso-window'; window: QueryWindow }` for typed queries. |
-| G5 | How should the new module stay comfortably under ESLint's 500-line `max-lines` limit? | Resolved Dec 28, 2026 01:48:35 AM UTC — **Low-risk**: split cleanly into `apps/server/src/db/fitness-reader/{probes,readers,index}.ts` plus pure `apps/server/src/shared/stats.ts`. |
+| G5 | How should the new module stay comfortably under ESLint's 500-line `max-lines` limit? | Resolved Dec 28, 2026 01:48:35 AM UTC — **Low-risk**: split cleanly into `apps/server/src/db/fitness-reader/{probes,readers,index}.ts` plus pure `apps/server/src/shared/stats.ts`. *(Superseded in Phase 2: `readers.ts` split further into `{window-helpers,training-readers,health-readers}.ts`.)* |
 | G6 | Should `dashboard/builders.ts` re-export moved probe/stat helpers? | Resolved Dec 28, 2026 01:48:35 AM UTC — **Low-risk**: re-export `buildDisjointDateWindowSql`, `hasAnyFitbodCacheRow`, `hasAnyGoogleHealthCacheRow`, `findEarliestCachedDate`, and `meanOf` from `dashboard/builders.ts` so existing callers and hardening tests stay compatible without duplicating logic, while removing all `../dashboard/` imports from `export/`. |
 
 ## Decisions (confirmed)
@@ -42,7 +42,7 @@ file per the real-work skill (Section 3).
 | Topic | Decision |
 |---|---|
 | Category & state labels | Issue `#97` normalized to single category `bug`, `ready-for-agent`, `work-started`, `priority: soon` (`enhancement` and `needs-triage` removed). |
-| Module layout | Pure `meanOf` and `parseStringArray` in `apps/server/src/shared/stats.ts`; SQLite probes and selective slice readers in `apps/server/src/db/fitness-reader/{probes,readers,index}.ts`. |
+| Module layout | Pure `meanOf` and `parseStringArray` in `apps/server/src/shared/stats.ts`; SQLite probes and selective slice readers in `apps/server/src/db/fitness-reader/{probes,window-helpers,training-readers,health-readers,index}.ts` (originally planned as `{probes,readers,index}.ts`; split in Phase 2 under `max-lines`). |
 | Sleep reduction policy | All readers (`dashboard/query.ts`, `query/health.ts`, `query/trends-rollup.ts`, `export/data-loader.ts`, `workouts/query.ts`) reduce in-window sleep sessions to primary-per-UTC-date (`isPreferredSleepSession`) via `SleepWindowSlice` before aggregating. Export retains `rawRows.length` for `googleHealthRowsInRange`. |
 | Baseline latest-reading policy | `readDailyMetrics` selects `latestHrvRow` and `latestRhrRow` strictly from in-window rows and `trailingSamples` from the trailing `baselineDays` span ending on `windowEndDate`, matching ADR-0004 across Dashboard, Recovery, and Export. |
 | Freshness `LIMIT 1` probes | `buildQueryFreshness` gains optional `hasDataBySource` and falls back to `hasAnyCacheRowsBySource(db, { includeDuplicates: true })` when neither `tableCounts` nor `hasDataBySource` is supplied (`0` `count(*)` scans during `buildStructuredSnapshot`). |
@@ -65,7 +65,8 @@ Issue #97 (Cached Fitness Reader + parity & scaling fixes)
 │   ├── probes.ts: SQL_DATE_PREFIX_GLOB, buildDisjointDateWindowSql,
 │   │   hasAnyFitbodCacheRow, hasAnyGoogleHealthCacheRow,
 │   │   hasAnyCacheRowsBySource, findEarliestCachedDate (selective tables)
-│   ├── readers.ts: FitnessReadWindow (utc-dates | iso-window),
+│   ├── window-helpers.ts, training-readers.ts, health-readers.ts (split from planned readers.ts):
+│   │   FitnessReadWindow (utc-dates | iso-window),
 │   │   readWorkouts, readWorkoutSetsByWorkoutIds, readWorkoutSetCountsByWorkoutIds,
 │   │   readMatchingWorkoutSets, readDistinctExerciseNames, readActivities,
 │   │   readPersonalRecords, readDailyMetrics (in-window latest + trailing baseline),
@@ -92,7 +93,7 @@ Issue #97 (Cached Fitness Reader + parity & scaling fixes)
 | G2 | Critical | Select `latestHrvRow`/`latestRhrRow` strictly from in-window daily **Health Metric** rows while keeping trailing `baselineDays` samples for percentile baselines | Decisions / Wave 1 |
 | G3 | Critical | Use `hasAnyCacheRowsBySource(db, { includeDuplicates: true })` inside `buildQueryFreshness` (`0` `count(*)` scans in snapshot fallback) while keeping Dashboard default `{ includeDuplicates: false }` | Decisions / Wave 1 |
 | G4 | Critical | Preserve ADR-0004 whole-day vs. instant window cutoffs via discriminated `FitnessReadWindow` (`utc-dates` vs. `iso-window`) | Decisions / Wave 1 |
-| G5 | Low-risk | Split `fitness-reader/` into `probes.ts`, `readers.ts`, and `index.ts` plus `shared/stats.ts` to stay well under ESLint's 500-line `max-lines` limit | Decisions / Wave 1 |
+| G5 | Low-risk | Split `fitness-reader/` into `probes.ts`, `readers.ts` (later split to `window-helpers.ts`, `training-readers.ts`, `health-readers.ts`), and `index.ts` plus `shared/stats.ts` to stay well under ESLint's 500-line `max-lines` limit | Decisions / Wave 1 |
 | G6 | Low-risk | Re-export moved helpers from `dashboard/builders.ts` and `query/shared.ts` to keep existing tests compatible with zero duplicated logic | Decisions / Wave 1 |
 
 ### Remaining (Other → Open Questions)
@@ -136,11 +137,11 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/server test -- src/__tests__/fitness-reader.test.ts` against unmodified `main`: **exit `1`** (`5 failed | 212 passed | 2 skipped (219)` across 35 test files; live smoke tests `fitbod.live.test.ts` and `google.live.test.ts` skipped as designed). Note: Test 1 failed `expected 3 to be 2` (nap inflated sleep `nightsCount`), Test 2 failed `expected { min: 45, max: 70, ... } to deeply equal { min: 56.5, max: 60.5, ... }` (Export leaked pre-window Google `personalRange`), Test 3 failed with an unbounded `SELECT` on `personal_records`, Test 4 hit a missing `activities.created_at` fixture column (corrected in Phase 2 alongside `sleep_sessions.duration_sec` using SQLite `9e999` Infinity), and Test 5 failed on `export/data-loader.ts` importing from `../dashboard/`.
+- `pnpm --filter @wb2/server test -- src/__tests__/fitness-reader.test.ts` against unmodified `main`: **exit `1`** (`5 failed | 212 passed | 2 skipped (219)` across 35 test files; live smoke tests `fitbod.live.test.ts` and `google.live.test.ts` skipped as designed). Test 1 failed `expected 3 to be 2` (nap inflated sleep `nightsCount`), Test 2 failed `expected { min: 45, max: 70, ... } to deeply equal { min: 56.5, max: 60.5, ... }` (Export leaked pre-window Google `personalRange`), Test 3 failed with an unbounded `SELECT` on `personal_records`, Test 4 errored during fixture setup due to an omitted required `activities.created_at` field (`NOT NULL` in `db/schema.ts`, fixed in Phase 2; `main:apps/server/src/query/freshness.ts:86` was corroborated by inspection to call `readTableCounts(db)` unconditionally), and Test 5 failed on `export/data-loader.ts` importing from `../dashboard/`.
 
 #### Phase Summary
 
-Added five failing-before regression tests in `apps/server/src/__tests__/fitness-reader.test.ts` confirming all `#97` parity, scan, and coupling defects on unmodified `main@a43409b` before touching production code.
+Added five failing-before regression tests in `apps/server/src/__tests__/fitness-reader.test.ts` on unmodified `main@a43409b`: Tests 1, 2, 3, and 5 failed directly on their target `#97` parity/scan/coupling assertions, while Test 4 hit an omitted `activities.created_at` fixture field before reaching the `count(*)` assertion (corroborated against `main` `query/freshness.ts:86` and corrected in Phase 2).
 
 ### Phase 2: Implement Cached Fitness Reader & Migrate All 4 Callers (Green)
 
@@ -161,7 +162,7 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-Implemented `apps/server/src/shared/stats.ts` (44 lines) and `apps/server/src/db/fitness-reader/{probes,window-helpers,training-readers,health-readers,index}.ts` (all `<= 300` total lines); migrated all 4 feature folders (`dashboard/`, `export/`, `workouts/`, `query/`) with net `-709` lines in existing callers (`368 insertions(+), 1077 deletions(-)`); fixed the `activities.created_at` fixture column and SQLite `9e999` non-finite sleep duration test fixture; and added 3 direct seam tests (8 total tests in `fitness-reader.test.ts`).
+Implemented `apps/server/src/shared/stats.ts` (44 lines) and `apps/server/src/db/fitness-reader/{probes,window-helpers,training-readers,health-readers,index}.ts` (all `<= 300` total lines); migrated all 4 feature folders (`dashboard/`, `export/`, `workouts/`, `query/`) with net `-711` lines across the 10 existing caller files (`365 insertions(+), 1076 deletions(-)`); added required `activities.created_at` to Test 4/6/7 fixtures; and added 3 direct seam tests including Test 8's SQLite `9e999` Infinity non-finite sleep duration check (8 total tests in `fitness-reader.test.ts`).
 
 ## Wave 2: Full Verification, Self-Review & Write-Back <!-- serial -->
 
@@ -203,11 +204,12 @@ Resolved [Issue #97](https://github.com/GCherry/win-by-two/issues/97) on `fix/ca
 - Eliminated unbounded full-table `SELECT` scans in `workouts/query.ts` (`queryPersonalRecords`, `queryBiometrics`) using selective `findEarliestCachedDate` probes and SQL-bounded reader calls.
 - Replaced `readTableCounts` inside `buildQueryFreshness` with short-circuiting `LIMIT 1` `hasAnyCacheRowsBySource(db, { includeDuplicates: true })` probes (`0` `count(*)` queries during `buildStructuredSnapshot`), while keeping exact counts in `queryCacheStatus`.
 - Removed all `../dashboard/` imports from `apps/server/src/export/` (re-exporting moved probe/stat helpers from `dashboard/builders.ts` and `parseStringArray` from `query/shared.ts` for compatibility).
-- Reduced existing caller code by net `709` lines (`368 insertions(+), 1077 deletions(-)`) with zero schema/migration, OAuth/CSRF/SSRF, parser-signature (`#100`), UI, lockfile, workflow, or `gh-pages`/`oauth-client.json` changes.
+- Reduced existing caller code by net `711` lines (`365 insertions(+), 1076 deletions(-)` across the 10 existing caller files) with zero schema/migration, OAuth/CSRF/SSRF, parser-signature (`#100`), UI, lockfile, workflow, or `gh-pages`/`oauth-client.json` changes.
 - Added 8 regression and seam tests in `apps/server/src/__tests__/fitness-reader.test.ts`.
+- Post-build review: `Reviewer` (`L2` Round 1) returned Standards `clean` and Spec `clean` (`0` blocking, `5` non-blocking notes); `Planner` `Acceptance Check` (`T4` Run 1) returned `PASS` (all items `met`, `0` gaps).
 
 ## Deployment Plan
 
 - **Reversibility:** Two-way door (isolated branch PR revert; zero DB schema/migrations, lockfile edits, OAuth/CSRF/SSRF changes, `gh-pages`/`oauth-client.json` changes, or CI workflow changes).
-- **Post-build gates:** Independent read-only `Reviewer` (`L2`), `Planner Acceptance Check` (`T4`), plan archival (`plans/cached-fitness-reader.md` → `plans/archive/cached-fitness-reader.md`), PR creation (`Closes #97`), issue `#97` checkbox sync, and PR CI watch.
+- **Post-build gates:** Independent read-only `Reviewer` (`L2` — `clean`), `Planner Acceptance Check` (`T4` — `PASS`), plan archival (`plans/cached-fitness-reader.md` → `plans/archive/cached-fitness-reader.md`), PR creation (`Closes #97`), issue `#97` checkbox sync, and PR CI watch.
 - **Merge gate:** `Auto-Merge: off` (`docs/agents/project-profile.md`) — stops at human merge approval.
