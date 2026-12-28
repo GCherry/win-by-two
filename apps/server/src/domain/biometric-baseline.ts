@@ -5,26 +5,37 @@ import {
   evaluateBaselineStatus,
 } from '@wb2/core/domain';
 import type { BiometricBaselineRange } from '@wb2/core/types';
-import {
-  extractGooglePersonalRange,
-  type BiometricRawKey,
-} from '../google/parsers.js';
 import { clampLookbackDays } from './window.js';
 
-export { extractGooglePersonalRange, type BiometricRawKey };
+export interface ExplicitPersonalRange {
+  min: number;
+  max: number;
+}
 
 export interface ComputeBiometricBaselineOptions {
   latestValue: number | null;
-  latestRawJson?: string | null;
-  rawKey: BiometricRawKey;
+  explicitRange?: ExplicitPersonalRange | null;
   trailingSamples: readonly number[];
   lookbackDays?: number;
   minRequiredSamples?: number;
 }
 
+function sanitizeExplicitRange(
+  range: ExplicitPersonalRange | null | undefined,
+): ExplicitPersonalRange | null {
+  if (!range) {
+    return null;
+  }
+  const { min, max } = range;
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max < 0 || min > max) {
+    return null;
+  }
+  return { min, max };
+}
+
 /**
- * Canonical biometric baseline calculation shared by Dashboard and Query layers.
- * Prefers Google's explicit `personalRange`, falls back to trailing p10-p90 labeled
+ * Provider-agnostic canonical baseline calculation shared by Dashboard, Query, and Export.
+ * Prefers a pre-extracted explicit range when valid, falls back to trailing p10-p90 labeled
  * `derived-${lookbackDays}d`, and always evaluates status against `latestValue`.
  */
 export function computeBiometricBaseline(
@@ -39,7 +50,7 @@ export function computeBiometricBaseline(
   const finiteSamples = options.trailingSamples.filter((v) => Number.isFinite(v));
   const sampleCount = finiteSamples.length;
 
-  const explicit = extractGooglePersonalRange(options.latestRawJson, options.rawKey);
+  const explicit = sanitizeExplicitRange(options.explicitRange);
   if (explicit) {
     return {
       min: explicit.min,

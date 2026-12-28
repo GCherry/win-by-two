@@ -16,7 +16,7 @@ import type {
 import type { Wb2Database } from '../db/client.js';
 import { dailyHealthMetrics, sleepSessions } from '../db/schema.js';
 import { evaluateDedupSnapshot } from '../dedup/engine.js';
-import { computeBiometricBaseline, type BiometricRawKey } from '../domain/biometric-baseline.js';
+import { computeBiometricBaseline, type ExplicitPersonalRange } from '../domain/biometric-baseline.js';
 import { isPreferredSleepSession } from '../domain/sleep.js';
 import {
   BASELINE_LOOKBACK_MAX_DAYS,
@@ -31,6 +31,7 @@ import {
   resolveTrailingUtcDateWindow,
   toUtcDateFromTimestamp,
 } from '../domain/window.js';
+import { extractGooglePersonalRange } from '../google/parsers.js';
 import { buildUnifiedFeedItems, compareRecordsNewestFirst } from '../workouts/feed.js';
 import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
 import {
@@ -48,8 +49,8 @@ import {
 function buildBaselineMetric(
   windowValues: readonly number[],
   baselineValues: readonly number[],
-  latestRow: { value: number; rawJson: string } | null,
-  rawKey: BiometricRawKey,
+  latestValue: number | null,
+  explicitRange: ExplicitPersonalRange | null,
   baselineDays: number,
 ): RecoveryMetricRange {
   const avg = averageOrNull(windowValues, 1);
@@ -57,12 +58,10 @@ function buildBaselineMetric(
   const rawMax = maxFinite(windowValues);
   const min = rawMin !== null ? roundTo(rawMin, 1) : null;
   const max = rawMax !== null ? roundTo(rawMax, 1) : null;
-  const latestValue = latestRow?.value ?? null;
 
   const baseline = computeBiometricBaseline({
     latestValue,
-    latestRawJson: latestRow?.rawJson,
-    rawKey,
+    explicitRange,
     trailingSamples: baselineValues,
     lookbackDays: baselineDays,
   });
@@ -240,15 +239,15 @@ export function queryRecovery(
       hrv: buildBaselineMetric(
         windowHrv,
         baselineHrv,
-        latestHrvRow,
-        'daily-heart-rate-variability',
+        latestHrvRow?.value ?? null,
+        extractGooglePersonalRange(latestHrvRow?.rawJson, 'daily-heart-rate-variability'),
         baselineDays,
       ),
       rhr: buildBaselineMetric(
         windowRhr,
         baselineRhr,
-        latestRhrRow,
-        'daily-resting-heart-rate',
+        latestRhrRow?.value ?? null,
+        extractGooglePersonalRange(latestRhrRow?.rawJson, 'daily-resting-heart-rate'),
         baselineDays,
       ),
       daily,
