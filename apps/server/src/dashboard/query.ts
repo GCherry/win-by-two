@@ -35,6 +35,7 @@ import {
   resolveUtcDateWindow,
   toUtcDateFromTimestamp,
 } from '../domain/window.js';
+import { extractGooglePersonalRange } from '../google/parsers.js';
 import {
   buildAttendanceMonth,
   buildDisjointDateWindowSql,
@@ -338,15 +339,19 @@ export function queryDashboard(
 
   const hrvRange = computeBiometricBaseline({
     latestValue: latestHrvRow?.hrvMs ?? null,
-    latestRawJson: latestHrvRow?.rawJson,
-    rawKey: 'daily-heart-rate-variability',
+    explicitRange: extractGooglePersonalRange(
+      latestHrvRow?.rawJson,
+      'daily-heart-rate-variability',
+    ),
     trailingSamples: trailingHrvValues,
     lookbackDays: BASELINE_LOOKBACK_DAYS,
   });
   const rhrRange = computeBiometricBaseline({
     latestValue: latestRhrRow?.restingHeartRateBpm ?? null,
-    latestRawJson: latestRhrRow?.rawJson,
-    rawKey: 'daily-resting-heart-rate',
+    explicitRange: extractGooglePersonalRange(
+      latestRhrRow?.rawJson,
+      'daily-resting-heart-rate',
+    ),
     trailingSamples: trailingRhrValues,
     lookbackDays: BASELINE_LOOKBACK_DAYS,
   });

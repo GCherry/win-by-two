@@ -189,6 +189,29 @@ export const BASELINE_MIN_SAMPLES = 5;
 export const BASELINE_LOOKBACK_DAYS = 30;
 export const MUSCLE_NEGLECTED_THRESHOLD_PCT = 60;
 
+/**
+ * Canonical set volume formula shared across Fitbod ingestion, read-time extraction,
+ * workout detail, and query views. Requires finite non-negative weight, strictly
+ * positive reps (`reps > 0`), and a finite product.
+ */
+export function computeSetVolumeKg(
+  weightKg: number | null,
+  reps: number | null,
+): number | null {
+  if (
+    weightKg === null ||
+    !Number.isFinite(weightKg) ||
+    weightKg < 0 ||
+    reps === null ||
+    !Number.isFinite(reps) ||
+    reps <= 0
+  ) {
+    return null;
+  }
+  const volume = weightKg * reps;
+  return Number.isFinite(volume) ? volume : null;
+}
+
 export interface TargetRingProgress {
   ratio: number;
   percent: number | null;

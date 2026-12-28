@@ -1,8 +1,10 @@
-import { MUSCLE_NEGLECTED_THRESHOLD_PCT } from '@wb2/core/domain';
+import { computeSetVolumeKg, MUSCLE_NEGLECTED_THRESHOLD_PCT } from '@wb2/core/domain';
 import type { MuscleLoadItem, MuscleLoadSource, TimeRange } from '@wb2/core/types';
 import { extractMuscleLoadFromWorkoutRawJson } from '../fitbod/parsers.js';
 import { compareUtf16 } from '../shared/sort.js';
 import { compareTimestampsAsc } from './window.js';
+
+export { computeSetVolumeKg };
 
 export interface RawMuscleLoadEntry {
   muscleGroup: string;
@@ -57,27 +59,6 @@ function parseStringArray(json: string): string[] {
     // Ignore malformed JSON arrays stored in fallback muscle_groups_json
   }
   return [];
-}
-
-/**
- * Canonical set volume formula matching Fitbod ingestion and workout detail.
- * Requires finite non-negative weight and strictly positive reps (`reps > 0`).
- */
-export function computeSetVolumeKg(
-  weightKg: number | null,
-  reps: number | null,
-): number | null {
-  if (
-    weightKg === null ||
-    !Number.isFinite(weightKg) ||
-    weightKg < 0 ||
-    reps === null ||
-    !Number.isFinite(reps) ||
-    reps <= 0
-  ) {
-    return null;
-  }
-  return weightKg * reps;
 }
 
 /**

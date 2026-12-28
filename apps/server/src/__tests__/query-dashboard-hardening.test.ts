@@ -683,7 +683,7 @@ describe('query & dashboard hardening (#79)', () => {
     const llmToolsSrc = fs.readFileSync(path.join(SRC_ROOT, 'llm/tools.ts'), 'utf8');
     const muscleLoadSrc = fs.readFileSync(path.join(SRC_ROOT, 'domain/muscle-load.ts'), 'utf8');
 
-    expect(baselineSrc).toMatch(/from '\.\.\/google\/parsers\.js'/);
+    expect(baselineSrc).not.toMatch(/from '\.\.\/google\//);
     expect(baselineSrc).not.toMatch(/function extractGooglePersonalRange/);
     expect(detailSrc).toMatch(/from '\.\.\/google\/parsers\.js'/);
     expect(detailSrc).not.toMatch(/function extractActivitySessionMetrics/);

@@ -37,6 +37,7 @@ import {
   toUtcDateStr,
 } from '../domain/window.js';
 import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
+import { extractGooglePersonalRange } from '../google/parsers.js';
 import { compareUtf16 } from '../shared/sort.js';
 import type {
   ExportActivityRow,
@@ -271,15 +272,19 @@ export function loadExportData(
 
   const rhrBaseline = computeBiometricBaseline({
     latestValue: latestRhrRow?.restingHeartRateBpm ?? null,
-    latestRawJson: latestRhrRow?.rawJson,
-    rawKey: 'daily-resting-heart-rate',
+    explicitRange: extractGooglePersonalRange(
+      latestRhrRow?.rawJson,
+      'daily-resting-heart-rate',
+    ),
     trailingSamples: rhrSamples,
     lookbackDays: BASELINE_LOOKBACK_DAYS,
   });
   const hrvBaseline = computeBiometricBaseline({
     latestValue: latestHrvRow?.hrvMs ?? null,
-    latestRawJson: latestHrvRow?.rawJson,
-    rawKey: 'daily-heart-rate-variability',
+    explicitRange: extractGooglePersonalRange(
+      latestHrvRow?.rawJson,
+      'daily-heart-rate-variability',
+    ),
     trailingSamples: hrvSamples,
     lookbackDays: BASELINE_LOOKBACK_DAYS,
   });
