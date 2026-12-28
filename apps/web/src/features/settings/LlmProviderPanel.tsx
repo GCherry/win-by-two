@@ -4,7 +4,6 @@ import {
   llmSettingsQueryOptions,
   testLlmConnectionMutationOptions,
   updateLlmSettingsMutationOptions,
-  wb2Keys,
 } from '@wb2/core/hooks';
 import type { LlmConnectionTestResponse } from '@wb2/core/types';
 import { useState } from 'react';
@@ -21,41 +20,42 @@ export function LlmProviderPanel() {
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<LlmConnectionTestResponse | null>(null);
 
-  const updateMutation = useMutation({
-    ...updateLlmSettingsMutationOptions(wb2Client),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(wb2Keys.llmSettings(), updated);
-      setSavedNotice('AI provider settings saved');
-      setErrorNotice(null);
-    },
-    onError: (err) => {
-      setErrorNotice(err instanceof Error ? err.message : 'Failed to save AI provider settings.');
-    },
-  });
+  const updateMutation = useMutation(
+    updateLlmSettingsMutationOptions(wb2Client, queryClient, {
+      onSuccess: () => {
+        setSavedNotice('AI provider settings saved');
+        setErrorNotice(null);
+      },
+      onError: (err) => {
+        setErrorNotice(err instanceof Error ? err.message : 'Failed to save AI provider settings.');
+      },
+    }),
+  );
 
-  const clearKeyMutation = useMutation({
-    ...clearLlmApiKeyMutationOptions(wb2Client),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(wb2Keys.llmSettings(), updated);
-      setSavedNotice('Saved API key removed from SQLite');
-      setErrorNotice(null);
-    },
-    onError: (err) => {
-      setErrorNotice(err instanceof Error ? err.message : 'Failed to clear API key.');
-    },
-  });
+  const clearKeyMutation = useMutation(
+    clearLlmApiKeyMutationOptions(wb2Client, queryClient, {
+      onSuccess: () => {
+        setSavedNotice('Saved API key removed from SQLite');
+        setErrorNotice(null);
+      },
+      onError: (err) => {
+        setErrorNotice(err instanceof Error ? err.message : 'Failed to clear API key.');
+      },
+    }),
+  );
 
-  const testMutation = useMutation({
-    ...testLlmConnectionMutationOptions(wb2Client),
-    onSuccess: (res) => {
-      setTestResult(res);
-      setErrorNotice(null);
-    },
-    onError: (err) => {
-      setTestResult(null);
-      setErrorNotice(err instanceof Error ? err.message : 'Connection test failed.');
-    },
-  });
+  const testMutation = useMutation(
+    testLlmConnectionMutationOptions(wb2Client, {
+      onSuccess: (res) => {
+        setTestResult(res);
+        setErrorNotice(null);
+      },
+      onError: (err) => {
+        setTestResult(null);
+        setErrorNotice(err instanceof Error ? err.message : 'Connection test failed.');
+      },
+    }),
+  );
 
   const clearNotices = () => {
     setSavedNotice(null);

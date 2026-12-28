@@ -3,10 +3,12 @@ import type {
   AppSettings,
   BaselineRangeStatus,
   DualWavePoint,
+  SyncSourceStatus,
   ThemeMode,
   ThemePalette,
   TimeRange,
   UnitSystem,
+  UpdateAppSettingsInput,
   UserTargets,
 } from '../types/index.js';
 
@@ -61,6 +63,59 @@ export function getDefaultAppSettings(updatedAt = new Date().toISOString()): App
     timeRange: DEFAULT_TIME_RANGE,
     targets: { ...DEFAULT_USER_TARGETS },
     updatedAt,
+  };
+}
+
+export const DEFAULT_SYNC_SOURCES: readonly SyncSourceStatus[] = Object.freeze([
+  Object.freeze({
+    source: 'fitbod' as const,
+    label: 'Fitbod MCP',
+    state: 'disconnected' as const,
+    lastSyncedAt: null,
+    detail: 'Not connected yet',
+  }),
+  Object.freeze({
+    source: 'google-health' as const,
+    label: 'Google Health',
+    state: 'disconnected' as const,
+    lastSyncedAt: null,
+    detail: 'Not connected yet',
+  }),
+]);
+
+// Use empty updatedAt default so callers never stamp synthetic client timestamps into optimistic cache entries.
+export function normalizeAppSettings(candidate?: Partial<AppSettings> | null): AppSettings {
+  const defaults = getDefaultAppSettings('');
+  if (!candidate) {
+    return defaults;
+  }
+  return {
+    unitSystem: candidate.unitSystem ?? defaults.unitSystem,
+    themePalette: candidate.themePalette ?? defaults.themePalette,
+    themeMode: candidate.themeMode ?? defaults.themeMode,
+    timeRange: candidate.timeRange ?? defaults.timeRange,
+    targets: {
+      ...defaults.targets,
+      ...(candidate.targets ?? {}),
+    },
+    updatedAt: candidate.updatedAt ?? defaults.updatedAt,
+  };
+}
+
+export function mergeAppSettings(
+  current: AppSettings,
+  patch: UpdateAppSettingsInput,
+): AppSettings {
+  return {
+    unitSystem: patch.unitSystem ?? current.unitSystem,
+    themePalette: patch.themePalette ?? current.themePalette,
+    themeMode: patch.themeMode ?? current.themeMode,
+    timeRange: patch.timeRange ?? current.timeRange,
+    targets: {
+      ...current.targets,
+      ...(patch.targets ?? {}),
+    },
+    updatedAt: current.updatedAt,
   };
 }
 

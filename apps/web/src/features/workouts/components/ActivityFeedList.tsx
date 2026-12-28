@@ -4,7 +4,6 @@ import {
   deleteDedupOverrideMutationOptions,
   unifiedFeedQueryOptions,
   upsertDedupOverrideMutationOptions,
-  wb2Keys,
 } from '@wb2/core/hooks';
 import type { FeedSourceFilter, UpsertDedupOverrideInput } from '@wb2/core/types';
 import { ArrowRight, Settings } from 'lucide-react';
@@ -49,28 +48,8 @@ export function ActivityFeedList({
 
   const data = feedQuery.data;
 
-  const invalidateAfterDedup = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: wb2Keys.feeds() }),
-      queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() }),
-      queryClient.invalidateQueries({ queryKey: wb2Keys.workoutDetails() }),
-      queryClient.invalidateQueries({ queryKey: wb2Keys.activityDetails() }),
-    ]);
-  };
-
-  const upsertMutation = useMutation({
-    ...upsertDedupOverrideMutationOptions(wb2Client),
-    onSuccess: async () => {
-      await invalidateAfterDedup();
-    },
-  });
-
-  const deleteMutation = useMutation({
-    ...deleteDedupOverrideMutationOptions(wb2Client),
-    onSuccess: async () => {
-      await invalidateAfterDedup();
-    },
-  });
+  const upsertMutation = useMutation(upsertDedupOverrideMutationOptions(wb2Client, queryClient));
+  const deleteMutation = useMutation(deleteDedupOverrideMutationOptions(wb2Client, queryClient));
 
   const isMutatingDedup = upsertMutation.isPending || deleteMutation.isPending;
 

@@ -6,11 +6,11 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { createWb2Client } from '@wb2/core/api';
-import { getDefaultAppSettings } from '@wb2/core/domain';
+import { normalizeAppSettings } from '@wb2/core/domain';
 import {
+  invalidateConversations,
   settingsQueryOptions,
   updateSettingsMutationOptions,
-  wb2Keys,
 } from '@wb2/core/hooks';
 import type {
   AppSettings,
@@ -97,41 +97,6 @@ export function createTestQueryClient(): QueryClient {
   });
 }
 
-function normalizeSettings(candidate?: Partial<AppSettings> | null): AppSettings {
-  const defaults = getDefaultAppSettings('');
-  if (!candidate) {
-    return defaults;
-  }
-  return {
-    unitSystem: candidate.unitSystem ?? defaults.unitSystem,
-    themePalette: candidate.themePalette ?? defaults.themePalette,
-    themeMode: candidate.themeMode ?? defaults.themeMode,
-    timeRange: candidate.timeRange ?? defaults.timeRange,
-    targets: {
-      ...defaults.targets,
-      ...(candidate.targets ?? {}),
-    },
-    updatedAt: candidate.updatedAt ?? defaults.updatedAt,
-  };
-}
-
-function mergeSettings(
-  current: AppSettings,
-  patch: UpdateAppSettingsInput,
-): AppSettings {
-  return {
-    unitSystem: patch.unitSystem ?? current.unitSystem,
-    themePalette: patch.themePalette ?? current.themePalette,
-    themeMode: patch.themeMode ?? current.themeMode,
-    timeRange: patch.timeRange ?? current.timeRange,
-    targets: {
-      ...current.targets,
-      ...(patch.targets ?? {}),
-    },
-    updatedAt: current.updatedAt,
-  };
-}
-
 function ShellStateProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [activeNav, setActiveNavState] = useState<NavDestination>(() => {
@@ -155,7 +120,7 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
   const streamAbortRef = useRef<AbortController | null>(null);
 
   const settingsQuery = useQuery(settingsQueryOptions(wb2Client));
-  const settings = normalizeSettings(settingsQuery.data);
+  const settings = normalizeAppSettings(settingsQuery.data);
 
   const palette = settings.themePalette;
   const mode = settings.themeMode;
@@ -295,12 +260,7 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
         { onEvent: handleEvent, signal: controller.signal },
       );
       if (streamedConvId) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: wb2Keys.conversations() }),
-          queryClient.invalidateQueries({
-            queryKey: wb2Keys.conversation(streamedConvId),
-          }),
-        ]);
+        await invalidateConversations(queryClient, streamedConvId);
       }
       if (doneReceived && streamAbortRef.current === controller) {
         setAskStreamState(null);
@@ -331,29 +291,7 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
     void startAskStream(prompt, activeConversationId);
   };
 
-  const mutation = useMutation({
-    ...updateSettingsMutationOptions(wb2Client),
-    onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: wb2Keys.settings() });
-      const prev = queryClient.getQueryData<AppSettings>(wb2Keys.settings());
-      const optimistic = mergeSettings(normalizeSettings(prev), input);
-      queryClient.setQueryData(wb2Keys.settings(), optimistic);
-      return { prev };
-    },
-    onSuccess: (updated, input) => {
-      queryClient.setQueryData(wb2Keys.settings(), normalizeSettings(updated));
-      if (input.targets !== undefined) {
-        void queryClient.invalidateQueries({ queryKey: wb2Keys.dashboards() });
-      }
-    },
-    onError: (_error, _input, context) => {
-      if (context?.prev !== undefined) {
-        queryClient.setQueryData(wb2Keys.settings(), context.prev);
-      } else {
-        queryClient.removeQueries({ queryKey: wb2Keys.settings(), exact: true });
-      }
-    },
-  });
+  const mutation = useMutation(updateSettingsMutationOptions(wb2Client, queryClient));
 
   useEffect(() => {
     const root = document.documentElement;
@@ -371,7 +309,7 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
 
   const saveSettings = async (input: UpdateAppSettingsInput): Promise<AppSettings> => {
     const updated = await mutation.mutateAsync(input);
-    return normalizeSettings(updated);
+    return normalizeAppSettings(updated);
   };
 
   return (

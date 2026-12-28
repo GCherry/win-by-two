@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { createWb2Client, Wb2ApiError } from '../api/index.js';
 import { parseContentDispositionFilename } from '../api/transport.js';
@@ -180,11 +181,12 @@ describe('@wb2/core export domain, format, api, and hooks', () => {
     const status = await client.getGoogleDriveExportStatus();
     expect(status.state).toBe('connected');
 
-    const disconnected = await disconnectGoogleDriveMutationOptions(client).mutationFn();
+    const queryClient = new QueryClient();
+    const disconnected = await disconnectGoogleDriveMutationOptions(client, queryClient).mutationFn();
     expect(disconnected.state).toBe('disconnected');
 
     await expect(
-      exportGoogleSheetsMutationOptions(client).mutationFn({
+      exportGoogleSheetsMutationOptions(client, queryClient).mutationFn({
         preset: 'shareable',
         tabs: [...SHAREABLE_REPORT_TABS],
       }),
