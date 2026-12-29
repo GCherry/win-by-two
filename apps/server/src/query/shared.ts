@@ -1,8 +1,22 @@
-import type { DataSourceId, QueryName, RollupPeriod, TimeRange, UnitSystem } from '@wb2/core/types';
+import type {
+  ActivityBalanceQueryData,
+  BodyTrendsQueryData,
+  CacheStatusQueryData,
+  DataSourceId,
+  ExerciseProgressQueryData,
+  MuscleBalanceQueryData,
+  QueryName,
+  RecentTrainingQueryData,
+  RecoveryQueryData,
+  RollupPeriod,
+  RollupQueryData,
+  TimeRange,
+  UnitSystem,
+} from '@wb2/core/types';
 import type { MuscleWindowKey } from '../domain/muscle-load.js';
-import { getSqlPaddedIsoWindowBounds } from '../domain/window.js';
 import { compareUtf16 } from '../shared/sort.js';
 import { parseStringArray } from '../shared/stats.js';
+import { QUERY_LIMIT_MAX, QUERY_LIMIT_MIN } from './params.js';
 
 export { compareUtf16, parseStringArray };
 
@@ -11,51 +25,6 @@ export interface QueryCatalogEntry {
   description: string;
   requiredSources: readonly DataSourceId[];
 }
-
-export const QUERY_CATALOG: readonly QueryCatalogEntry[] = [
-  {
-    name: 'recent-training',
-    description: 'Recent Fitbod workouts, volume, top exercises, and personal records',
-    requiredSources: ['fitbod'],
-  },
-  {
-    name: 'muscle-balance',
-    description: 'Muscle group volume/set distribution, neglected muscles, and strength score',
-    requiredSources: ['fitbod'],
-  },
-  {
-    name: 'exercise-progress',
-    description: 'Per-exercise weight, volume, estimated 1RM progression, and matching PRs',
-    requiredSources: ['fitbod'],
-  },
-  {
-    name: 'recovery',
-    description: 'Sleep, HRV, and resting heart rate compared against personal baseline ranges',
-    requiredSources: ['google-health'],
-  },
-  {
-    name: 'activity-balance',
-    description: 'Deduplicated Fitbod workouts vs. Google Health activities, steps, and AZM',
-    requiredSources: ['fitbod', 'google-health'],
-  },
-  {
-    name: 'body-trends',
-    description: 'Weight, body-fat percentage, and daily calorie trends vs. targets',
-    requiredSources: ['google-health'],
-  },
-  {
-    name: 'rollup',
-    description: 'Weekly or monthly cross-source training, activity, recovery, and body rollups',
-    requiredSources: ['fitbod', 'google-health'],
-  },
-  {
-    name: 'status',
-    description: 'Local SQLite cache table counts, sync freshness, and active settings',
-    requiredSources: ['fitbod', 'google-health'],
-  },
-] as const;
-
-export const QUERY_NAMES: readonly QueryName[] = QUERY_CATALOG.map((q) => q.name);
 
 export interface BaseQueryParams {
   range?: TimeRange;
@@ -77,6 +46,11 @@ export interface MuscleBalanceQueryParams {
   now?: Date;
 }
 
+export interface ExerciseProgressQueryParams extends BaseQueryParams {
+  exercise?: string;
+  includeDuplicates?: boolean;
+}
+
 export interface RecoveryQueryParams extends BaseQueryParams {
   baselineDays?: number;
 }
@@ -93,6 +67,28 @@ export interface RollupQueryParams extends BaseQueryParams {
 }
 
 export type CacheStatusQueryParams = Pick<BaseQueryParams, 'units' | 'now'>;
+
+export interface QueryParamsByName {
+  'recent-training': RecentTrainingQueryParams;
+  'muscle-balance': MuscleBalanceQueryParams;
+  'exercise-progress': ExerciseProgressQueryParams;
+  recovery: RecoveryQueryParams;
+  'activity-balance': ActivityBalanceQueryParams;
+  'body-trends': BodyTrendsQueryParams;
+  rollup: RollupQueryParams;
+  status: CacheStatusQueryParams;
+}
+
+export interface QueryDataByName {
+  'recent-training': RecentTrainingQueryData;
+  'muscle-balance': MuscleBalanceQueryData;
+  'exercise-progress': ExerciseProgressQueryData;
+  recovery: RecoveryQueryData;
+  'activity-balance': ActivityBalanceQueryData;
+  'body-trends': BodyTrendsQueryData;
+  rollup: RollupQueryData;
+  status: CacheStatusQueryData;
+}
 
 export function roundTo(value: number, decimals = 1): number {
   const factor = 10 ** decimals;
@@ -142,11 +138,11 @@ export function maxFinite(values: readonly number[]): number | null {
   return max;
 }
 
-export function clampLimit(limit: number | undefined, fallback: number, max = 500): number {
+export function clampLimit(
+  limit: number | undefined,
+  fallback: number,
+  max = QUERY_LIMIT_MAX,
+): number {
   if (limit === undefined || !Number.isFinite(limit)) return fallback;
-  return Math.min(Math.max(1, Math.floor(limit)), max);
-}
-
-export function getWindowSqlBounds(window: { from: string | null; to: string }) {
-  return getSqlPaddedIsoWindowBounds(window.from ? window.from.slice(0, 10) : null, window.to.slice(0, 10));
+  return Math.min(Math.max(QUERY_LIMIT_MIN, Math.floor(limit)), max);
 }

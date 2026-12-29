@@ -681,14 +681,20 @@ describe('query & dashboard hardening (#79)', () => {
     const baselineSrc = fs.readFileSync(path.join(SRC_ROOT, 'domain/biometric-baseline.ts'), 'utf8');
     const detailSrc = fs.readFileSync(path.join(SRC_ROOT, 'workouts/detail.ts'), 'utf8');
     const llmToolsSrc = fs.readFileSync(path.join(SRC_ROOT, 'llm/tools.ts'), 'utf8');
+    const queryIndexSrc = fs.readFileSync(path.join(SRC_ROOT, 'query/index.ts'), 'utf8');
+    const queryParamsSrc = fs.readFileSync(path.join(SRC_ROOT, 'query/params.ts'), 'utf8');
+    const queryHealthSrc = fs.readFileSync(path.join(SRC_ROOT, 'query/health.ts'), 'utf8');
     const muscleLoadSrc = fs.readFileSync(path.join(SRC_ROOT, 'domain/muscle-load.ts'), 'utf8');
 
     expect(baselineSrc).not.toMatch(/from '\.\.\/google\//);
     expect(baselineSrc).not.toMatch(/function extractGooglePersonalRange/);
     expect(detailSrc).toMatch(/from '\.\.\/google\/parsers\.js'/);
     expect(detailSrc).not.toMatch(/function extractActivitySessionMetrics/);
-    expect(llmToolsSrc).toContain('VALID_MUSCLE_WINDOW_KEYS');
-    expect(llmToolsSrc).toContain('clampLookbackDays');
+    expect(llmToolsSrc).toContain('buildQueryToolDefinitions');
+    expect(llmToolsSrc).toContain('runNamedQuery');
+    expect(queryIndexSrc).toContain('VALID_MUSCLE_WINDOW_KEYS');
+    expect(queryParamsSrc).toContain('VALID_MUSCLE_WINDOW_KEYS');
+    expect(queryHealthSrc).toContain('clampLookbackDays');
     expect(muscleLoadSrc).toContain('VALID_MUSCLE_WINDOW_KEYS.includes');
 
     // Behavioral UTF-16 ordering for matchPersonalRecordsForWorkout and queryPersonalRecords

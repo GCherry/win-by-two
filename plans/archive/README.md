@@ -33,6 +33,7 @@ Completed and abandoned `real-work` plans. Active plans live in [`../README.md`]
 | [sqlite-persistence-and-settings.md](sqlite-persistence-and-settings.md) | [#13](https://github.com/GCherry/win-by-two/issues/13) | Local SQLite Persistence, Core Schema, and Settings / Targets Management |
 | [tooling-boundaries-and-verify.md](tooling-boundaries-and-verify.md) | [#61](https://github.com/GCherry/win-by-two/issues/61) | Tooling Boundaries, `@wb2/source` Resolution & Compound `verify` |
 | [unify-oauth-lifecycle.md](unify-oauth-lifecycle.md) | [#98](https://github.com/GCherry/win-by-two/issues/98) | Unify OAuth Token Lifecycle & Callback State Machine Across Fitbod, Google Health, and Google Drive |
+| [unify-query-registry.md](unify-query-registry.md) | [#102](https://github.com/GCherry/win-by-two/issues/102) | Unify Eight-Query Registry, Strict/Lenient Parameter Validation & Shared `QueryExecutionContext` |
 | [wb2-workspace-shell.md](wb2-workspace-shell.md) | [#12](https://github.com/GCherry/win-by-two/issues/12) | Initialize WB2 React + TypeScript Workspace, App Shell, DESIGN.md, and `wb2-react` Skill |
 | [workouts-biometrics-feed.md](workouts-biometrics-feed.md) | [#18](https://github.com/GCherry/win-by-two/issues/18) | Workouts & Biometrics Feed with Set-by-Set Drill-Down |
 

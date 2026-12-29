@@ -4,6 +4,7 @@ import {
   buildConversationContextWindow,
   compactConversationProvenance,
   CONVERSATION_CONTEXT_WINDOW_SIZE,
+  TIME_RANGES,
 } from '@wb2/core/domain';
 import type {
   AppendConversationMessageInput,
@@ -23,23 +24,13 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { conversationMessages, conversations } from '../db/schema.js';
+import { isQueryName } from '../query/index.js';
 
 const MAX_TITLE_LENGTH = 200;
 const MAX_CONTENT_LENGTH = 20_000;
 const PREVIEW_LENGTH = 120;
 
 const VALID_ROLES: readonly ConversationRole[] = ['user', 'assistant'];
-const VALID_QUERY_NAMES: readonly QueryName[] = [
-  'recent-training',
-  'muscle-balance',
-  'exercise-progress',
-  'recovery',
-  'activity-balance',
-  'body-trends',
-  'rollup',
-  'status',
-];
-const VALID_TIME_RANGES: readonly TimeRange[] = ['7D', '30D', '90D', 'YTD', 'All'];
 const VALID_SYNC_STATES: readonly SyncConnectionState[] = [
   'connected',
   'syncing',
@@ -108,7 +99,7 @@ export function validateProvenanceMetadata(
   if (obj.queries !== undefined) {
     if (
       !Array.isArray(obj.queries) ||
-      !obj.queries.every((q) => VALID_QUERY_NAMES.includes(q as QueryName))
+      !obj.queries.every((q) => typeof q === 'string' && isQueryName(q))
     ) {
       throw new ConversationValidationError('metadata.queries contains an invalid query name');
     }
@@ -116,7 +107,7 @@ export function validateProvenanceMetadata(
   }
 
   if (obj.windowRange !== undefined) {
-    if (!VALID_TIME_RANGES.includes(obj.windowRange as TimeRange)) {
+    if (!TIME_RANGES.includes(obj.windowRange as TimeRange)) {
       throw new ConversationValidationError('metadata.windowRange is invalid');
     }
     candidate.windowRange = obj.windowRange as TimeRange;

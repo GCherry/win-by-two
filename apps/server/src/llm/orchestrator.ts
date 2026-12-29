@@ -22,7 +22,11 @@ import {
   getConversationContextWindow,
 } from '../conversations/store.js';
 import type { Wb2Database } from '../db/client.js';
-import { buildQueryFreshness, readActiveSettingsReadOnly } from '../query/freshness.js';
+import {
+  buildQueryFreshnessFromContext,
+  createQueryExecutionContext,
+  type QueryExecutionContext,
+} from '../query/index.js';
 import { resolveActiveLlmRuntimeConfig, type LlmConfigOptions } from './config.js';
 import { buildAskWb2SystemPrompt } from './prompt.js';
 import { createLlmProvider } from './providers/index.js';
@@ -127,8 +131,9 @@ export interface PreparedAskWb2Turn {
   conversationId: string;
   userMessageId: string;
   activeRange: TimeRange;
-  settings: ReturnType<typeof readActiveSettingsReadOnly>;
+  settings: QueryExecutionContext['settings'];
   initialFreshness: QueryFreshnessMetadata;
+  queryContext: QueryExecutionContext;
   historyMessages: LlmChatMessage[];
   now: Date;
 }
@@ -154,12 +159,13 @@ export function prepareAskWb2Turn(
   }
 
   const now = deps.now ? deps.now() : new Date();
-  const settings = readActiveSettingsReadOnly(db);
+  const queryContext = createQueryExecutionContext(db, { now });
+  const settings = queryContext.settings;
   const activeRange = input.range ?? settings.timeRange;
-  const initialFreshness = buildQueryFreshness(db, ['fitbod', 'google-health'], {
-    unitSystem: settings.unitSystem,
-    nowMs: now.getTime(),
-  });
+  const initialFreshness = buildQueryFreshnessFromContext(queryContext, [
+    'fitbod',
+    'google-health',
+  ]);
 
   let conversationId: string;
   let userMessageId: string;
@@ -223,6 +229,7 @@ export function prepareAskWb2Turn(
     activeRange,
     settings,
     initialFreshness,
+    queryContext,
     historyMessages,
     now,
   };
@@ -313,6 +320,7 @@ export async function runPreparedAskWb2Turn(
           range: activeRange,
           units: settings.unitSystem,
           now: prepared.now,
+          context: prepared.queryContext,
         });
 
         if (result.query) {
@@ -367,6 +375,7 @@ export async function runPreparedAskWb2Turn(
       range: activeRange,
       units: settings.unitSystem,
       now: prepared.now,
+      context: prepared.queryContext,
     });
     for (const q of snapshot.queries) {
       queriedSet.add(q);

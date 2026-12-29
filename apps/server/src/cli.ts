@@ -1,22 +1,16 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TIME_RANGES } from '@wb2/core/domain';
 import type {
   DataSourceId,
   ParallelSyncResponse,
   ParallelSyncSourceOutcome,
-  QueryName,
-  RollupPeriod,
-  TimeRange,
-  UnitSystem,
 } from '@wb2/core/types';
 import { createDb, type Wb2DbHandle } from './db/client.js';
-import { VALID_MUSCLE_WINDOW_KEYS, type MuscleWindowKey } from './domain/muscle-load.js';
 import {
   BASELINE_LOOKBACK_MAX_DAYS,
   BASELINE_LOOKBACK_MIN_DAYS,
-  parseQueryWindowBoundMs,
+  QueryWindowValidationError,
 } from './domain/window.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
 import { loadFitbodOAuthConfig, type FitbodOAuthConfig } from './fitbod/config.js';
@@ -24,10 +18,16 @@ import { loadGoogleOAuthConfig, type GoogleOAuthConfig } from './google/config.j
 import { loadDotEnvIntoProcessEnv } from './shared/env.js';
 import type { ServerFetch } from './shared/oauth-common.js';
 import {
+  CLI_FLAG_TO_QUERY_PARAM,
   formatQueryResultMarkdown,
+  isQueryName,
   QUERY_CATALOG,
+  QUERY_LIMIT_MAX,
+  QUERY_LIMIT_MIN,
   QUERY_NAMES,
+  QueryParamValidationError,
   runNamedQuery,
+  validateNamedQueryParams,
 } from './query/index.js';
 import { runParallelSync, type ParallelSyncOptions } from './sync/orchestrator.js';
 
@@ -52,8 +52,9 @@ export interface CliDependencies {
 }
 
 const VALID_SOURCES: readonly DataSourceId[] = ['fitbod', 'google-health'];
-const VALID_UNITS: readonly UnitSystem[] = ['imperial', 'metric'];
-const VALID_PERIODS: readonly RollupPeriod[] = ['weekly', 'monthly'];
+const BOOLEAN_QUERY_FLAGS = new Set(['include-duplicates']);
+const QUERY_TRANSPORT_VALUE_FLAGS = new Set(['format', 'db']);
+const QUERY_TRANSPORT_BOOLEAN_FLAGS = new Set(['help', 'list', 'markdown']);
 
 function formatRootHelp(): string {
   return [
@@ -85,8 +86,8 @@ function formatQueryHelp(): string {
     '  --period <weekly|monthly> (for rollup)',
     '  --window-key <4w|52w>    (for muscle-balance)',
     '  --exercise <name>        (for exercise-progress)',
-    '  --baseline-days <N>      (for recovery, default 30, 7-365)',
-    '  --limit <N>              Max items/buckets',
+    `  --baseline-days <N>      (for recovery, default 30, ${BASELINE_LOOKBACK_MIN_DAYS}-${BASELINE_LOOKBACK_MAX_DAYS})`,
+    `  --limit <N>              Max items/buckets (${QUERY_LIMIT_MIN}-${QUERY_LIMIT_MAX})`,
     '  --include-duplicates     Include deduplicated records',
     '  --format <json|markdown> Output format (default: json)',
     '  --markdown               Shorthand for --format markdown',
@@ -114,15 +115,7 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set([
-  'range',
-  'from',
-  'to',
-  'units',
-  'period',
-  'window-key',
-  'exercise',
-  'baseline-days',
-  'limit',
+  ...Object.keys(CLI_FLAG_TO_QUERY_PARAM).filter((flag) => !BOOLEAN_QUERY_FLAGS.has(flag)),
   'format',
   'db',
   'source',
@@ -187,13 +180,40 @@ function resolveOutputFormat(parsed: ParsedArgs): 'json' | 'markdown' {
   throw new Error(`Invalid --format "${raw}". Expected "json" or "markdown".`);
 }
 
-function parsePositiveIntFlag(raw: string | undefined, name: string): number | undefined {
-  if (raw === undefined) return undefined;
-  const num = Number(raw);
-  if (!Number.isInteger(num) || num <= 0) {
-    throw new Error(`Flag --${name} must be a positive integer`);
+function extractCliQueryRawParams(
+  parsed: ParsedArgs,
+): { ok: true; rawParams: Record<string, unknown> } | { ok: false; error: string } {
+  const rawParams: Record<string, unknown> = {};
+
+  for (const [flag, values] of parsed.flags.entries()) {
+    if (QUERY_TRANSPORT_VALUE_FLAGS.has(flag)) {
+      continue;
+    }
+    const last = values[values.length - 1];
+    if (flag === 'include-duplicates') {
+      rawParams.includeDuplicates = last === 'true' ? true : last === 'false' ? false : last;
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(CLI_FLAG_TO_QUERY_PARAM, flag)) {
+      const paramName = CLI_FLAG_TO_QUERY_PARAM[flag]!;
+      rawParams[paramName] = last;
+      continue;
+    }
+    return { ok: false, error: `Unknown option "--${flag}".` };
   }
-  return num;
+
+  for (const flag of parsed.booleans) {
+    if (QUERY_TRANSPORT_BOOLEAN_FLAGS.has(flag)) {
+      continue;
+    }
+    if (flag === 'include-duplicates') {
+      rawParams.includeDuplicates = true;
+      continue;
+    }
+    return { ok: false, error: `Unknown option "--${flag}".` };
+  }
+
+  return { ok: true, rawParams };
 }
 
 function formatSyncOutcomeLine(outcome: ParallelSyncSourceOutcome): string {
@@ -272,7 +292,7 @@ async function handleQueryCommand(
     return { exitCode: 0, stdout: md, stderr: '' };
   }
 
-  const queryName = parsed.positionals[0] as QueryName | undefined;
+  const queryName = parsed.positionals[0];
   if (!queryName) {
     return {
       exitCode: 1,
@@ -280,7 +300,7 @@ async function handleQueryCommand(
       stderr: `Missing query name.\n\n${formatQueryHelp()}`,
     };
   }
-  if (!QUERY_NAMES.includes(queryName)) {
+  if (!isQueryName(queryName)) {
     return {
       exitCode: 1,
       stdout: '',
@@ -288,69 +308,24 @@ async function handleQueryCommand(
     };
   }
 
-  const rawRange = getSingleFlag(parsed, 'range') as TimeRange | undefined;
-  if (rawRange !== undefined && !TIME_RANGES.includes(rawRange)) {
-    return {
-      exitCode: 1,
-      stdout: '',
-      stderr: `Invalid --range "${rawRange}". Expected one of: ${TIME_RANGES.join(', ')}`,
-    };
+  const extracted = extractCliQueryRawParams(parsed);
+  if (!extracted.ok) {
+    return { exitCode: 1, stdout: '', stderr: extracted.error };
   }
 
-  const rawUnits = getSingleFlag(parsed, 'units') as UnitSystem | undefined;
-  if (rawUnits !== undefined && !VALID_UNITS.includes(rawUnits)) {
-    return {
-      exitCode: 1,
-      stdout: '',
-      stderr: `Invalid --units "${rawUnits}". Expected "imperial" or "metric".`,
-    };
-  }
-
-  const rawPeriod = getSingleFlag(parsed, 'period') as RollupPeriod | undefined;
-  if (rawPeriod !== undefined && !VALID_PERIODS.includes(rawPeriod)) {
-    return {
-      exitCode: 1,
-      stdout: '',
-      stderr: `Invalid --period "${rawPeriod}". Expected "weekly" or "monthly".`,
-    };
-  }
-
-  const rawWindowKey = getSingleFlag(parsed, 'window-key') as MuscleWindowKey | undefined;
-  if (rawWindowKey !== undefined && !VALID_MUSCLE_WINDOW_KEYS.includes(rawWindowKey)) {
-    return {
-      exitCode: 1,
-      stdout: '',
-      stderr: `Invalid --window-key "${rawWindowKey}". Expected "4w" or "52w".`,
-    };
-  }
-
-  const baselineDays = parsePositiveIntFlag(
-    getSingleFlag(parsed, 'baseline-days'),
-    'baseline-days',
-  );
-  if (
-    baselineDays !== undefined &&
-    (baselineDays < BASELINE_LOOKBACK_MIN_DAYS || baselineDays > BASELINE_LOOKBACK_MAX_DAYS)
-  ) {
-    return {
-      exitCode: 1,
-      stdout: '',
-      stderr: `Invalid --baseline-days "${baselineDays}". Expected an integer between ${BASELINE_LOOKBACK_MIN_DAYS} and ${BASELINE_LOOKBACK_MAX_DAYS}.`,
-    };
-  }
-
-  const rawFrom = getSingleFlag(parsed, 'from');
-  const rawTo = getSingleFlag(parsed, 'to');
-  const fromMs = rawFrom !== undefined ? parseQueryWindowBoundMs(rawFrom, 'from') : null;
-  if (rawFrom !== undefined && fromMs === null) {
-    return { exitCode: 1, stdout: '', stderr: `Invalid --from "${rawFrom}". Expected YYYY-MM-DD or ISO timestamp.` };
-  }
-  const toMs = rawTo !== undefined ? parseQueryWindowBoundMs(rawTo, 'to') : null;
-  if (rawTo !== undefined && toMs === null) {
-    return { exitCode: 1, stdout: '', stderr: `Invalid --to "${rawTo}". Expected YYYY-MM-DD or ISO timestamp.` };
-  }
-  if (fromMs !== null && toMs !== null && fromMs > toMs) {
-    return { exitCode: 1, stdout: '', stderr: 'Invalid date window: --from must be earlier than or equal to --to.' };
+  const now = deps.now ? deps.now() : new Date();
+  let validatedParams: ReturnType<typeof validateNamedQueryParams<typeof queryName>>;
+  try {
+    validatedParams = validateNamedQueryParams(queryName, extracted.rawParams, {
+      mode: 'strict',
+      labelStyle: 'cli',
+      defaults: { now },
+    });
+  } catch (err) {
+    if (err instanceof QueryParamValidationError || err instanceof QueryWindowValidationError) {
+      return { exitCode: 1, stdout: '', stderr: err.message };
+    }
+    throw err;
   }
 
   const dbPath = getSingleFlag(parsed, 'db');
@@ -358,18 +333,10 @@ async function handleQueryCommand(
   const dbHandle = deps.dbHandle ?? createDb(dbPath);
 
   try {
-    const envelope = runNamedQuery(dbHandle.db, queryName, {
-      range: rawRange,
-      from: rawFrom,
-      to: rawTo,
-      units: rawUnits,
-      period: rawPeriod,
-      windowKey: rawWindowKey,
-      exercise: getSingleFlag(parsed, 'exercise'),
-      baselineDays,
-      limit: parsePositiveIntFlag(getSingleFlag(parsed, 'limit'), 'limit'),
-      includeDuplicates: parsed.booleans.has('include-duplicates'),
-      now: deps.now ? deps.now() : undefined,
+    const envelope = runNamedQuery(dbHandle.db, queryName, validatedParams, {
+      validationMode: 'strict',
+      labelStyle: 'cli',
+      defaults: { now },
     });
 
     const stdout =

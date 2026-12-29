@@ -6,25 +6,19 @@ import type {
   QueryPersonalRecordItem,
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
-import {
-  createCachedFitnessReader,
-  type FitnessReadWindow,
-} from '../db/fitness-reader/index.js';
+import type { FitnessReadWindow } from '../db/fitness-reader/index.js';
 import { computeSetVolumeKg } from '../domain/muscle-load.js';
 import { compareTimestampsAsc, resolveQueryWindow } from '../domain/window.js';
-import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
+import { resolveQueryRuntime, type QueryExecutionContext } from './freshness.js';
 import {
   clampLimit,
   compareUtf16,
   maxFinite,
   roundTo,
-  type BaseQueryParams,
+  type ExerciseProgressQueryParams,
 } from './shared.js';
 
-export interface ExerciseProgressQueryParams extends BaseQueryParams {
-  exercise?: string;
-  includeDuplicates?: boolean;
-}
+export type { ExerciseProgressQueryParams };
 
 function computeEpley1RmKg(weightKg: number | null, reps: number | null): number | null {
   if (
@@ -47,19 +41,17 @@ function computeEpley1RmKg(weightKg: number | null, reps: number | null): number
 export function queryExerciseProgress(
   db: Wb2Database,
   params?: ExerciseProgressQueryParams,
+  context?: QueryExecutionContext,
 ): QueryEnvelope<ExerciseProgressQueryData> {
-  const nowDate = params?.now ?? new Date();
-  const reader = createCachedFitnessReader(db);
-  const settings = readActiveSettingsReadOnly(db);
-  const unitSystem = params?.units ?? settings.unitSystem;
+  const { nowDate, reader, unitSystem, freshness } = resolveQueryRuntime(db, ['fitbod'], {
+    now: params?.now,
+    units: params?.units,
+    context,
+  });
   const includeDuplicates = params?.includeDuplicates ?? false;
   const limit = clampLimit(params?.limit, 50);
   const exerciseQuery = params?.exercise?.trim() ?? '';
   const window = resolveQueryWindow(params, '90D', nowDate);
-  const freshness = buildQueryFreshness(db, ['fitbod'], {
-    unitSystem,
-    nowMs: nowDate.getTime(),
-  });
   const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
   const availableExercises = reader.readDistinctExerciseNames();
