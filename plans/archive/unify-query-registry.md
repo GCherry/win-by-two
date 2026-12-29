@@ -18,7 +18,7 @@ file per the real-work skill (Section 3).
 
 **Branch:** `refactor/unify-query-registry` off `main` (`6fdebae`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md).
 
 **Related skills:** `tdd`, `code-review`, `real-work`.
 
@@ -198,7 +198,7 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
   - `pnpm validate:repo`: `9/9` checks PASS (`plan-indexes`, `archived-plans`, `repo-skills`, `design-tokens`, `debug-probes`, `markdown-links`, `workflow-expressions`, `hooks-and-glossary`, `dependabot-config`).
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two`: **PASS (exit `0`)** — zero `[DEBUG-...]` probes.
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role engineering --root /home/antigravity/GCherry/win-by-two --base main`: **PASS (exit `0`)**.
-- Self-review scans: `0` `params as ` in `apps/server/src/query/`; `0` `VALID_QUERY_NAMES`/`VALID_TIME_RANGES` in `apps/server/src/conversations/`; all modified production files `<= 485` total lines (`params.ts`: 435, `shared.ts`: 148, `index.ts`: 427, `freshness.ts`: 293, `cli.ts`: 485, `tools.ts`: 135, `snapshot.ts`: 83, `orchestrator.ts`: 478, `store.ts`: 475).
+- Self-review scans: `0` `params as ` in `apps/server/src/query/`; `0` `VALID_QUERY_NAMES`/`VALID_TIME_RANGES` in `apps/server/src/conversations/`; all modified production files `<= 485` total lines (`params.ts`: 435, `shared.ts`: 148, `index.ts`: 427, `freshness.ts`: 293, `cli.ts`: 485, `tools.ts`: 141, `snapshot.ts`: 83, `orchestrator.ts`: 478, `store.ts`: 475).
 
 #### Phase Summary
 
@@ -217,9 +217,10 @@ Resolved [Issue #102](https://github.com/GCherry/win-by-two/issues/102) on `refa
 - Added reusable `QueryExecutionContext` (`createQueryExecutionContext`, `buildQueryFreshnessFromContext`, `resolveQueryRuntime`) in `query/freshness.ts`, migrated all 4 query handler modules (keeping exact `readTableCounts` inside `queryCacheStatus` and recomputing statuses on explicit `now` mismatches), and wired single-context reuse through `llm/snapshot.ts` and `llm/orchestrator.ts`.
 - Added 5 regression tests in `apps/server/src/__tests__/query-registry.test.ts` and updated F16 in `apps/server/src/__tests__/query-dashboard-hardening.test.ts`.
 - Zero schema/migration, OAuth/CSRF/SSRF, `apps/web/`, `packages/core/`, lockfile, workflow, or `gh-pages`/`oauth-client.json` changes.
+- Post-build review: `Reviewer` (`L2` Round 1 at `ced64ec`) returned Standards `clean` and Spec `clean` (`0` blocking, `4` minor Standards notes, `3` minor Spec notes); `Planner Acceptance Check` (`T4` Run 1 at `ced64ec`) returned `PASS` (all items `met`, `0` gaps).
 
 ## Deployment Plan
 
 - **Reversibility:** Two-way door (isolated server refactor PR revert; zero DB schema/migrations, lockfile edits, OAuth/CSRF/SSRF changes, `gh-pages`/`oauth-client.json` changes, or CI workflow changes).
-- **Post-build gates:** Independent read-only `Reviewer` (`L2`), `Planner Acceptance Check` (`T4`), plan archival (`plans/unify-query-registry.md` → `plans/archive/unify-query-registry.md`), PR creation (`Closes #102`), `#102` checkbox sync, PR CI watch (all checks `SUCCESS`), PR comment/thread inspection & resolution, and verified 4-condition `Merge Bar`.
+- **Post-build gates:** Independent read-only `Reviewer` (`L2` — `clean`), `Planner Acceptance Check` (`T4` — `PASS`), plan archival (`plans/unify-query-registry.md` → `plans/archive/unify-query-registry.md`), PR creation (`Closes #102`), `#102` checkbox sync, PR CI watch (all checks `SUCCESS`), PR comment/thread inspection & resolution, and verified 4-condition `Merge Bar`.
 - **Merge authorization:** Explicit per-PR user instruction to merge after all comments are resolved and CI passes (`--squash --delete-branch --match-head-commit`).
