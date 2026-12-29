@@ -16,10 +16,7 @@ import type {
   TimeRange,
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
-import {
-  createCachedFitnessReader,
-  type FitnessReadWindow,
-} from '../db/fitness-reader/index.js';
+import type { FitnessReadWindow } from '../db/fitness-reader/index.js';
 import {
   DAY_MS,
   normalizePositiveTarget,
@@ -30,6 +27,8 @@ import {
   buildQueryFreshness,
   readActiveSettingsReadOnly,
   readTableCounts,
+  resolveQueryRuntime,
+  type QueryExecutionContext,
 } from './freshness.js';
 import {
   averageOrNull,
@@ -86,17 +85,15 @@ function summarizeTrendMetric(
 export function queryBodyTrends(
   db: Wb2Database,
   params?: BodyTrendsQueryParams,
+  context?: QueryExecutionContext,
 ): QueryEnvelope<BodyTrendsQueryData> {
-  const nowDate = params?.now ?? new Date();
-  const reader = createCachedFitnessReader(db);
-  const settings = readActiveSettingsReadOnly(db);
-  const unitSystem = params?.units ?? settings.unitSystem;
+  const { nowDate, reader, settings, unitSystem, freshness } = resolveQueryRuntime(
+    db,
+    ['google-health'],
+    { now: params?.now, units: params?.units, context },
+  );
   const limit = clampLimit(params?.limit, 90);
   const window = resolveQueryWindow(params, settings.timeRange, nowDate);
-  const freshness = buildQueryFreshness(db, ['google-health'], {
-    unitSystem,
-    nowMs: nowDate.getTime(),
-  });
   const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
   const bodyRows = reader.readBodyMeasurements(readWindow).inWindow;
@@ -221,20 +218,18 @@ interface MutableRollupAccumulator {
 export function queryRollup(
   db: Wb2Database,
   params?: RollupQueryParams,
+  context?: QueryExecutionContext,
 ): QueryEnvelope<RollupQueryData> {
-  const nowDate = params?.now ?? new Date();
-  const reader = createCachedFitnessReader(db);
-  const settings = readActiveSettingsReadOnly(db);
-  const unitSystem = params?.units ?? settings.unitSystem;
+  const { nowDate, reader, unitSystem, freshness } = resolveQueryRuntime(
+    db,
+    ['fitbod', 'google-health'],
+    { now: params?.now, units: params?.units, context },
+  );
   const period: RollupPeriod = params?.period === 'monthly' ? 'monthly' : 'weekly';
   const includeDuplicates = params?.includeDuplicates ?? false;
   const defaultRange: TimeRange = period === 'monthly' ? '90D' : '30D';
   const limit = clampLimit(params?.limit, 12);
   const window = resolveQueryWindow(params, defaultRange, nowDate);
-  const freshness = buildQueryFreshness(db, ['fitbod', 'google-health'], {
-    unitSystem,
-    nowMs: nowDate.getTime(),
-  });
   const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
   const accMap = new Map<string, MutableRollupAccumulator>();
@@ -383,15 +378,20 @@ export function queryRollup(
 export function queryCacheStatus(
   db: Wb2Database,
   params?: CacheStatusQueryParams,
+  context?: QueryExecutionContext,
 ): QueryEnvelope<CacheStatusQueryData> {
-  const nowDate = params?.now ?? new Date();
-  const settings = readActiveSettingsReadOnly(db);
+  const nowDate = params?.now ?? context?.now ?? new Date();
+  const nowMs = nowDate.getTime();
+  const settings = context?.settings ?? readActiveSettingsReadOnly(db);
   const unitSystem = params?.units ?? settings.unitSystem;
   const tableCounts = readTableCounts(db);
   const freshness = buildQueryFreshness(db, ['fitbod', 'google-health'], {
     unitSystem,
-    nowMs: nowDate.getTime(),
+    nowMs,
+    settings,
+    statuses: context && context.nowMs === nowMs ? context.statuses : undefined,
     tableCounts,
+    reader: context?.reader,
   });
 
   return {

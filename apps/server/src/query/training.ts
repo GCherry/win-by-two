@@ -14,13 +14,10 @@ import type {
   StrengthScoreSnapshot,
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
-import {
-  createCachedFitnessReader,
-  type FitnessReadWindow,
-} from '../db/fitness-reader/index.js';
+import type { FitnessReadWindow } from '../db/fitness-reader/index.js';
 import { computeMuscleLoad, computeSetVolumeKg } from '../domain/muscle-load.js';
 import { resolveQueryWindow } from '../domain/window.js';
-import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
+import { resolveQueryRuntime, type QueryExecutionContext } from './freshness.js';
 import {
   clampLimit,
   compareUtf16,
@@ -34,18 +31,16 @@ import {
 export function queryRecentTraining(
   db: Wb2Database,
   params?: RecentTrainingQueryParams,
+  context?: QueryExecutionContext,
 ): QueryEnvelope<RecentTrainingQueryData> {
-  const nowDate = params?.now ?? new Date();
-  const reader = createCachedFitnessReader(db);
-  const settings = readActiveSettingsReadOnly(db);
-  const unitSystem = params?.units ?? settings.unitSystem;
+  const { nowDate, reader, settings, unitSystem, freshness } = resolveQueryRuntime(db, ['fitbod'], {
+    now: params?.now,
+    units: params?.units,
+    context,
+  });
   const includeDuplicates = params?.includeDuplicates ?? false;
   const limit = clampLimit(params?.limit, 20);
   const window = resolveQueryWindow(params, settings.timeRange, nowDate);
-  const freshness = buildQueryFreshness(db, ['fitbod'], {
-    unitSystem,
-    nowMs: nowDate.getTime(),
-  });
   const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
   const allWorkouts = reader.readWorkouts(readWindow, {
@@ -181,17 +176,15 @@ export function queryRecentTraining(
 export function queryMuscleBalance(
   db: Wb2Database,
   params?: MuscleBalanceQueryParams,
+  context?: QueryExecutionContext,
 ): QueryEnvelope<MuscleBalanceQueryData> {
-  const nowDate = params?.now ?? new Date();
-  const reader = createCachedFitnessReader(db);
-  const settings = readActiveSettingsReadOnly(db);
-  const unitSystem = params?.units ?? settings.unitSystem;
+  const { nowDate, reader, settings, unitSystem, freshness } = resolveQueryRuntime(db, ['fitbod'], {
+    now: params?.now,
+    units: params?.units,
+    context,
+  });
   const requestedRange = params?.range ?? settings.timeRange;
   const window = resolveQueryWindow({ range: requestedRange }, settings.timeRange, nowDate);
-  const freshness = buildQueryFreshness(db, ['fitbod'], {
-    unitSystem,
-    nowMs: nowDate.getTime(),
-  });
   const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
   const workoutsInWindow = reader.readWorkouts(readWindow, { includeDuplicates: false });

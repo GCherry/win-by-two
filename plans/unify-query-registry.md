@@ -137,66 +137,89 @@ Issue `#102` triaged (`ready-for-agent`, `work-started`; `needs-triage` removed)
 
 ### Phase 1: Failing-Before Regression Tests (Red)
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 11:59:37 PM UTC
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 29, 2026 12:00:45 AM UTC
 
-- [ ] Add `apps/server/src/__tests__/query-registry.test.ts` covering structural invariants, registry/schema/provenance parity, strict CLI vs. lenient LLM validation (including fail-closed dates), shared `QueryExecutionContext` SQL query counts (snapshot fallback, `runNamedQuery`, `status`, `now` override, and full Ask WB2 Ollama fallback turn)
-- [ ] Run `pnpm --filter @wb2/server exec vitest run src/__tests__/query-registry.test.ts` and confirm failing-before results against unmodified `main`
+- [x] Add `apps/server/src/__tests__/query-registry.test.ts` covering structural invariants, registry/schema/provenance parity, strict CLI vs. lenient LLM validation (including fail-closed dates), shared `QueryExecutionContext` SQL query counts (snapshot fallback, `runNamedQuery`, `status`, `now` override, and full Ask WB2 Ollama fallback turn)
+- [x] Run `pnpm --filter @wb2/server exec vitest run src/__tests__/query-registry.test.ts` and confirm failing-before results against unmodified `main`
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/server exec vitest run src/__tests__/query-registry.test.ts` (expect exit `1` before Wave 1 Phase 2).
+- `pnpm --filter @wb2/server exec vitest run src/__tests__/query-registry.test.ts` against unmodified `main@6fdebae`: **exit `1`** (`5 failed (5)`). Test 1 failed because `query/queries.ts` still existed; Test 2 failed on mismatched tool descriptions between `QUERY_CATALOG` and `ASK_WB2_LLM_TOOLS`; Test 3 failed because `--limit 0` created the SQLite file before failing; Test 4 failed because LLM clamped `limit: 999` to `100` instead of `500`; Test 5 caught `workout_sets` filtered `GROUP BY` `count(*)` (distinguished from unbounded full-table metadata `count(*)` scans in Phase 2).
 
 #### Phase Summary
 
-Pending.
+Added five failing-before regression tests in `apps/server/src/__tests__/query-registry.test.ts` on unmodified `main@6fdebae`, confirming all target gaps (`5 failed (5)`).
 
 ### Phase 2: Implement Unified Query Registry, Freshness Context & Migrate Callers (Green)
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 11:59:37 PM UTC
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 29, 2026 12:01:02 AM UTC
 
-- [ ] Update `apps/server/src/query/shared.ts` with canonical constants, `QUERY_PARAM_SPECS`, `CLI_FLAG_TO_QUERY_PARAM`, `QueryParamValidationError`, `ExerciseProgressQueryParams`, and cast-free validators (removing unused `getWindowSqlBounds`)
-- [ ] Update `apps/server/src/query/freshness.ts` with `createQueryExecutionContext`, `buildQueryFreshnessFromContext`, `resolveQueryRuntime`, and duplicate-read elimination
-- [ ] Migrate `query/training.ts`, `query/exercise-progress.ts`, `query/health.ts`, and `query/trends-rollup.ts` to optional `context?: QueryExecutionContext` and `resolveQueryRuntime`
-- [ ] Delete `apps/server/src/query/queries.ts` and implement declarative cast-free `QUERY_REGISTRY` in `apps/server/src/query/index.ts`
-- [ ] Migrate `cli.ts`, `llm/tools.ts`, `llm/snapshot.ts`, `llm/orchestrator.ts`, and `conversations/store.ts` onto the unified registry and shared context
+- [x] Create `apps/server/src/query/params.ts` (split from `query/shared.ts` after ESLint flagged `shared.ts` at 524 code lines > 500 `max-lines` limit) with canonical constants, `QUERY_PARAM_SPECS`, `CLI_FLAG_TO_QUERY_PARAM`, `QueryParamValidationError`, and cast-free strict/lenient validators
+- [x] Update `apps/server/src/query/shared.ts` to hold domain parameter interfaces (using canonical `QueryName` and `ExerciseProgressQueryParams`), `QueryCatalogEntry`, and pure numeric helpers (removing unused `getWindowSqlBounds`)
+- [x] Update `apps/server/src/query/freshness.ts` with `createQueryExecutionContext`, `buildQueryFreshnessFromContext`, `resolveQueryRuntime`, and duplicate-read elimination
+- [x] Migrate `query/training.ts`, `query/exercise-progress.ts`, `query/health.ts`, and `query/trends-rollup.ts` to optional `context?: QueryExecutionContext` and `resolveQueryRuntime` (preserving exact `readTableCounts` inside `queryCacheStatus`)
+- [x] Delete `apps/server/src/query/queries.ts` and implement declarative cast-free `QUERY_REGISTRY` in `apps/server/src/query/index.ts`
+- [x] Migrate `cli.ts` (strict pre-DB validation, unknown-flag rejection, `--include-duplicates`), `llm/tools.ts` (`buildQueryToolDefinitions`, `isQueryName`, lenient `runNamedQuery` + context, and `muscle-balance` `resolvedRange` derived from `envelope.params.range`), `llm/snapshot.ts`, `llm/orchestrator.ts`, and `conversations/store.ts` (`isQueryName` + `TIME_RANGES`)
+- [x] Update F16 static assertion in `apps/server/src/__tests__/query-dashboard-hardening.test.ts` to reflect unified registry ownership (`query/index.ts`, `query/params.ts`, `query/health.ts`, and delegation from `llm/tools.ts`) and refine `query-registry.test.ts` (static typed imports, `Object.keys(QUERY_REGISTRY)` check, `muscle-balance` `90D` `windowRange` regression check, full-table `count(*)` filter, and `isExistenceProbeSql` helper)
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/server exec vitest run src/__tests__/query-registry.test.ts` (expect exit `0`).
+- `pnpm --filter @wb2/server exec vitest run src/__tests__/query-registry.test.ts`: **PASS** (exit `0`, `5 passed (5)`).
 
 #### Phase Summary
 
-Pending.
+Implemented the unified 8-query registry (`QUERY_REGISTRY`), strict CLI vs. lenient LLM parameter validation, and reusable `QueryExecutionContext`; collapsed `query/queries.ts`; split `query/params.ts` out of `query/shared.ts` to clear ESLint's 500-line `max-lines` limit; fixed `muscle-balance` `resolvedRange` in `llm/tools.ts` so explicit `range` values are preserved when `data.window` is absent; and updated F16 in `query-dashboard-hardening.test.ts`.
 
 ## Wave 2: Full Verification, Self-Review & Write-Back <!-- serial -->
 
-**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 11:59:37 PM UTC
+**Triggered by:** Parent agent (Engineering) — Dec 29, 2026 12:03:47 AM UTC
 
 ### Phase 3: Full Verification Suite, Self-Review & Plan Write-Back
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — Dec 28, 2026 11:59:37 PM UTC
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 29, 2026 12:09:08 AM UTC
 
-- [ ] Run `pnpm verify` and `pnpm exec eslint . --max-warnings 0` (exit `0`, all production files `<= 500` code lines)
-- [ ] Run `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two` and `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role engineering --root /home/antigravity/GCherry/win-by-two --base main` (exit `0`)
-- [ ] Self-review `git diff main...HEAD` against `CODING_STANDARDS.md`, ADR-0005, and `#102` scope; fix any issues found and re-verify
-- [ ] Record exact Verification Evidence, tick checkboxes, fill **Final Recap** and **Deployment Plan**, and commit cleanly on `refactor/unify-query-registry`
+- [x] Run `pnpm verify` and `pnpm exec eslint . --max-warnings 0` (exit `0`, all production files `<= 500` code lines)
+- [x] Run `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two` and `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role engineering --root /home/antigravity/GCherry/win-by-two --base main` (exit `0`)
+- [x] Self-review `git diff main...HEAD` against `CODING_STANDARDS.md`, ADR-0005, and `#102` scope; fix any issues found and re-verify
+- [x] Record exact Verification Evidence, tick checkboxes, fill **Final Recap** and **Deployment Plan**, and commit cleanly on `refactor/unify-query-registry`
 
 #### Verification Plan
 
-- Full `pnpm verify && pnpm exec eslint . --max-warnings 0` (exit `0`).
-- `guard.py --check-probes` and `guard.py --role engineering` (exit `0`).
+- `pnpm verify && pnpm exec eslint . --max-warnings 0`: **PASS (exit `0`)**:
+  - `eslint .` and `eslint . --max-warnings 0`: `0` errors, `0` warnings (resolved initial `query/shared.ts` `524` code-line warning by extracting `query/params.ts`).
+  - `pnpm -r typecheck` (`packages/core`, `apps/server`, `apps/web`): PASS.
+  - `pnpm build` (`@wb2/core`, `@wb2/server`, `@wb2/web`): PASS (`vite build` 2925 modules built in `6.86s`).
+  - `packages/core`: `4 passed (4)` test files, `41 passed (41)` tests.
+  - `apps/server`: `35 passed | 2 skipped (37)` test files, `239 passed | 2 skipped (241)` tests (`query-registry.test.ts`: `5 passed`; `fitbod.live.test.ts` and `google.live.test.ts` skipped as designed — hermetic default).
+  - `apps/web`: `6 passed (6)` test files, `46 passed (46)` tests.
+  - `pnpm validate:repo`: `9/9` checks PASS (`plan-indexes`, `archived-plans`, `repo-skills`, `design-tokens`, `debug-probes`, `markdown-links`, `workflow-expressions`, `hooks-and-glossary`, `dependabot-config`).
+- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two`: **PASS (exit `0`)** — zero `[DEBUG-...]` probes.
+- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --role engineering --root /home/antigravity/GCherry/win-by-two --base main`: **PASS (exit `0`)**.
+- Self-review scans: `0` `params as ` in `apps/server/src/query/`; `0` `VALID_QUERY_NAMES`/`VALID_TIME_RANGES` in `apps/server/src/conversations/`; all modified production files `<= 485` total lines (`params.ts`: 435, `shared.ts`: 148, `index.ts`: 427, `freshness.ts`: 293, `cli.ts`: 485, `tools.ts`: 135, `snapshot.ts`: 83, `orchestrator.ts`: 478, `store.ts`: 475).
 
 #### Phase Summary
 
-Pending.
+All verification suites, strict ESLint (`--max-warnings 0`), Coordinator guards, and self-review scans passed cleanly with exit `0`. Ready for independent read-only `Reviewer` (`L2`) and `Planner Acceptance Check` (`T4`).
 
 ## Final Recap
 
-_(To be filled upon completion of Wave 2.)_
+Resolved [Issue #102](https://github.com/GCherry/win-by-two/issues/102) on `refactor/unify-query-registry` off `main@6fdebae`:
+
+- Replaced fragmented query catalogs and copied allowlists with one declarative cast-free `QUERY_REGISTRY` in `apps/server/src/query/index.ts`, deriving `QUERY_CATALOG`, `QUERY_NAMES`, `isQueryName`, `getQueryDefinition`, `buildQueryToolDefinitions`, `validateNamedQueryParams`, and `runNamedQuery`.
+- Deleted redundant `apps/server/src/query/queries.ts` double barrel and removed unused `getWindowSqlBounds` from `query/shared.ts`.
+- Extracted `apps/server/src/query/params.ts` owning canonical bounds (`QUERY_LIMIT_MIN = 1`, `QUERY_LIMIT_MAX = 500`, `QUERY_MAX_EXERCISE_LENGTH = 120`), `QUERY_PARAM_SPECS`, `CLI_FLAG_TO_QUERY_PARAM`, `QueryParamValidationError`, and strict/lenient validators (staying well under ESLint's 500-line `max-lines` rule).
+- Updated `cli.ts` to validate strictly before opening SQLite, reject unknown/unsupported flags and oversized `--exercise`, and support `--include-duplicates=true|false`.
+- Updated `llm/tools.ts` to generate `ASK_WB2_LLM_TOOLS` from `buildQueryToolDefinitions()`, delegate lenient validation and context reuse to `runNamedQuery`, preserve fail-closed `QueryWindowValidationError` date checks, and honor `envelope.params.range` for `muscle-balance`.
+- Replaced hand-copied `VALID_QUERY_NAMES` / `VALID_TIME_RANGES` in `conversations/store.ts` with `isQueryName` and `TIME_RANGES`.
+- Added reusable `QueryExecutionContext` (`createQueryExecutionContext`, `buildQueryFreshnessFromContext`, `resolveQueryRuntime`) in `query/freshness.ts`, migrated all 4 query handler modules (keeping exact `readTableCounts` inside `queryCacheStatus` and recomputing statuses on explicit `now` mismatches), and wired single-context reuse through `llm/snapshot.ts` and `llm/orchestrator.ts`.
+- Added 5 regression tests in `apps/server/src/__tests__/query-registry.test.ts` and updated F16 in `apps/server/src/__tests__/query-dashboard-hardening.test.ts`.
+- Zero schema/migration, OAuth/CSRF/SSRF, `apps/web/`, `packages/core/`, lockfile, workflow, or `gh-pages`/`oauth-client.json` changes.
 
 ## Deployment Plan
 
-_(To be filled upon completion of Wave 2.)_
+- **Reversibility:** Two-way door (isolated server refactor PR revert; zero DB schema/migrations, lockfile edits, OAuth/CSRF/SSRF changes, `gh-pages`/`oauth-client.json` changes, or CI workflow changes).
+- **Post-build gates:** Independent read-only `Reviewer` (`L2`), `Planner Acceptance Check` (`T4`), plan archival (`plans/unify-query-registry.md` → `plans/archive/unify-query-registry.md`), PR creation (`Closes #102`), `#102` checkbox sync, PR CI watch (all checks `SUCCESS`), PR comment/thread inspection & resolution, and verified 4-condition `Merge Bar`.
+- **Merge authorization:** Explicit per-PR user instruction to merge after all comments are resolved and CI passes (`--squash --delete-branch --match-head-commit`).

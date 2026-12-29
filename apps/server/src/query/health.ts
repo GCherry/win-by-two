@@ -14,10 +14,7 @@ import type {
   RecoveryQueryData,
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
-import {
-  createCachedFitnessReader,
-  type FitnessReadWindow,
-} from '../db/fitness-reader/index.js';
+import type { FitnessReadWindow } from '../db/fitness-reader/index.js';
 import { evaluateDedupSnapshot } from '../dedup/engine.js';
 import {
   BASELINE_LOOKBACK_MAX_DAYS,
@@ -28,7 +25,7 @@ import {
   resolveQueryWindow,
 } from '../domain/window.js';
 import { buildUnifiedFeedItems, compareRecordsNewestFirst } from '../workouts/feed.js';
-import { buildQueryFreshness, readActiveSettingsReadOnly } from './freshness.js';
+import { resolveQueryRuntime, type QueryExecutionContext } from './freshness.js';
 import {
   averageOrNull,
   clampLimit,
@@ -60,11 +57,13 @@ function buildBaselineMetric(
 export function queryRecovery(
   db: Wb2Database,
   params?: RecoveryQueryParams,
+  context?: QueryExecutionContext,
 ): QueryEnvelope<RecoveryQueryData> {
-  const nowDate = params?.now ?? new Date();
-  const reader = createCachedFitnessReader(db);
-  const settings = readActiveSettingsReadOnly(db);
-  const unitSystem = params?.units ?? settings.unitSystem;
+  const { nowDate, reader, settings, unitSystem, freshness } = resolveQueryRuntime(
+    db,
+    ['google-health'],
+    { now: params?.now, units: params?.units, context },
+  );
   const baselineDays = clampLookbackDays(
     params?.baselineDays,
     BASELINE_LOOKBACK_DAYS,
@@ -73,10 +72,6 @@ export function queryRecovery(
   );
   const limit = clampLimit(params?.limit, 30);
   const window = resolveQueryWindow(params, settings.timeRange, nowDate);
-  const freshness = buildQueryFreshness(db, ['google-health'], {
-    unitSystem,
-    nowMs: nowDate.getTime(),
-  });
   const readWindow: FitnessReadWindow = { kind: 'iso-window', window };
 
   const dailySlice = reader.readDailyMetrics(readWindow, { baselineDays });
@@ -180,18 +175,16 @@ export function queryRecovery(
 export function queryActivityBalance(
   db: Wb2Database,
   params?: ActivityBalanceQueryParams,
+  context?: QueryExecutionContext,
 ): QueryEnvelope<ActivityBalanceQueryData> {
-  const nowDate = params?.now ?? new Date();
-  const reader = createCachedFitnessReader(db);
-  const settings = readActiveSettingsReadOnly(db);
-  const unitSystem = params?.units ?? settings.unitSystem;
+  const { nowDate, reader, settings, unitSystem, freshness } = resolveQueryRuntime(
+    db,
+    ['fitbod', 'google-health'],
+    { now: params?.now, units: params?.units, context },
+  );
   const includeDuplicates = params?.includeDuplicates ?? false;
   const limit = clampLimit(params?.limit, 25);
   const window = resolveQueryWindow(params, settings.timeRange, nowDate);
-  const freshness = buildQueryFreshness(db, ['fitbod', 'google-health'], {
-    unitSystem,
-    nowMs: nowDate.getTime(),
-  });
 
   const snapshot = evaluateDedupSnapshot(db);
   const fromMs = window.from !== null ? parseTimestampMs(window.from) : null;
