@@ -5,14 +5,17 @@ import {
   runBackupMutationOptions,
   updateBackupSettingsMutationOptions,
 } from '@wb2/core/hooks';
-import type { BackupSettings, BackupSnapshotInfo, UpdateBackupSettingsInput } from '@wb2/core/types';
+import {
+  BACKUP_RETENTION_MAX,
+  BACKUP_RETENTION_MIN,
+  type BackupSettings,
+  type BackupSnapshotInfo,
+  type UpdateBackupSettingsInput,
+} from '@wb2/core/types';
 import { Database, HardDriveDownload } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { wb2Client } from '../../app/providers.js';
 import { BackupSnapshotsList } from './BackupSnapshotsList.js';
-
-const RETENTION_MIN = 1;
-const RETENTION_MAX = 365;
 
 function formatLastBackupSummary(settings: BackupSettings | undefined): string {
   if (!settings?.lastBackupAt) {
@@ -59,11 +62,11 @@ function BackupSettingsForm({
       !retentionText.trim() ||
       !Number.isFinite(parsedRetention) ||
       !Number.isInteger(parsedRetention) ||
-      parsedRetention < RETENTION_MIN ||
-      parsedRetention > RETENTION_MAX
+      parsedRetention < BACKUP_RETENTION_MIN ||
+      parsedRetention > BACKUP_RETENTION_MAX
     ) {
       onValidationError(
-        `Retention count must be a whole number between ${RETENTION_MIN} and ${RETENTION_MAX}.`,
+        `Retention count must be a whole number between ${BACKUP_RETENTION_MIN} and ${BACKUP_RETENTION_MAX}.`,
       );
       return;
     }
@@ -136,7 +139,9 @@ function BackupSettingsForm({
           <p className="text-xs text-muted">
             {settings.isEnvOverride
               ? 'Unset WB2_BACKUP_DIR in your environment to edit this path here.'
-              : `Leave blank to use default (${settings.effectiveBackupDir}). Safe for OneDrive or Dropbox folders.`}
+              : settings.backupDir
+                ? `Active directory: ${settings.effectiveBackupDir}. Clear and save to reset to default. Safe for OneDrive or Dropbox folders.`
+                : `Leave blank to use default (${settings.effectiveBackupDir}). Safe for OneDrive or Dropbox folders.`}
           </p>
         </div>
 
@@ -150,8 +155,8 @@ function BackupSettingsForm({
           <input
             id="backup-retention-input"
             type="number"
-            min={RETENTION_MIN}
-            max={RETENTION_MAX}
+            min={BACKUP_RETENTION_MIN}
+            max={BACKUP_RETENTION_MAX}
             step={1}
             value={retentionText}
             onChange={(e) => {
@@ -161,7 +166,9 @@ function BackupSettingsForm({
             }}
             className="w-full min-h-9 rounded-xl border border-line-strong bg-bg px-3 py-1.5 text-xs num text-ink"
           />
-          <p className="text-xs text-muted">Range: {RETENTION_MIN}–{RETENTION_MAX} snapshots.</p>
+          <p className="text-xs text-muted">
+            Range: {BACKUP_RETENTION_MIN}–{BACKUP_RETENTION_MAX} snapshots.
+          </p>
         </div>
       </div>
 
@@ -236,16 +243,20 @@ export function DatabaseBackupsPanel() {
     }),
   );
 
-  const handleCopyRestoreCommand = (snapshot: BackupSnapshotInfo) => {
+  const handleCopyRestoreCommand = async (snapshot: BackupSnapshotInfo): Promise<boolean> => {
     setErrorNotice(null);
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(snapshot.restoreCommand).then(
-        () => setNotice(`Restore command copied for ${snapshot.filename}`),
-        () => setNotice(`Copy manually: ${snapshot.restoreCommand}`),
-      );
-    } else {
-      setNotice(`Copy manually: ${snapshot.restoreCommand}`);
+      try {
+        await navigator.clipboard.writeText(snapshot.restoreCommand);
+        setNotice(`Restore command copied for ${snapshot.filename}`);
+        return true;
+      } catch {
+        setNotice(`Copy manually: ${snapshot.restoreCommand}`);
+        return false;
+      }
     }
+    setNotice(`Copy manually: ${snapshot.restoreCommand}`);
+    return false;
   };
 
   const statusError = errorNotice ?? data?.directoryError ?? settings?.lastErrorMessage ?? null;
@@ -283,6 +294,7 @@ export function DatabaseBackupsPanel() {
 
       {statusError && (
         <div
+          role="alert"
           data-testid="backup-error-banner"
           className="rounded-xl border border-danger bg-danger-soft px-4 py-2.5 text-xs text-danger"
         >

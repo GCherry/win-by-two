@@ -1,3 +1,6 @@
+export const BACKUP_RETENTION_MIN = 1;
+export const BACKUP_RETENTION_MAX = 365;
+
 export type BackupTrigger = 'manual' | 'post-sync';
 
 export type BackupSnapshotKind = 'backup' | 'pre-restore';

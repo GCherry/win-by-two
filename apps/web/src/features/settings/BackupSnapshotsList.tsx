@@ -1,12 +1,7 @@
+import { formatBytes } from '@wb2/core/format';
 import type { BackupSnapshotInfo } from '@wb2/core/types';
 import { Check, Copy, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 function formatTimestamp(iso: string): string {
   const parsed = Date.parse(iso);
@@ -19,7 +14,7 @@ function formatTimestamp(iso: string): string {
 export interface BackupSnapshotsListProps {
   snapshots: readonly BackupSnapshotInfo[];
   isDeleting: boolean;
-  onCopyRestoreCommand: (snapshot: BackupSnapshotInfo) => void;
+  onCopyRestoreCommand: (snapshot: BackupSnapshotInfo) => Promise<boolean> | boolean;
   onDeleteSnapshot: (filename: string) => Promise<void>;
 }
 
@@ -32,9 +27,12 @@ export function BackupSnapshotsList({
   const [armedFilename, setArmedFilename] = useState<string | null>(null);
   const [copiedFilename, setCopiedFilename] = useState<string | null>(null);
 
-  const handleCopy = (snapshot: BackupSnapshotInfo) => {
-    onCopyRestoreCommand(snapshot);
-    setCopiedFilename(snapshot.filename);
+  const handleCopy = async (snapshot: BackupSnapshotInfo) => {
+    const copied = await onCopyRestoreCommand(snapshot);
+    setCopiedFilename((prev) => {
+      if (copied) return snapshot.filename;
+      return prev === snapshot.filename ? null : prev;
+    });
   };
 
   const handleConfirmDelete = async (filename: string) => {
@@ -92,7 +90,9 @@ export function BackupSnapshotsList({
                   <button
                     type="button"
                     aria-label={`Copy restore command for ${snapshot.filename}`}
-                    onClick={() => handleCopy(snapshot)}
+                    onClick={() => {
+                      void handleCopy(snapshot);
+                    }}
                     className="min-h-8 px-3 py-1.5 rounded-lg border border-line-strong bg-surface text-ink text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-surface-2 transition"
                   >
                     {isCopied ? (

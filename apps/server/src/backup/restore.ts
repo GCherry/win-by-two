@@ -6,11 +6,30 @@ import { createDb, resolveDbPath } from '../db/client.js';
 import { DEFAULT_REPO_ROOT } from '../shared/env.js';
 import { createBackupSnapshot } from './engine.js';
 import {
+  assertServerNotRunning,
+  defaultIsProcessAlive,
+  getServerPidFilePath,
+  removeServerPidFile,
+  writeServerPidFile,
+  type ServerPidFileContent,
+} from './pid-guard.js';
+import {
+  assertNoUserSymlinkComponents,
   assertSafeBackupDirectory,
   BackupValidationError,
+  formatUtcTimestampForFilename,
   getOrInitBackupSettings,
   resolveEffectiveBackupDir,
 } from './settings.js';
+
+export {
+  assertServerNotRunning,
+  defaultIsProcessAlive,
+  getServerPidFilePath,
+  removeServerPidFile,
+  writeServerPidFile,
+  type ServerPidFileContent,
+};
 
 const REQUIRED_WB2_TABLES = [
   '__drizzle_migrations',
@@ -21,12 +40,6 @@ const REQUIRED_WB2_TABLES = [
   'dedup_overrides',
   'conversations',
 ] as const;
-
-export interface ServerPidFileContent {
-  pid: number;
-  startedAt: string;
-  dbPath: string;
-}
 
 export interface SnapshotInspection {
   snapshotPath: string;
@@ -54,99 +67,6 @@ export interface RestoreResult {
   message: string;
 }
 
-export function getServerPidFilePath(dbPath: string): string {
-  return `${path.resolve(dbPath)}.server.pid`;
-}
-
-export function writeServerPidFile(
-  dbPath: string,
-  meta?: { pid?: number; startedAt?: string },
-): string | null {
-  if (dbPath === ':memory:') {
-    return null;
-  }
-  const resolvedDbPath = path.resolve(dbPath);
-  const pidPath = getServerPidFilePath(resolvedDbPath);
-  const payload: ServerPidFileContent = {
-    pid: meta?.pid ?? process.pid,
-    startedAt: meta?.startedAt ?? new Date().toISOString(),
-    dbPath: resolvedDbPath,
-  };
-  const dir = path.dirname(pidPath);
-  const isPosix = process.platform !== 'win32';
-  fs.mkdirSync(dir, { recursive: true, ...(isPosix ? { mode: 0o700 } : {}) });
-  fs.writeFileSync(pidPath, JSON.stringify(payload, null, 2), {
-    encoding: 'utf8',
-    ...(isPosix ? { mode: 0o600 } : {}),
-  });
-  return pidPath;
-}
-
-export function removeServerPidFile(dbPath: string, expectedPid = process.pid): void {
-  if (dbPath === ':memory:') {
-    return;
-  }
-  const pidPath = getServerPidFilePath(dbPath);
-  try {
-    const raw = fs.readFileSync(pidPath, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<ServerPidFileContent>;
-    if (parsed.pid !== expectedPid) {
-      return;
-    }
-    fs.unlinkSync(pidPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      // Ignore stale/malformed PID cleanup errors on shutdown.
-    }
-  }
-}
-
-export function defaultIsProcessAlive(pid: number): 'alive' | 'dead' | 'eperm' {
-  try {
-    process.kill(pid, 0);
-    return 'alive';
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'ESRCH') {
-      return 'dead';
-    }
-    if (code === 'EPERM') {
-      return 'eperm';
-    }
-    return 'alive';
-  }
-}
-
-export function assertServerNotRunning(
-  targetDbPath: string,
-  options?: { isProcessAlive?: (pid: number) => 'alive' | 'dead' | 'eperm' },
-): void {
-  if (targetDbPath === ':memory:') {
-    return;
-  }
-  const pidPath = getServerPidFilePath(targetDbPath);
-  if (!fs.existsSync(pidPath)) {
-    return;
-  }
-  let parsed: Partial<ServerPidFileContent>;
-  try {
-    parsed = JSON.parse(fs.readFileSync(pidPath, 'utf8')) as Partial<ServerPidFileContent>;
-  } catch {
-    return;
-  }
-  if (typeof parsed.pid !== 'number' || !Number.isInteger(parsed.pid) || parsed.pid <= 0) {
-    return;
-  }
-  const probe = options?.isProcessAlive ?? defaultIsProcessAlive;
-  const state = probe(parsed.pid);
-  if (state === 'alive' || state === 'eperm') {
-    throw new BackupValidationError(
-      `wb2-server appears to be running (PID ${parsed.pid}, ${pidPath}). Stop wb2-server before running wb2 restore.`,
-      { status: 409, code: 'server_running' },
-    );
-  }
-}
-
 function readCount(db: Database.Database, tableName: string): number {
   const exists = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
@@ -169,6 +89,7 @@ export function inspectBackupSnapshot(rawSnapshotPath: string): SnapshotInspecti
   }
 
   const snapshotPath = path.resolve(rawSnapshotPath.trim());
+  assertNoUserSymlinkComponents(snapshotPath, 'Snapshot path', 'invalid_snapshot');
   let stats: fs.Stats;
   try {
     stats = fs.lstatSync(snapshotPath);
@@ -276,8 +197,31 @@ function isSqliteLockError(err: unknown): boolean {
   );
 }
 
-function formatUtcBakTimestamp(date: Date): string {
-  return date.toISOString().replace(/:/g, '-').replace('.', '-');
+function copyFileStrict0600(srcPath: string, destPath: string): void {
+  const isPosix = process.platform !== 'win32';
+  const flags =
+    fs.constants.O_CREAT |
+    fs.constants.O_EXCL |
+    fs.constants.O_WRONLY |
+    (isPosix && fs.constants.O_NOFOLLOW ? fs.constants.O_NOFOLLOW : 0);
+  const srcFd = fs.openSync(srcPath, fs.constants.O_RDONLY);
+  let destFd: number | null = null;
+  try {
+    destFd = isPosix ? fs.openSync(destPath, flags, 0o600) : fs.openSync(destPath, flags);
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    while (true) {
+      const bytesRead = fs.readSync(srcFd, buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      let offset = 0;
+      while (offset < bytesRead) {
+        offset += fs.writeSync(destFd, buffer, offset, bytesRead - offset);
+      }
+    }
+    fs.fsyncSync(destFd);
+  } finally {
+    if (destFd !== null) fs.closeSync(destFd);
+    fs.closeSync(srcFd);
+  }
 }
 
 function assertSafeTargetDbFile(resolvedTarget: string): boolean {
@@ -342,30 +286,25 @@ function removeSidecarIfExists(filePath: string): void {
   }
 }
 
-function preserveCorruptTargetCopy(
-  resolvedTarget: string,
-  nowDate: Date,
-  options: { backupDir?: string; env?: NodeJS.ProcessEnv; repoRoot: string },
-): string {
-  const envDir = (options.env !== undefined ? options.env : process.env).WB2_BACKUP_DIR?.trim();
-  const rawDir =
-    options.backupDir?.trim() ||
-    (envDir && envDir.length > 0 ? envDir : path.join(path.dirname(resolvedTarget), 'backups'));
-  const safeBackupDir = assertSafeBackupDirectory(rawDir, {
-    dbPath: resolvedTarget,
-    repoRoot: options.repoRoot,
-    createIfMissing: true,
-  });
-  const isPosix = process.platform !== 'win32';
-  const bakPath = path.join(
-    safeBackupDir,
-    `wb2-pre-restore-corrupt-${formatUtcBakTimestamp(nowDate)}.bak`,
-  );
-  fs.copyFileSync(resolvedTarget, bakPath);
-  if (isPosix) {
-    fs.chmodSync(bakPath, 0o600);
+function preserveCorruptTargetCopy(resolvedTarget: string, nowDate: Date): string {
+  // Keep raw unscrubbed corrupt DB copies strictly beside the local DB, never in backupDir.
+  const localDir = path.dirname(resolvedTarget);
+  let cursorMs = nowDate.getTime();
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
+    const bakPath = path.join(
+      localDir,
+      `wb2-pre-restore-corrupt-${formatUtcTimestampForFilename(new Date(cursorMs))}.bak`,
+    );
+    if (!fs.existsSync(bakPath)) {
+      copyFileStrict0600(resolvedTarget, bakPath);
+      return bakPath;
+    }
+    cursorMs += 1;
   }
-  return bakPath;
+  throw new BackupValidationError('Could not allocate unique corrupt target backup filename', {
+    status: 500,
+    code: 'filename_collision',
+  });
 }
 
 export async function restoreFromBackupSnapshot(
@@ -380,7 +319,25 @@ export async function restoreFromBackupSnapshot(
     isProcessAlive?: (pid: number) => 'alive' | 'dead' | 'eperm';
   },
 ): Promise<RestoreResult> {
+  if (options?.targetDbPath !== undefined) {
+    if (
+      typeof options.targetDbPath !== 'string' ||
+      options.targetDbPath.trim().length === 0 ||
+      options.targetDbPath.includes('\0')
+    ) {
+      throw new BackupValidationError(
+        'Target database path must be a non-empty path without null bytes',
+        { status: 400, code: 'invalid_target' },
+      );
+    }
+  }
   const targetDbPath = resolveDbPath(options?.targetDbPath);
+  if (targetDbPath.includes('\0')) {
+    throw new BackupValidationError('Target database path must not contain null bytes', {
+      status: 400,
+      code: 'invalid_target',
+    });
+  }
   if (targetDbPath === ':memory:') {
     throw new BackupValidationError('Cannot restore onto an :memory: database', {
       status: 400,
@@ -389,6 +346,7 @@ export async function restoreFromBackupSnapshot(
   }
   const resolvedTarget = path.resolve(targetDbPath);
   const snapshot = inspectBackupSnapshot(rawSnapshotPath);
+  assertNoUserSymlinkComponents(resolvedTarget, 'Target database path', 'invalid_target');
   const targetExists = assertSafeTargetDbFile(resolvedTarget);
 
   if (targetExists && fs.realpathSync(snapshot.snapshotPath) === fs.realpathSync(resolvedTarget)) {
@@ -453,11 +411,7 @@ export async function restoreFromBackupSnapshot(
       if (!isSqliteCorruptionError(err)) {
         throw err;
       }
-      preRestoreSnapshotPath = preserveCorruptTargetCopy(resolvedTarget, nowDate, {
-        backupDir: options?.backupDir,
-        env: options?.env,
-        repoRoot,
-      });
+      preRestoreSnapshotPath = preserveCorruptTargetCopy(resolvedTarget, nowDate);
     }
   }
 
@@ -466,17 +420,11 @@ export async function restoreFromBackupSnapshot(
   fs.mkdirSync(targetDir, { recursive: true, ...(isPosix ? { mode: 0o700 } : {}) });
   const tempPath = `${resolvedTarget}.restore-${crypto.randomUUID()}.tmp`;
   try {
-    fs.copyFileSync(snapshot.snapshotPath, tempPath);
-    if (isPosix) {
-      fs.chmodSync(tempPath, 0o600);
-    }
+    copyFileStrict0600(snapshot.snapshotPath, tempPath);
     removeSidecarIfExists(`${resolvedTarget}-wal`);
     removeSidecarIfExists(`${resolvedTarget}-shm`);
     removeSidecarIfExists(`${resolvedTarget}-journal`);
     fs.renameSync(tempPath, resolvedTarget);
-    if (isPosix) {
-      fs.chmodSync(resolvedTarget, 0o600);
-    }
   } catch (err) {
     removeSidecarIfExists(tempPath);
     throw err;

@@ -2,23 +2,29 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import type {
-  BackupSettings,
-  BackupTrigger,
-  UpdateBackupSettingsInput,
+import {
+  BACKUP_RETENTION_MAX,
+  BACKUP_RETENTION_MIN,
+  type BackupSettings,
+  type BackupTrigger,
+  type UpdateBackupSettingsInput,
 } from '@wb2/core/types';
 import type { Wb2DbHandle } from '../db/client.js';
 import { backupSettings } from '../db/schema.js';
 import { DEFAULT_REPO_ROOT } from '../shared/env.js';
 
+export { BACKUP_RETENTION_MAX, BACKUP_RETENTION_MIN };
+
 const SETTINGS_ROW_ID = 1;
 
-export const BACKUP_RETENTION_MIN = 1;
-export const BACKUP_RETENTION_MAX = 365;
 export const DEFAULT_BACKUP_RETENTION = 14;
 export const AUTO_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const BACKUP_FILENAME_RE =
   /^wb2-(backup|pre-restore)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.sqlite$/;
+
+export function formatUtcTimestampForFilename(date: Date): string {
+  return date.toISOString().replace(/:/g, '-').replace('.', '-');
+}
 
 export class BackupValidationError extends Error {
   readonly status: 400 | 404 | 409 | 500;
@@ -76,7 +82,11 @@ function realpathOrLexical(targetPath: string): string {
   }
 }
 
-function assertNoUserSymlinkComponents(resolvedTarget: string): void {
+export function assertNoUserSymlinkComponents(
+  resolvedTarget: string,
+  label = 'Backup directory',
+  code = 'invalid_backup_dir',
+): void {
   const fsRoot = path.parse(resolvedTarget).root;
   const tmpCandidates = [path.resolve(os.tmpdir()), realpathOrLexical(os.tmpdir())];
   let startRoot = fsRoot;
@@ -104,16 +114,16 @@ function assertNoUserSymlinkComponents(resolvedTarget: string): void {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         break;
       }
-      throw new BackupValidationError(`Cannot inspect backup directory "${current}"`, {
+      throw new BackupValidationError(`Cannot inspect ${label.toLowerCase()} "${current}"`, {
         status: 400,
-        code: 'invalid_backup_dir',
+        code,
         cause: err,
       });
     }
     if (stats.isSymbolicLink()) {
-      throw new BackupValidationError('Backup directory must not traverse or target a symlink', {
+      throw new BackupValidationError(`${label} must not traverse or target a symlink`, {
         status: 400,
-        code: 'invalid_backup_dir',
+        code,
       });
     }
   }
@@ -182,19 +192,25 @@ export function assertSafeBackupDirectory(
       });
     }
   } else if (options.createIfMissing) {
-    fs.mkdirSync(resolved, { recursive: true, ...(isPosix ? { mode: 0o700 } : {}) });
+    try {
+      fs.mkdirSync(resolved, { recursive: true, ...(isPosix ? { mode: 0o700 } : {}) });
+      if (isPosix) {
+        const realTmp = realpathOrLexical(os.tmpdir());
+        if (canonical !== realTmp) {
+          fs.chmodSync(resolved, 0o700);
+        }
+      }
+    } catch (err) {
+      throw new BackupValidationError(
+        `Cannot create backup directory "${resolved}": ${sanitizeBackupErrorMessage(err)}`,
+        { status: 400, code: 'invalid_backup_dir', cause: err },
+      );
+    }
     const createdStats = fs.lstatSync(resolved);
     if (createdStats.isSymbolicLink() || !createdStats.isDirectory()) {
       throw new BackupValidationError('Created backup directory failed safety check', {
         code: 'invalid_backup_dir',
       });
-    }
-  }
-
-  if (options.createIfMissing && isPosix) {
-    const realTmp = realpathOrLexical(os.tmpdir());
-    if (canonical !== realTmp) {
-      fs.chmodSync(resolved, 0o700);
     }
   }
 

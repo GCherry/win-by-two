@@ -251,6 +251,17 @@ describe('Backup settings, directory guardrails, and bounds', () => {
       expect(fs.statSync(backupDir).mode & 0o777).toBe(0o700);
     }
 
+    // Pre-existing directory keeps its existing POSIX permissions (must not be chmodded to 0o700)
+    const preExistingDir = path.join(root, 'pre-existing-backups');
+    fs.mkdirSync(preExistingDir, { recursive: true, mode: 0o755 });
+    if (process.platform !== 'win32') {
+      fs.chmodSync(preExistingDir, 0o755);
+    }
+    assertSafeBackupDirectory(preExistingDir, { dbPath, repoRoot, createIfMissing: true });
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(preExistingDir).mode & 0o777).toBe(0o755);
+    }
+
     const envOverrideDir = path.join(root, 'env-backups');
     const overridden = getOrInitBackupSettings(handle, {
       env: { WB2_BACKUP_DIR: envOverrideDir },
@@ -293,6 +304,21 @@ describe('Backup creation, secret scrubbing, retention, deletion, and post-sync 
     const { dbPath, backupDir, repoRoot } = makeTempSandbox();
     const handle = openTestDb(dbPath);
     const now = new Date('2026-12-30T12:00:00.000Z');
+    // Insert and remove an earlier token so rotated credentials sit on live-DB freelist pages.
+    handle.db
+      .insert(oauthTokens)
+      .values({
+        source: 'fitbod',
+        accessToken: 'rotated-old-access-token-xyz',
+        refreshToken: 'rotated-old-refresh-token-xyz',
+        tokenType: 'Bearer',
+        scope: 'read',
+        expiresAt: '2026-12-29T00:00:00.000Z',
+        refreshTokenExpiresAt: '2027-01-29T00:00:00.000Z',
+        updatedAt: '2026-12-29T00:00:00.000Z',
+      })
+      .run();
+    handle.db.delete(oauthTokens).run();
     seedRichDatabase(handle, now.toISOString());
 
     const result = await createBackupSnapshot(handle, {
@@ -310,6 +336,20 @@ describe('Backup creation, secret scrubbing, retention, deletion, and post-sync 
     expect(fs.existsSync(`${result.snapshot.fullPath}-shm`)).toBe(false);
     if (process.platform !== 'win32') {
       expect(fs.statSync(result.snapshot.fullPath).mode & 0o777).toBe(0o600);
+    }
+
+    const rawBytes = fs.readFileSync(result.snapshot.fullPath);
+    for (const secret of [
+      'secret-access-token',
+      'secret-refresh-token',
+      'rotated-old-access-token-xyz',
+      'rotated-old-refresh-token-xyz',
+      'secret-gemini-key',
+      'secret-anthropic-key',
+      'secret-openai-key',
+      'secret-compat-key',
+    ]) {
+      expect(rawBytes.includes(Buffer.from(secret))).toBe(false);
     }
 
     const snapDb = new Database(result.snapshot.fullPath, { readonly: true });
@@ -416,12 +456,54 @@ describe('Backup creation, secret scrubbing, retention, deletion, and post-sync 
     ]);
   });
 
-  it('deletes allowlisted snapshots, rejects traversal/symlinks (400) and missing (404), and preserves lastBackupAt on latest delete', async () => {
+  it('cleans up temporary files when backup creation fails', async () => {
+    const { dbPath, backupDir, repoRoot } = makeTempSandbox();
+    const handle = openTestDb(dbPath);
+    const originalBackup = handle.sqlite.backup.bind(handle.sqlite);
+    handle.sqlite.backup = (async () => {
+      throw new Error('simulated disk error');
+    }) as typeof handle.sqlite.backup;
+    try {
+      await expect(
+        createBackupSnapshot(handle, {
+          trigger: 'manual',
+          explicitBackupDir: backupDir,
+          env: {},
+          repoRoot,
+          now: () => new Date('2026-12-30T12:00:00.000Z'),
+        }),
+      ).rejects.toThrow('simulated disk error');
+    } finally {
+      handle.sqlite.backup = originalBackup;
+    }
+
+    expect(fs.readdirSync(backupDir)).toEqual([]);
+    const status = getBackupStatus(handle, { env: {}, repoRoot });
+    expect(status.settings.lastErrorMessage).toContain('simulated disk error');
+  });
+
+  it('deletes allowlisted snapshots, rejects traversal/symlinks (400) and missing (404), and preserves metadata honestly', async () => {
     const { root, dbPath, backupDir, repoRoot } = makeTempSandbox();
     const handle = openTestDb(dbPath);
+    const earlierAt = new Date('2026-12-29T12:00:00.000Z');
     const runAt = new Date('2026-12-30T12:00:00.000Z');
-    updateBackupSettings(handle, { backupDir }, { env: {}, repoRoot, now: runAt });
+    updateBackupSettings(handle, { backupDir }, { env: {}, repoRoot, now: earlierAt });
 
+    const preRestore = await createBackupSnapshot(handle, {
+      kind: 'pre-restore',
+      trigger: 'manual',
+      explicitBackupDir: backupDir,
+      env: {},
+      repoRoot,
+      now: () => new Date('2026-12-28T12:00:00.000Z'),
+    });
+    const older = await createBackupSnapshot(handle, {
+      trigger: 'manual',
+      explicitBackupDir: backupDir,
+      env: {},
+      repoRoot,
+      now: () => earlierAt,
+    });
     const created = await createBackupSnapshot(handle, {
       trigger: 'manual',
       explicitBackupDir: backupDir,
@@ -459,6 +541,21 @@ describe('Backup creation, secret scrubbing, retention, deletion, and post-sync 
       expect((err as BackupValidationError).status).toBe(400);
     }
     expect(fs.existsSync(outsideFile)).toBe(true);
+
+    // Deleting a non-latest or pre-restore snapshot keeps lastBackupFilename and lastBackupAt intact
+    const afterOlderDelete = deleteBackupSnapshot(handle, older.snapshot.filename, {
+      env: {},
+      repoRoot,
+    });
+    expect(afterOlderDelete.settings.lastBackupFilename).toBe(created.snapshot.filename);
+    expect(afterOlderDelete.settings.lastBackupAt).toBe(runAt.toISOString());
+
+    const afterPreRestoreDelete = deleteBackupSnapshot(handle, preRestore.snapshot.filename, {
+      env: {},
+      repoRoot,
+    });
+    expect(afterPreRestoreDelete.settings.lastBackupFilename).toBe(created.snapshot.filename);
+    expect(afterPreRestoreDelete.settings.lastBackupAt).toBe(runAt.toISOString());
 
     const deleted = deleteBackupSnapshot(handle, created.snapshot.filename, { env: {}, repoRoot });
     expect(deleted.deleted).toBe(true);

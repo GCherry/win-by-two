@@ -7,49 +7,11 @@ import type {
   UpdateBackupSettingsInput,
 } from '../types/index.js';
 import { invalidateBackups, wb2Keys } from './keys.js';
-import type { Wb2MutationCallbacks, Wb2MutationOptions } from './mutations.js';
-
-function composeBackupCallbacks<TData, TError, TVariables, TContext>(
-  core: Wb2MutationCallbacks<TData, TError, TVariables, TContext>,
-  caller?: Wb2MutationCallbacks<TData, TError, TVariables, TContext>,
-): Wb2MutationCallbacks<TData, TError, TVariables, TContext> {
-  const composed: Wb2MutationCallbacks<TData, TError, TVariables, TContext> = {};
-
-  if (core.onSuccess || caller?.onSuccess) {
-    composed.onSuccess = async (data, variables, onMutateResult, context) => {
-      if (core.onSuccess) {
-        await core.onSuccess(data, variables, onMutateResult, context);
-      }
-      if (caller?.onSuccess) {
-        await caller.onSuccess(data, variables, onMutateResult, context);
-      }
-    };
-  }
-
-  if (core.onError || caller?.onError) {
-    composed.onError = async (error, variables, onMutateResult, context) => {
-      if (core.onError) {
-        await core.onError(error, variables, onMutateResult, context);
-      }
-      if (caller?.onError) {
-        await caller.onError(error, variables, onMutateResult, context);
-      }
-    };
-  }
-
-  if (core.onSettled || caller?.onSettled) {
-    composed.onSettled = async (data, error, variables, onMutateResult, context) => {
-      if (core.onSettled) {
-        await core.onSettled(data, error, variables, onMutateResult, context);
-      }
-      if (caller?.onSettled) {
-        await caller.onSettled(data, error, variables, onMutateResult, context);
-      }
-    };
-  }
-
-  return composed;
-}
+import {
+  composeMutationCallbacks,
+  type Wb2MutationCallbacks,
+  type Wb2MutationOptions,
+} from './mutations.js';
 
 export function updateBackupSettingsMutationOptions(
   client: Wb2Client,
@@ -58,7 +20,7 @@ export function updateBackupSettingsMutationOptions(
 ): Wb2MutationOptions<BackupStatusResponse, UpdateBackupSettingsInput> {
   return {
     mutationFn: (input: UpdateBackupSettingsInput) => client.updateBackupSettings(input),
-    ...composeBackupCallbacks(
+    ...composeMutationCallbacks(
       {
         onSuccess: async (data) => {
           queryClient.setQueryData(wb2Keys.backups(), data);
@@ -77,7 +39,7 @@ export function runBackupMutationOptions(
 ): Wb2MutationOptions<RunBackupResponse, void> {
   return {
     mutationFn: () => client.runBackup(),
-    ...composeBackupCallbacks(
+    ...composeMutationCallbacks(
       {
         onSuccess: async (data) => {
           queryClient.setQueryData<BackupStatusResponse>(wb2Keys.backups(), (prev) => ({
@@ -104,7 +66,7 @@ export function deleteBackupSnapshotMutationOptions(
 ): Wb2MutationOptions<DeleteBackupSnapshotResponse, string> {
   return {
     mutationFn: (filename: string) => client.deleteBackupSnapshot(filename),
-    ...composeBackupCallbacks(
+    ...composeMutationCallbacks(
       {
         onSuccess: async (data) => {
           queryClient.setQueryData<BackupStatusResponse>(wb2Keys.backups(), (prev) => ({

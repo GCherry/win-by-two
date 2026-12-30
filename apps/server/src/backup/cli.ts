@@ -1,3 +1,4 @@
+import { formatBytes } from '@wb2/core/format';
 import { createDb, type Wb2DbHandle } from '../db/client.js';
 import { createBackupSnapshot, getBackupStatus } from './engine.js';
 import { restoreFromBackupSnapshot } from './restore.js';
@@ -12,6 +13,30 @@ export interface BackupCliDeps {
   dbHandle?: Wb2DbHandle;
   now?: () => Date;
   env?: NodeJS.ProcessEnv;
+}
+
+const BACKUP_VALUE_FLAGS = new Set(['format', 'db', 'backup-dir']);
+const BACKUP_BOOLEAN_FLAGS = new Set(['help', 'list', 'markdown']);
+const RESTORE_VALUE_FLAGS = new Set(['format', 'db', 'backup-dir']);
+const RESTORE_BOOLEAN_FLAGS = new Set(['help', 'yes', 'markdown']);
+
+function assertKnownFlags(
+  parsed: { flags: Map<string, string[]>; booleans: Set<string> },
+  allowedValueFlags: ReadonlySet<string>,
+  allowedBooleanFlags: ReadonlySet<string>,
+  usage: string,
+): string | null {
+  for (const key of parsed.flags.keys()) {
+    if (!allowedValueFlags.has(key)) {
+      return `Unknown flag --${key}.\n\n${usage}`;
+    }
+  }
+  for (const key of parsed.booleans) {
+    if (!allowedBooleanFlags.has(key)) {
+      return `Unknown flag --${key}.\n\n${usage}`;
+    }
+  }
+  return null;
 }
 
 export function formatBackupHelp(): string {
@@ -44,12 +69,6 @@ export function formatRestoreHelp(): string {
   ].join('\n');
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 export async function handleBackupCommand(
   parsed: {
     flags: Map<string, string[]>;
@@ -62,6 +81,16 @@ export async function handleBackupCommand(
 ): Promise<BackupCliResult> {
   if (parsed.booleans.has('help')) {
     return { exitCode: 0, stdout: formatBackupHelp(), stderr: '' };
+  }
+
+  const flagError = assertKnownFlags(
+    parsed,
+    BACKUP_VALUE_FLAGS,
+    BACKUP_BOOLEAN_FLAGS,
+    formatBackupHelp(),
+  );
+  if (flagError) {
+    return { exitCode: 1, stdout: '', stderr: flagError };
   }
 
   const ownsDb = !deps.dbHandle;
@@ -79,6 +108,9 @@ export async function handleBackupCommand(
           '## WB2 Backup Snapshots',
           '',
           `- **Directory:** \`${status.settings.effectiveBackupDir}\`${status.settings.isEnvOverride ? ' (WB2_BACKUP_DIR override)' : ''}`,
+          ...(status.directoryError
+            ? [`- **Directory warning:** ${status.directoryError}`]
+            : []),
           `- **Auto-backup:** ${status.settings.autoBackupEnabled ? 'enabled (24h post-sync)' : 'disabled'}`,
           `- **Retention:** keep last ${status.settings.retentionCount}`,
           status.settings.lastBackupAt
@@ -126,6 +158,7 @@ export async function handleBackupCommand(
 export async function handleRestoreCommand(
   parsed: {
     positionals: string[];
+    flags: Map<string, string[]>;
     booleans: Set<string>;
     format: 'json' | 'markdown';
     dbPath?: string;
@@ -135,6 +168,16 @@ export async function handleRestoreCommand(
 ): Promise<BackupCliResult> {
   if (parsed.booleans.has('help')) {
     return { exitCode: 0, stdout: formatRestoreHelp(), stderr: '' };
+  }
+
+  const flagError = assertKnownFlags(
+    parsed,
+    RESTORE_VALUE_FLAGS,
+    RESTORE_BOOLEAN_FLAGS,
+    formatRestoreHelp(),
+  );
+  if (flagError) {
+    return { exitCode: 1, stdout: '', stderr: flagError };
   }
 
   const snapshotPath = parsed.positionals[0];
@@ -156,6 +199,8 @@ export async function handleRestoreCommand(
 
   if (parsed.format === 'markdown') {
     const c = result.snapshot.tableCounts;
+    const hasDateSpan =
+      result.snapshot.earliestWorkoutAt !== null || result.snapshot.latestWorkoutAt !== null;
     const lines = [
       result.applied ? '## WB2 Database Restored' : '## WB2 Restore Preview (Dry-Run)',
       '',
@@ -163,6 +208,11 @@ export async function handleRestoreCommand(
       `- **Target DB:** \`${result.targetDbPath}\``,
       `- **Integrity:** ${result.snapshot.integrity}`,
       `- **Workouts:** ${c.workouts} | **Activities:** ${c.activities} | **Daily Health Metrics:** ${c.dailyHealthMetrics} | **Sleep:** ${c.sleepSessions} | **Deduplication Overrides:** ${c.dedupOverrides} | **Conversations:** ${c.conversations}`,
+      ...(hasDateSpan
+        ? [
+            `- **Workout date span:** ${result.snapshot.earliestWorkoutAt ?? '—'} → ${result.snapshot.latestWorkoutAt ?? '—'}`,
+          ]
+        : []),
       ...(result.preRestoreSnapshotPath
         ? [`- **Pre-restore safety copy:** \`${result.preRestoreSnapshotPath}\``]
         : []),

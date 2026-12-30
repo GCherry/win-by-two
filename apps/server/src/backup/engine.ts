@@ -20,6 +20,7 @@ import {
   BACKUP_FILENAME_RE,
   BackupValidationError,
   clearDeletedLatestBackupFilename,
+  formatUtcTimestampForFilename,
   getOrInitBackupSettings,
   recordBackupError,
   recordBackupOutcome,
@@ -42,11 +43,6 @@ export interface AutoBackupResult {
 
 const backupQueueBySqlite = new WeakMap<Database.Database, Promise<unknown>>();
 const autoBackupSingleFlight = createDbSingleFlight<AutoBackupResult>();
-
-function formatUtcTimestampForFilename(date: Date): string {
-  const iso = date.toISOString();
-  return iso.replace(/:/g, '-').replace('.', '-');
-}
 
 function parseTimestampFromFilename(filename: string): string {
   const match = /(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z\.sqlite$/.exec(filename);
@@ -107,6 +103,10 @@ function getTableColumns(db: Database.Database, tableName: string): Set<string> 
 function scrubBackupDatabase(tempPath: string): void {
   const tempDb = new Database(tempPath);
   try {
+    tempDb.pragma('foreign_keys = ON');
+    // Zero deleted rows in-place before VACUUM rebuilds the file from live pages only.
+    tempDb.pragma('secure_delete = ON');
+
     const scrubTx = tempDb.transaction(() => {
       if (hasTable(tempDb, 'oauth_tokens')) {
         tempDb.prepare('DELETE FROM oauth_tokens').run();
@@ -141,6 +141,8 @@ function scrubBackupDatabase(tempPath: string): void {
 
     // Convert snapshot to single-file DELETE journal mode so no -wal/-shm sidecars exist.
     tempDb.pragma('journal_mode = DELETE');
+    // Rebuild outside any transaction so freelist pages and previously rotated tokens are purged.
+    tempDb.exec('VACUUM');
     const integrity = tempDb.pragma('integrity_check', { simple: true });
     if (integrity !== 'ok') {
       throw new BackupValidationError(`Backup Snapshot integrity check failed: ${String(integrity)}`, {
@@ -196,6 +198,7 @@ export function listBackupSnapshots(backupDir: string): BackupSnapshotInfo[] {
     try {
       stats = fs.lstatSync(candidatePath);
     } catch {
+      // Skip entries concurrently deleted or unreadable during directory enumeration.
       continue;
     }
     if (stats.isSymbolicLink() || !stats.isFile()) {

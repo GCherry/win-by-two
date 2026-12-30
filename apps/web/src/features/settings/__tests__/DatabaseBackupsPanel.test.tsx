@@ -183,13 +183,35 @@ describe('DatabaseBackupsPanel', () => {
       expect(screen.getByLabelText(/Keep Last Snapshots/i)).toHaveValue(14);
     });
 
-    // Reject out-of-range retention
+    // Reject out-of-range retention (0 and 366) with role="alert"
     fireEvent.change(screen.getByLabelText(/Keep Last Snapshots/i), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Backup Settings' }));
+    await waitFor(() => {
+      const banner = screen.getByTestId('backup-error-banner');
+      expect(banner).toHaveAttribute('role', 'alert');
+      expect(banner).toHaveTextContent(/between 1 and 365/i);
+    });
+    fireEvent.change(screen.getByLabelText(/Keep Last Snapshots/i), { target: { value: '366' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Backup Settings' }));
     await waitFor(() => {
       expect(screen.getByTestId('backup-error-banner')).toHaveTextContent(/between 1 and 365/i);
     });
     expect(backend.putBodies).toHaveLength(0);
+
+    // Custom backupDir helper text should reflect active directory rather than default
+    expect(screen.getByText(/Active directory: \/tmp\/wb2-backups/i)).toBeVisible();
+
+    // Save min valid bound (1)
+    fireEvent.change(screen.getByLabelText(/Keep Last Snapshots/i), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Backup Settings' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Backup settings saved');
+    });
+    expect(backend.putBodies[0]).toEqual({
+      autoBackupEnabled: true,
+      backupDir: '/tmp/wb2-backups',
+      retentionCount: 1,
+    });
 
     // Save max valid bound (365) with auto-backup disabled
     fireEvent.click(screen.getByLabelText(/Automatic post-sync backup/i));
@@ -198,7 +220,7 @@ describe('DatabaseBackupsPanel', () => {
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('Backup settings saved');
     });
-    expect(backend.putBodies[0]).toEqual({
+    expect(backend.putBodies[1]).toEqual({
       autoBackupEnabled: false,
       backupDir: '/tmp/wb2-backups',
       retentionCount: 365,
@@ -211,12 +233,24 @@ describe('DatabaseBackupsPanel', () => {
       expect(screen.getByText(snapName)).toBeVisible();
     });
 
-    // Copy restore command
-    fireEvent.click(screen.getByRole('button', { name: `Copy restore command for ${snapName}` }));
+    // Copy restore command (success sets Copied state)
+    const copyBtn = screen.getByRole('button', { name: `Copy restore command for ${snapName}` });
+    fireEvent.click(copyBtn);
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(
         `pnpm wb2 restore "/tmp/wb2-backups/${snapName}" --yes`,
       );
+      expect(copyBtn).toHaveTextContent('Copied');
+    });
+
+    // Clipboard failure fallback clears Copied state and shows manual-copy notice
+    writeText.mockRejectedValueOnce(new Error('permission denied'));
+    fireEvent.click(copyBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(
+        `Copy manually: pnpm wb2 restore "/tmp/wb2-backups/${snapName}" --yes`,
+      );
+      expect(copyBtn).toHaveTextContent('Copy Restore Command');
     });
 
     // Two-step delete: Cancel keeps snapshot

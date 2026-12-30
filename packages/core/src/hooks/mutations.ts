@@ -76,7 +76,7 @@ export interface TestLlmConnectionVariables {
   provider?: LlmProviderId;
 }
 
-function composeMutationCallbacks<TData, TError, TVariables, TContext>(
+export function composeMutationCallbacks<TData, TError, TVariables, TContext>(
   core: Wb2MutationCallbacks<TData, TError, TVariables, TContext>,
   caller?: Wb2MutationCallbacks<TData, TError, TVariables, TContext>,
 ): Wb2MutationCallbacks<TData, TError, TVariables, TContext> {

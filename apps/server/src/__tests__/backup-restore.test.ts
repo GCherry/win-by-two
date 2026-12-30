@@ -332,7 +332,7 @@ describe('Server PID guard, lock detection, inspection, and offline restore', ()
       }),
     ).rejects.toThrow(BackupValidationError);
 
-    // Corrupt live DB and verify restore succeeds while preserving raw corrupt file
+    // Corrupt live DB and verify restore succeeds while preserving raw corrupt file locally (never in backupDir)
     fs.writeFileSync(dbPath, 'corrupted-not-sqlite');
     const recovered = await restoreFromBackupSnapshot(snap.snapshot.fullPath, {
       targetDbPath: dbPath,
@@ -345,6 +345,8 @@ describe('Server PID guard, lock detection, inspection, and offline restore', ()
     expect(recovered.preRestoreSnapshotPath).toMatch(
       /wb2-pre-restore-corrupt-2026-12-30T17-00-00-000Z\.bak$/,
     );
+    expect(path.dirname(recovered.preRestoreSnapshotPath!)).toBe(path.dirname(dbPath));
+    expect(fs.readdirSync(backupDir).filter((f) => f.endsWith('.bak'))).toEqual([]);
     expect(fs.readFileSync(recovered.preRestoreSnapshotPath!, 'utf8')).toBe('corrupted-not-sqlite');
     if (process.platform !== 'win32') {
       expect(fs.statSync(recovered.preRestoreSnapshotPath!).mode & 0o777).toBe(0o600);
@@ -353,5 +355,120 @@ describe('Server PID guard, lock detection, inspection, and offline restore', ()
     const reopened = createDb(dbPath);
     handles.push(reopened);
     expect(reopened.db.select().from(workouts).all().map((w) => w.id)).toEqual(['w-good']);
+  });
+
+  it('rejects symlinked ancestor dirs, null-byte target paths, malformed PID files, and unknown CLI flags; renders markdown date span and directory warning', async () => {
+    const { root, dbPath, backupDir, repoRoot } = makeTempSandbox();
+    const h = createDb(dbPath);
+    h.db
+      .insert(workouts)
+      .values({
+        id: 'w-span',
+        externalId: 'fb-span',
+        startedAt: '2026-12-10T10:00:00.000Z',
+        endedAt: '2026-12-10T11:00:00.000Z',
+        durationSec: 1800,
+        totalVolumeKg: 1000,
+        muscleGroupsJson: '["Legs"]',
+        dedupGroupId: null,
+        isDuplicate: false,
+        rawJson: '{}',
+        createdAt: '2026-12-10T11:00:00.000Z',
+        updatedAt: '2026-12-10T11:00:00.000Z',
+      })
+      .run();
+    const snap = await createBackupSnapshot(h, {
+      trigger: 'manual',
+      explicitBackupDir: backupDir,
+      env: {},
+      repoRoot,
+      now: () => new Date('2026-12-10T12:00:00.000Z'),
+    });
+    h.close();
+
+    // Symlinked ancestor directory on snapshotPath
+    const linkedBackupDir = path.join(root, 'linked-backups');
+    fs.symlinkSync(backupDir, linkedBackupDir);
+    expect(() =>
+      inspectBackupSnapshot(path.join(linkedBackupDir, snap.snapshot.filename)),
+    ).toThrow(BackupValidationError);
+
+    // Symlinked ancestor directory on non-existent targetDbPath
+    const realTargetParent = path.join(root, 'real-target-dir');
+    fs.mkdirSync(realTargetParent, { recursive: true });
+    const linkedTargetParent = path.join(root, 'linked-target-dir');
+    fs.symlinkSync(realTargetParent, linkedTargetParent);
+    await expect(
+      restoreFromBackupSnapshot(snap.snapshot.fullPath, {
+        targetDbPath: path.join(linkedTargetParent, 'missing.sqlite'),
+        backupDir,
+        repoRoot,
+        yes: true,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // Null byte in targetDbPath
+    await expect(
+      restoreFromBackupSnapshot(snap.snapshot.fullPath, {
+        targetDbPath: path.join(root, 'bad\0.sqlite'),
+        backupDir,
+        repoRoot,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // Malformed PID file must fail closed (409)
+    fs.writeFileSync(getServerPidFilePath(dbPath), '{not valid json', { encoding: 'utf8' });
+    expect(() => assertServerNotRunning(dbPath)).toThrow(BackupValidationError);
+    try {
+      assertServerNotRunning(dbPath);
+      expect.unreachable('Expected 409 for malformed PID file');
+    } catch (err) {
+      expect((err as BackupValidationError).status).toBe(409);
+    }
+    fs.unlinkSync(getServerPidFilePath(dbPath));
+
+    // Unknown CLI flags rejected
+    const badBackupFlag = await runCli(['backup', '--bogus', '--db', dbPath]);
+    expect(badBackupFlag.exitCode).toBe(1);
+    expect(badBackupFlag.stderr).toContain('--bogus');
+
+    const badRestoreFlag = await runCli([
+      'restore',
+      snap.snapshot.fullPath,
+      '--bogus',
+      '--db',
+      dbPath,
+    ]);
+    expect(badRestoreFlag.exitCode).toBe(1);
+    expect(badRestoreFlag.stderr).toContain('--bogus');
+
+    // --list --markdown renders directory warning
+    const blockingFile = path.join(root, 'blocking-dir-file');
+    fs.writeFileSync(blockingFile, 'x');
+    const warnList = await runCli([
+      'backup',
+      '--list',
+      '--db',
+      dbPath,
+      '--backup-dir',
+      blockingFile,
+      '--markdown',
+    ]);
+    expect(warnList.exitCode).toBe(0);
+    expect(warnList.stdout).toContain('**Directory warning:**');
+
+    // restore --markdown renders workout date span
+    const previewMd = await runCli([
+      'restore',
+      snap.snapshot.fullPath,
+      '--db',
+      dbPath,
+      '--backup-dir',
+      backupDir,
+      '--markdown',
+    ]);
+    expect(previewMd.exitCode).toBe(0);
+    expect(previewMd.stdout).toContain('**Workout date span:**');
+    expect(previewMd.stdout).toContain('2026-12-10T10:00:00.000Z');
   });
 });
