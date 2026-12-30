@@ -17,12 +17,18 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import type { FitnessReadWindow } from '../db/fitness-reader/index.js';
+import { evaluateDedupSnapshot } from '../dedup/engine.js';
 import {
   DAY_MS,
   normalizePositiveTarget,
   parseTimestampMs,
   resolveQueryWindow,
+  toUtcDateFromTimestamp,
 } from '../domain/window.js';
+import {
+  loadPelotonMatchCandidates,
+  matchPelotonWorkoutsToDedupSnapshot,
+} from '../peloton/matching.js';
 import {
   buildQueryFreshness,
   readActiveSettingsReadOnly,
@@ -204,6 +210,9 @@ interface MutableRollupAccumulator {
   activityDurationSec: number;
   activityDistanceM: number;
   activityCaloriesKcal: number;
+  pelotonSessionsCount: number;
+  pelotonOutputKjSum: number;
+  pelotonHasOutput: boolean;
   steps: number[];
   totalAzm: number;
   sleepSecs: number[];
@@ -252,6 +261,9 @@ export function queryRollup(
       activityDurationSec: 0,
       activityDistanceM: 0,
       activityCaloriesKcal: 0,
+      pelotonSessionsCount: 0,
+      pelotonOutputKjSum: 0,
+      pelotonHasOutput: false,
       steps: [],
       totalAzm: 0,
       sleepSecs: [],
@@ -280,6 +292,56 @@ export function queryRollup(
     if (a.distanceM !== null && Number.isFinite(a.distanceM)) b.activityDistanceM += a.distanceM;
     if (a.caloriesKcal !== null && Number.isFinite(a.caloriesKcal)) {
       b.activityCaloriesKcal += a.caloriesKcal;
+    }
+  }
+
+  if (freshness.peloton?.hasData) {
+    const snapshot = evaluateDedupSnapshot(db);
+    const pelotonMatch = matchPelotonWorkoutsToDedupSnapshot(
+      snapshot,
+      loadPelotonMatchCandidates(db),
+    );
+    const fromMs = window.from !== null ? parseTimestampMs(window.from) : null;
+    const toMs = parseTimestampMs(window.to);
+    const inWindowMs = (ms: number) =>
+      Number.isFinite(ms) && (fromMs === null || ms >= fromMs) && (toMs === null || ms <= toMs);
+
+    for (const [primaryId, summary] of pelotonMatch.enrichmentByPrimaryId.entries()) {
+      const primaryRec = snapshot.byId.get(primaryId);
+      if (!primaryRec || !inWindowMs(primaryRec.startedAtMs)) continue;
+      const date = toUtcDateFromTimestamp(primaryRec.startedAt);
+      if (!date) continue;
+      const b = ensureBucket(date);
+      b.pelotonSessionsCount += 1;
+      if (summary.totalOutputKj !== null) {
+        b.pelotonOutputKjSum += summary.totalOutputKj;
+        b.pelotonHasOutput = true;
+      }
+    }
+
+    for (const standalone of pelotonMatch.standaloneRecords) {
+      if (!inWindowMs(standalone.record.startedAtMs)) continue;
+      const date = toUtcDateFromTimestamp(standalone.record.startedAt);
+      if (!date) continue;
+      const b = ensureBucket(date);
+      b.activitiesCount += 1;
+      if (Number.isFinite(standalone.record.durationSec)) {
+        b.activityDurationSec += standalone.record.durationSec;
+      }
+      if (standalone.record.distanceM !== null && Number.isFinite(standalone.record.distanceM)) {
+        b.activityDistanceM += standalone.record.distanceM;
+      }
+      if (
+        standalone.record.caloriesKcal !== null &&
+        Number.isFinite(standalone.record.caloriesKcal)
+      ) {
+        b.activityCaloriesKcal += standalone.record.caloriesKcal;
+      }
+      b.pelotonSessionsCount += 1;
+      if (standalone.summary.totalOutputKj !== null) {
+        b.pelotonOutputKjSum += standalone.summary.totalOutputKj;
+        b.pelotonHasOutput = true;
+      }
     }
   }
 
@@ -343,6 +405,12 @@ export function queryRollup(
         activityDistanceM,
         activityDistanceLabel: formatDistance(activityDistanceM, unitSystem),
         activityCaloriesKcal: b.activityCaloriesKcal,
+        ...(b.pelotonSessionsCount > 0
+          ? {
+              pelotonSessionsCount: b.pelotonSessionsCount,
+              pelotonOutputKj: b.pelotonHasOutput ? roundTo(b.pelotonOutputKjSum, 1) : null,
+            }
+          : {}),
         avgDailySteps: averageOrNull(b.steps, 0),
         totalAzm: b.totalAzm,
         avgSleepSec,
@@ -392,6 +460,7 @@ export function queryCacheStatus(
     statuses: context && context.nowMs === nowMs ? context.statuses : undefined,
     tableCounts,
     reader: context?.reader,
+    context,
   });
 
   return {

@@ -22,6 +22,17 @@ function formatFreshnessHeader(envelope: QueryEnvelope<unknown>): string[] {
     `- **Fitbod:** ${fitbod.state} (${fitbod.freshnessLabel}${fitbod.hasData ? '' : ', no cached data'})`,
     `- **Google Health:** ${google.state} (${google.freshnessLabel}${google.hasData ? '' : ', no cached data'})`,
   ];
+  if (freshness.peloton) {
+    const countPart =
+      freshness.peloton.cachedWorkoutsCount !== undefined
+        ? `, ${freshness.peloton.cachedWorkoutsCount} cached workout(s)`
+        : freshness.peloton.hasData
+          ? ', has cached data'
+          : ', no cached data';
+    lines.push(
+      `- **Peloton:** ${freshness.peloton.state} (${freshness.peloton.freshnessLabel}${countPart})`,
+    );
+  }
 
   if (freshness.warnings.length > 0) {
     lines.push('', '### Freshness Warnings');
@@ -46,6 +57,13 @@ export function formatQueryResultMarkdown(envelope: QueryEnvelope<unknown>): str
         `- **Total Duration:** ${data.totalDurationLabel}`,
         `- **Total Volume:** ${data.totalVolumeLabel}`,
       );
+      if (data.pelotonSessionsCount && data.pelotonSessionsCount > 0) {
+        const outputSuffix =
+          data.pelotonTotalOutputKj !== null && data.pelotonTotalOutputKj !== undefined
+            ? `, ${data.pelotonTotalOutputKj.toLocaleString('en-US')} kJ`
+            : '';
+        lines.push(`- **Peloton Enriched Sessions:** ${data.pelotonSessionsCount}${outputSuffix}`);
+      }
       if (data.workouts.length > 0) {
         lines.push('', '| Date | Muscles | Sets | Duration | Volume |', '|---|---|---:|---:|---:|');
         for (const w of data.workouts) {
@@ -141,6 +159,18 @@ export function formatQueryResultMarkdown(envelope: QueryEnvelope<unknown>): str
         `- **Daily Steps:** ${data.dailyActivity.avgDailySteps ?? 'n/a'} avg (${data.dailyActivity.daysCount} day(s), target: ${data.dailyActivity.stepsTargetDaily ?? 'none'})`,
         `- **Active Zone Minutes:** ${data.dailyActivity.totalAzm} total (weekly target: ${data.dailyActivity.azmTargetWeekly ?? 'none'})`,
       );
+      if (
+        (data.pelotonEnrichedCount ?? 0) > 0 ||
+        (data.pelotonStandaloneCount ?? 0) > 0
+      ) {
+        const outputSuffix =
+          data.pelotonTotalOutputKj !== null && data.pelotonTotalOutputKj !== undefined
+            ? `, ${data.pelotonTotalOutputKj.toLocaleString('en-US')} kJ`
+            : '';
+        lines.push(
+          `- **Peloton Sidecar:** ${data.pelotonEnrichedCount ?? 0} enriched, ${data.pelotonStandaloneCount ?? 0} standalone${outputSuffix}`,
+        );
+      }
       break;
     }
 
@@ -186,6 +216,9 @@ export function formatQueryResultMarkdown(envelope: QueryEnvelope<unknown>): str
         `- **Activities:** ${data.tableCounts.activities}`,
         `- **Body Measurements:** ${data.tableCounts.bodyMeasurements}`,
       );
+      if ((data.tableCounts.pelotonWorkouts ?? 0) > 0 || envelope.freshness.peloton) {
+        lines.push(`- **Peloton Cached Workouts:** ${data.tableCounts.pelotonWorkouts ?? 0}`);
+      }
       break;
     }
   }

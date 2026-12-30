@@ -55,6 +55,17 @@ export function buildAskWb2SystemPrompt(
     `- Unit system: ${unitLabel}`,
     `- Fitbod MCP status: ${fitbod.state} (${fitbod.freshnessLabel}${fitbod.hasData ? ', has cached data' : ', no cached data'})`,
     `- Google Health status: ${google.state} (${google.freshnessLabel}${google.hasData ? ', has cached data' : ', no cached data'})`,
+    ...(freshness.peloton
+      ? [
+          `- Peloton Enrichment Sidecar status: ${freshness.peloton.state} (${freshness.peloton.freshnessLabel}${
+            freshness.peloton.cachedWorkoutsCount !== undefined
+              ? `, ${freshness.peloton.cachedWorkoutsCount} cached workout(s)`
+              : freshness.peloton.hasData
+                ? ', has cached data'
+                : ', no cached data'
+          })`,
+        ]
+      : []),
     '',
     '## Local Targets',
     formatTargetsBlock(settings),

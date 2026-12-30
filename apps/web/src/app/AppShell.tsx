@@ -101,9 +101,12 @@ export function AppShell() {
   );
 
   const autoSyncTriggeredRef = useRef(false);
-  const hasStaleConnectedSource = sources.some(
-    (s) => s.state === 'connected' && isSourceStale(s.lastSyncedAt),
-  );
+  const pelotonStatus = healthQuery.data?.peloton;
+  const hasStaleConnectedSource =
+    sources.some((s) => s.state === 'connected' && isSourceStale(s.lastSyncedAt)) ||
+    Boolean(
+      pelotonStatus?.state === 'connected' && isSourceStale(pelotonStatus.lastSyncedAt),
+    );
 
   const { feedback: oauthFeedback, dismiss: dismissOAuthFeedback } = useOAuthCallbackFeedback();
 
@@ -119,7 +122,8 @@ export function AppShell() {
   const isAnySyncBusy =
     parallelSyncMutation.isPending ||
     syncMutation.isPending ||
-    sources.some((s) => s.state === 'syncing');
+    sources.some((s) => s.state === 'syncing') ||
+    pelotonStatus?.state === 'syncing';
 
   const isSyncingSource = (source: DataSourceId) =>
     parallelSyncMutation.isPending ||

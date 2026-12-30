@@ -12,6 +12,7 @@ import {
   hasAnyCacheRowsBySource,
   hasAnyFitbodCacheRow,
   hasAnyGoogleHealthCacheRow,
+  hasAnyPelotonCacheRow,
   SQL_DATE_PREFIX_GLOB,
   type CacheRowProbeOptions,
   type EarliestCachedDateOptions,
@@ -67,6 +68,7 @@ export {
   hasAnyCacheRowsBySource,
   hasAnyFitbodCacheRow,
   hasAnyGoogleHealthCacheRow,
+  hasAnyPelotonCacheRow,
   readActivities,
   readBodyMeasurements,
   readDailyMetrics,
@@ -118,6 +120,7 @@ export interface CachedFitnessReader {
   findEarliestCachedDate: (options?: EarliestCachedDateOptions) => string | undefined;
   hasAnyFitbodCacheRow: (options?: CacheRowProbeOptions) => boolean;
   hasAnyGoogleHealthCacheRow: (options?: CacheRowProbeOptions) => boolean;
+  hasAnyPelotonCacheRow: () => boolean;
   hasAnyCacheRowsBySource: (options?: CacheRowProbeOptions) => Record<DataSourceId, boolean>;
   readWorkouts: (window: FitnessReadWindow, options?: ReadWorkoutsOptions) => DatedWorkoutRow[];
   readWorkoutSetsByWorkoutIds: (workoutIds: readonly string[]) => WorkoutSetRow[];
@@ -162,6 +165,7 @@ export function createCachedFitnessReader(db: Wb2Database): CachedFitnessReader 
     findEarliestCachedDate: (options) => findEarliestCachedDate(db, options),
     hasAnyFitbodCacheRow: (options) => hasAnyFitbodCacheRow(db, options),
     hasAnyGoogleHealthCacheRow: (options) => hasAnyGoogleHealthCacheRow(db, options),
+    hasAnyPelotonCacheRow: () => hasAnyPelotonCacheRow(db),
     hasAnyCacheRowsBySource: (options) => hasAnyCacheRowsBySource(db, options),
     readWorkouts: (window, options) => readWorkouts(db, window, options),
     readWorkoutSetsByWorkoutIds: (workoutIds) => readWorkoutSetsByWorkoutIds(db, workoutIds),

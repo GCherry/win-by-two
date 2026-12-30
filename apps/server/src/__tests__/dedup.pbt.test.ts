@@ -2,6 +2,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { DedupOverride, DedupOverrideAction } from '@wb2/core/types';
 import {
+  compareDefaultPrimary,
   computeDedupState,
   isCrossSourceOverlap,
   isInSourceCardioDuplicate,
@@ -265,6 +266,52 @@ describe('Deduplication pure core properties (Cluster 1)', () => {
         }
       }),
       getServerPbtParams(50),
+    );
+  });
+
+  it('compareDefaultPrimary is a strict weak/total order across non-empty workouts, activities, and empty cardio', () => {
+    const toRec = (spec: fc.inferArbitrary<typeof recordSpecArb>, idx: number): DedupInputRecord => {
+      const startedAtMs = DEFAULT_TEST_NOW_MS + spec.offsetMin * 60_000;
+      const isWorkout = spec.kind === 'workout';
+      return {
+        id: isWorkout ? `fitbod:ord-${idx}` : `google-health:ord-${idx}`,
+        kind: spec.kind,
+        source: isWorkout ? 'fitbod' : 'google-health',
+        name: `Item ${idx}`,
+        startedAt: new Date(startedAtMs).toISOString(),
+        endedAt: new Date(startedAtMs + spec.durationSec * 1000).toISOString(),
+        durationSec: spec.durationSec,
+        totalVolumeKg: isWorkout ? (spec.isZeroVolume ? 0 : 500 + idx * 10) : null,
+        muscleGroups: Array.from({ length: spec.muscleCount }, (_, m) => `M${m}`),
+        distanceM: null,
+        caloriesKcal: null,
+        setsCount: isWorkout ? spec.setsCount : 0,
+        dedupGroupId: null,
+        isDuplicate: false,
+        startedAtMs,
+        rawJsonLength: spec.rawJsonLength,
+      };
+    };
+
+    fc.assert(
+      fc.property(recordSpecArb, recordSpecArb, recordSpecArb, (sa, sb, sc) => {
+        const a = toRec(sa, 0);
+        const b = toRec(sb, 1);
+        const c = toRec(sc, 2);
+
+        // Irreflexive
+        expect(compareDefaultPrimary(a, a)).toBe(0);
+        // Asymmetric
+        expect(Math.sign(compareDefaultPrimary(a, b))).toBe(-Math.sign(compareDefaultPrimary(b, a)));
+        // Transitive
+        if (compareDefaultPrimary(a, b) < 0 && compareDefaultPrimary(b, c) < 0) {
+          expect(compareDefaultPrimary(a, c)).toBeLessThan(0);
+        }
+        if (compareDefaultPrimary(a, b) > 0 && compareDefaultPrimary(b, c) > 0) {
+          expect(compareDefaultPrimary(a, c)).toBeGreaterThan(0);
+        }
+      }),
+      getServerPbtParams(200),
     );
   });
 });

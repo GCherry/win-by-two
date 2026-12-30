@@ -29,6 +29,9 @@ const EXPECTED_MUTATING_ROUTES = [
   'PUT /api/backups/settings',
   'POST /api/backups/run',
   'DELETE /api/backups/snapshots/:filename',
+  'POST /auth/peloton/connect',
+  'POST /auth/peloton/disconnect',
+  'POST /api/sync/peloton',
 ];
 
 const handles: Wb2DbHandle[] = [];

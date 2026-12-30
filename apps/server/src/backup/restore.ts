@@ -54,6 +54,7 @@ export interface SnapshotInspection {
     bodyMeasurements: number;
     dedupOverrides: number;
     conversations: number;
+    pelotonWorkouts?: number;
   };
   earliestWorkoutAt: string | null;
   latestWorkoutAt: string | null;
@@ -159,6 +160,7 @@ export function inspectBackupSnapshot(rawSnapshotPath: string): SnapshotInspecti
         bodyMeasurements: readCount(db, 'body_measurements'),
         dedupOverrides: readCount(db, 'dedup_overrides'),
         conversations: readCount(db, 'conversations'),
+        pelotonWorkouts: readCount(db, 'peloton_workouts'),
       },
       earliestWorkoutAt: span.minAt,
       latestWorkoutAt: span.maxAt,

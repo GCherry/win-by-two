@@ -293,10 +293,23 @@ export function updateAppSettings(
   return getOrInitAppSettings(db);
 }
 
+export interface SyncStateAndTokenRows {
+  syncStateRows: Array<typeof syncState.$inferSelect>;
+  tokenRows: Array<typeof oauthTokens.$inferSelect>;
+}
+
+export function readSyncStateAndTokenRows(db: Wb2Database): SyncStateAndTokenRows {
+  return {
+    syncStateRows: db.select().from(syncState).all(),
+    tokenRows: db.select().from(oauthTokens).all(),
+  };
+}
+
 export interface SyncSourceStatusOptions {
   nowMs?: number;
   googleOAuthConfigured?: boolean;
   fitbodOAuthConfigured?: boolean;
+  preloaded?: SyncStateAndTokenRows;
 }
 
 const VALID_ERROR_CODES: readonly SyncErrorCode[] = [
@@ -313,8 +326,8 @@ export function getSyncSourceStatuses(
   options?: SyncSourceStatusOptions,
 ): SyncSourceStatus[] {
   const nowMs = options?.nowMs ?? Date.now();
-  const rows = db.select().from(syncState).all();
-  const tokenRows = db.select().from(oauthTokens).all();
+  const { syncStateRows: rows, tokenRows } =
+    options?.preloaded ?? readSyncStateAndTokenRows(db);
   const bySource = new Map(rows.map((r) => [r.source, r]));
   const tokenBySource = new Map(tokenRows.map((t) => [t.source, t]));
   const sources: DataSourceId[] = ['fitbod', 'google-health'];

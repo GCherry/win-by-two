@@ -3,6 +3,7 @@ import type { FitbodMcpClient } from '../fitbod/client.js';
 import type { FitbodOAuthConfig } from '../fitbod/config.js';
 import type { GoogleOAuthConfig } from '../google/config.js';
 import type { LlmProvider, LlmProviderDeps, ResolvedLlmRuntimeConfig } from '../llm/index.js';
+import type { PelotonConfig } from '../peloton/config.js';
 import type { PendingOAuthStateStore } from '../shared/oauth-common.js';
 
 export interface AppRouteContext {
@@ -12,6 +13,7 @@ export interface AppRouteContext {
   fitbodStateStore: PendingOAuthStateStore;
   resolveGoogleConfig: () => GoogleOAuthConfig | null;
   resolveFitbodConfig: () => FitbodOAuthConfig;
+  resolvePelotonConfig: () => PelotonConfig;
   getNow: () => Date;
   fitbodMcpClientFactory?: () => Promise<FitbodMcpClient>;
   llmProviderFactory?: (config: ResolvedLlmRuntimeConfig, deps: LlmProviderDeps) => LlmProvider;

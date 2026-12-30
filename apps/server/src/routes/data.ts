@@ -31,6 +31,7 @@ import {
   validateUnifiedFeedQueryParams,
   WorkoutsQueryError,
 } from '../workouts/query.js';
+import { getPelotonConnectionStatus } from '../peloton/oauth.js';
 import { readOptionalJsonObject } from '../shared/http-errors.js';
 import type { AppRouteContext } from './context.js';
 
@@ -50,6 +51,7 @@ export function registerDataRoutes(app: Hono, ctx: AppRouteContext): void {
         googleOAuthConfigured: googleConfig !== null,
         fitbodOAuthConfigured: true,
       }),
+      peloton: getPelotonConnectionStatus(dbHandle.db, { nowMs: nowDate.getTime() }),
     };
     return c.json(payload);
   });

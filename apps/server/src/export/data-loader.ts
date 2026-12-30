@@ -10,14 +10,21 @@ import {
   type WorkoutSetRow,
 } from '../db/fitness-reader/index.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
+import { evaluateDedupSnapshot } from '../dedup/engine.js';
 import { computeMuscleLoad, computeSetVolumeKg } from '../domain/muscle-load.js';
 import {
   addDaysToUtcDateStr,
   diffDaysInclusive,
   resolveUtcDateWindow,
+  toUtcDateFromTimestamp,
   toUtcDateStr,
 } from '../domain/window.js';
 import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
+import {
+  loadPelotonMatchCandidates,
+  matchPelotonWorkoutsToDedupSnapshot,
+} from '../peloton/matching.js';
+import { getPelotonConnectionStatus } from '../peloton/oauth.js';
 import { compareUtf16 } from '../shared/sort.js';
 import { meanOf, parseStringArray } from '../shared/stats.js';
 import type {
@@ -28,6 +35,7 @@ import type {
   ExportWorkoutSetRow,
   LoadedExportData,
 } from './data-types.js';
+import { toPelotonExportFields } from './peloton-columns.js';
 import { finiteOrNull, type ValidatedExportRequest } from './validation.js';
 
 export type {
@@ -118,19 +126,64 @@ export function loadExportData(
     }
   }
 
-  // Deduplicated non-Fitbod Google Health Activities
+  // Deduplicated non-Fitbod Activities enriched by Peloton + standalone in-window Peloton rows
+  const hasPelotonCache = reader.hasAnyPelotonCacheRow();
+  const pelotonMatch = hasPelotonCache
+    ? matchPelotonWorkoutsToDedupSnapshot(
+        evaluateDedupSnapshot(db),
+        loadPelotonMatchCandidates(db),
+      )
+    : null;
+  let pelotonRowsInRange = 0;
+
   const exportActivities: ExportActivityRow[] = reader
     .readActivities(exportWindow, { excludeFitbod: true, order: 'asc' })
-    .map((row) => ({
-      id: row.id,
-      date: row.date,
-      startedAt: row.startedAt,
-      name: row.name,
-      durationSec: finiteOrNull(row.durationSec) ?? 0,
-      distanceM: finiteOrNull(row.distanceM),
-      caloriesKcal: finiteOrNull(row.caloriesKcal),
-      source: row.source,
-    }));
+    .map((row) => {
+      const summary = pelotonMatch?.enrichmentByPrimaryId.get(row.id);
+      const candidate = pelotonMatch?.candidateByPrimaryId.get(row.id);
+      if (summary) {
+        pelotonRowsInRange += 1;
+      }
+      return {
+        id: row.id,
+        date: row.date,
+        startedAt: row.startedAt,
+        name: summary ? summary.displayTitle : row.name,
+        durationSec: finiteOrNull(row.durationSec) ?? 0,
+        distanceM: finiteOrNull(row.distanceM) ?? finiteOrNull(candidate?.distanceM),
+        caloriesKcal:
+          finiteOrNull(row.caloriesKcal) ??
+          (candidate?.caloriesKcal !== null && candidate?.caloriesKcal !== undefined
+            ? Math.round(candidate.caloriesKcal)
+            : null),
+        source: row.source,
+        ...(summary ? toPelotonExportFields(summary) : {}),
+      };
+    });
+
+  if (pelotonMatch) {
+    for (const standalone of pelotonMatch.standaloneRecords) {
+      const date = toUtcDateFromTimestamp(standalone.record.startedAt);
+      if (!date || date < windowStartDate || date > windowEndDate) {
+        continue;
+      }
+      pelotonRowsInRange += 1;
+      exportActivities.push({
+        id: standalone.record.id,
+        date,
+        startedAt: standalone.record.startedAt,
+        name: standalone.summary.displayTitle,
+        durationSec: finiteOrNull(standalone.record.durationSec) ?? 0,
+        distanceM: finiteOrNull(standalone.record.distanceM),
+        caloriesKcal: finiteOrNull(standalone.record.caloriesKcal),
+        source: 'peloton',
+        ...toPelotonExportFields(standalone.summary),
+      });
+    }
+    exportActivities.sort(
+      (a, b) => compareUtf16(a.startedAt, b.startedAt) || compareUtf16(a.id, b.id),
+    );
+  }
 
   // Personal Records in window
   const exportPrs: ExportPrRow[] = reader
@@ -279,6 +332,8 @@ export function loadExportData(
     googleOAuthConfigured: options.googleOAuthConfigured,
     fitbodOAuthConfigured: true,
   });
+  const pelotonStatus = getPelotonConnectionStatus(db, { nowMs: nowDate.getTime() });
+  const googleActivitiesCount = exportActivities.filter((a) => a.source !== 'peloton').length;
 
   return {
     request,
@@ -290,11 +345,13 @@ export function loadExportData(
     windowEndDate,
     windowDays,
     sources,
+    pelotonStatus,
+    pelotonRowsInRange,
     fitbodRowsInRange: exportWorkouts.length + exportPrs.length,
     googleHealthRowsInRange:
       dailyInWindow.length +
       sleepSlice.rawRows.length +
-      exportActivities.length +
+      googleActivitiesCount +
       bodyInWindow.length,
     workouts: exportWorkouts,
     workoutSets: exportSets,

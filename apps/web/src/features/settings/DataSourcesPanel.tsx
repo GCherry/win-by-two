@@ -13,6 +13,7 @@ import type { DataSourceId, SyncSourceStatus } from '@wb2/core/types';
 import { Clock, History, Link2, RefreshCw, Unlink } from 'lucide-react';
 import { useShellPreferences, wb2Client } from '../../app/providers.js';
 import { buildOAuthStartHref } from '../sync/oauth-links.js';
+import { PelotonConnectionCard } from './PelotonConnectionCard.js';
 
 interface SourceCardMeta {
   source: DataSourceId;
@@ -220,6 +221,7 @@ export function DataSourcesPanel() {
             </div>
           );
         })}
+        <PelotonConnectionCard />
       </div>
     </section>
   );

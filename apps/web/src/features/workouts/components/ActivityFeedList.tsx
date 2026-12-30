@@ -17,7 +17,7 @@ export interface ActivityFeedListProps {
   onOpenSettings?: () => void;
 }
 
-const SOURCE_FILTERS: readonly { id: FeedSourceFilter; label: string }[] = [
+const BASE_SOURCE_FILTERS: readonly { id: FeedSourceFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'fitbod', label: 'Fitbod' },
   { id: 'google-health', label: 'Google Health' },
@@ -47,6 +47,10 @@ export function ActivityFeedList({
   );
 
   const data = feedQuery.data;
+  const showPelotonChip = Boolean(data?.hasPelotonData) || sourceFilter === 'peloton';
+  const sourceFilters = showPelotonChip
+    ? [...BASE_SOURCE_FILTERS, { id: 'peloton' as const, label: 'Peloton' }]
+    : BASE_SOURCE_FILTERS;
 
   const upsertMutation = useMutation(upsertDedupOverrideMutationOptions(wb2Client, queryClient));
   const deleteMutation = useMutation(deleteDedupOverrideMutationOptions(wb2Client, queryClient));
@@ -113,7 +117,7 @@ export function ActivityFeedList({
             aria-label="Filter by source"
             className="inline-flex items-center p-0.5 rounded-xl border border-line-strong bg-bg"
           >
-            {SOURCE_FILTERS.map((opt) => {
+            {sourceFilters.map((opt) => {
               const isSelected = sourceFilter === opt.id;
               return (
                 <button
@@ -195,8 +199,13 @@ export function ActivityFeedList({
           {sourceFilter !== 'all' ? (
             <>
               <p className="text-xs font-semibold text-ink">
-                No {sourceFilter === 'fitbod' ? 'Fitbod Workouts' : 'Google Health Activities'} in{' '}
-                {formatTimeRangeLabel(timeRange)}.
+                No{' '}
+                {sourceFilter === 'fitbod'
+                  ? 'Fitbod Workouts'
+                  : sourceFilter === 'peloton'
+                    ? 'Peloton sessions'
+                    : 'Google Health Activities'}{' '}
+                in {formatTimeRangeLabel(timeRange)}.
               </p>
               <button
                 type="button"

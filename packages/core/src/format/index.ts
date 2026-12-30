@@ -314,3 +314,89 @@ export function formatBytes(bytes: number): string {
   if (safe < 1024 * 1024) return `${(safe / 1024).toFixed(1)} KB`;
   return `${(safe / (1024 * 1024)).toFixed(2)} MB`;
 }
+
+export function formatWorkKj(kj: number): string {
+  if (!Number.isFinite(kj) || kj < 0) {
+    return '0 kJ';
+  }
+  if (kj < 10) {
+    return `${kj.toFixed(1)} kJ`;
+  }
+  return `${Math.round(kj).toLocaleString('en-US')} kJ`;
+}
+
+export function formatPowerWatts(watts: number): string {
+  if (!Number.isFinite(watts) || watts < 0) {
+    return '0 W';
+  }
+  return `${Math.round(watts)} W`;
+}
+
+export function mpsToDisplaySpeed(mps: number, units: UnitSystem): number {
+  const raw = units === 'imperial' ? mps * 2.236936292 : mps * 3.6;
+  return Math.round(raw * 10) / 10;
+}
+
+export function formatSpeedFromMps(mps: number, units: UnitSystem): string {
+  const value = mpsToDisplaySpeed(mps, units);
+  return `${value.toFixed(1)} ${units === 'imperial' ? 'mph' : 'km/h'}`;
+}
+
+export function formatPaceFromMps(mps: number, units: UnitSystem): string | null {
+  if (!Number.isFinite(mps) || mps <= 0) {
+    return null;
+  }
+  const distanceMeters = units === 'imperial' ? 1609.344 : 1000;
+  const totalSec = Math.round(distanceMeters / mps);
+  if (!Number.isFinite(totalSec) || totalSec <= 0) {
+    return null;
+  }
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')} /${units === 'imperial' ? 'mi' : 'km'}`;
+}
+
+export function formatRowSplitFromMps(mps: number): string | null {
+  if (!Number.isFinite(mps) || mps <= 0) {
+    return null;
+  }
+  const totalSec = Math.round(500 / mps);
+  if (!Number.isFinite(totalSec) || totalSec <= 0) {
+    return null;
+  }
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')} /500m`;
+}
+
+const PELOTON_DISCIPLINE_LABELS: Readonly<Record<string, string>> = {
+  cycling: 'Cycling',
+  running: 'Running',
+  walking: 'Walking',
+  caesar: 'Rowing',
+  caesar_bootcamp: 'Row Bootcamp',
+  bike_bootcamp: 'Bike Bootcamp',
+  tread_bootcamp: 'Tread Bootcamp',
+  circuit: 'Circuit',
+  strength: 'Strength',
+  yoga: 'Yoga',
+  meditation: 'Meditation',
+  stretching: 'Stretching',
+  cardio: 'Cardio',
+};
+
+export function formatPelotonDisciplineLabel(discipline: string): string {
+  const key = discipline.trim().toLowerCase();
+  if (!key) {
+    return 'Workout';
+  }
+  const mapped = PELOTON_DISCIPLINE_LABELS[key];
+  if (mapped) {
+    return mapped;
+  }
+  return key
+    .split(/[_\-\s]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}

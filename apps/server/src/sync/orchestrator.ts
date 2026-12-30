@@ -3,6 +3,7 @@ import type {
   DataSourceId,
   ParallelSyncResponse,
   ParallelSyncSourceOutcome,
+  PelotonParallelSyncOutcome,
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
@@ -13,13 +14,19 @@ import { syncFitbod } from '../fitbod/sync.js';
 import type { GoogleOAuthConfig } from '../google/config.js';
 import { classifyGoogleError } from '../google/errors.js';
 import { syncGoogleHealth } from '../google/sync.js';
+import { loadPelotonConfig, type PelotonConfig } from '../peloton/config.js';
+import { classifyPelotonError } from '../peloton/errors.js';
+import { getPelotonConnectionStatus } from '../peloton/oauth.js';
+import { syncPeloton } from '../peloton/sync.js';
 import type { ServerFetch } from '../shared/oauth-common.js';
 
 export interface ParallelSyncOptions {
   sources?: readonly DataSourceId[];
   onlyStale?: boolean;
+  includePeloton?: boolean;
   googleOAuthConfig: GoogleOAuthConfig | null;
   fitbodOAuthConfig: FitbodOAuthConfig;
+  pelotonConfig?: PelotonConfig;
   fetchFn?: ServerFetch;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -39,6 +46,8 @@ export async function runParallelSync(
   const requestedSet = new Set<DataSourceId>(
     options.sources && options.sources.length > 0 ? options.sources : ALL_SOURCES,
   );
+  const includePeloton =
+    options.includePeloton ?? !(options.sources && options.sources.length > 0);
 
   const initialStatuses = getSyncSourceStatuses(db, {
     nowMs,
@@ -124,10 +133,55 @@ export async function runParallelSync(
     }
   };
 
-  const settled = await Promise.allSettled(ALL_SOURCES.map((source) => runForSource(source)));
+  const runForPeloton = async (): Promise<PelotonParallelSyncOutcome> => {
+    const status = getPelotonConnectionStatus(db, { nowMs });
+    if (status.state === 'disconnected' || status.state === 'needs-reconnect') {
+      return {
+        source: 'peloton',
+        outcome: 'skipped',
+        reason: status.state,
+        status,
+      };
+    }
+    if (onlyStale && !isSourceStale(status.lastSyncedAt, nowMs)) {
+      return {
+        source: 'peloton',
+        outcome: 'skipped',
+        reason: 'fresh',
+        status,
+      };
+    }
+    try {
+      const result = await syncPeloton(db, options.pelotonConfig ?? loadPelotonConfig(), {
+        fetchFn: options.fetchFn,
+        now: getNow,
+        sleep: options.sleep,
+      });
+      return {
+        source: 'peloton',
+        outcome: 'synced',
+        result,
+        status: result.status,
+      };
+    } catch (err) {
+      const classified = classifyPelotonError(err);
+      return {
+        source: 'peloton',
+        outcome: 'error',
+        errorCode: classified.code,
+        errorMessage: classified.userMessage,
+        status: getPelotonConnectionStatus(db, { nowMs: getNow().getTime() }),
+      };
+    }
+  };
+
+  const [sourceSettled, pelotonSettled] = await Promise.all([
+    Promise.allSettled(ALL_SOURCES.map((source) => runForSource(source))),
+    includePeloton ? Promise.allSettled([runForPeloton()]) : Promise.resolve(null),
+  ]);
 
   ALL_SOURCES.forEach((source, idx) => {
-    const item = settled[idx]!;
+    const item = sourceSettled[idx]!;
     if (item.status === 'fulfilled') {
       outcomes.set(source, item.value);
     } else {
@@ -148,6 +202,23 @@ export async function runParallelSync(
     }
   });
 
+  let pelotonOutcome: PelotonParallelSyncOutcome | undefined;
+  if (pelotonSettled) {
+    const item = pelotonSettled[0]!;
+    if (item.status === 'fulfilled') {
+      pelotonOutcome = item.value;
+    } else {
+      const classified = classifyPelotonError(item.reason);
+      pelotonOutcome = {
+        source: 'peloton',
+        outcome: 'error',
+        errorCode: classified.code,
+        errorMessage: classified.userMessage,
+        status: getPelotonConnectionStatus(db, { nowMs: getNow().getTime() }),
+      };
+    }
+  }
+
   return {
     triggeredAt: nowDate.toISOString(),
     onlyStale,
@@ -155,5 +226,6 @@ export async function runParallelSync(
       fitbod: outcomes.get('fitbod')!,
       'google-health': outcomes.get('google-health')!,
     },
+    ...(pelotonOutcome ? { peloton: pelotonOutcome } : {}),
   };
 }

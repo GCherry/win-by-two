@@ -28,6 +28,7 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
     fitbodStateStore,
     resolveGoogleConfig,
     resolveFitbodConfig,
+    resolvePelotonConfig,
     getNow,
     ...rest
   } = ctx;
@@ -160,12 +161,16 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
       onlyStale,
       googleOAuthConfig: resolveGoogleConfig(),
       fitbodOAuthConfig: resolveFitbodConfig(),
+      pelotonConfig: resolvePelotonConfig(),
       fetchFn: options?.fetchFn,
       now: getNow,
       sleep: options?.sleep,
       fitbodMcpClientFactory: options?.fitbodMcpClientFactory,
     });
-    if (Object.values(result.results).some((r) => r.outcome === 'synced')) {
+    if (
+      Object.values(result.results).some((r) => r.outcome === 'synced') ||
+      result.peloton?.outcome === 'synced'
+    ) {
       await maybeRunPostSyncAutoBackup(dbHandle, { env: ctx.env, now: getNow });
     }
     return c.json(result);

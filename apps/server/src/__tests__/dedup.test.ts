@@ -656,11 +656,11 @@ describe('dedup engine & API routes', () => {
     if (recA!.dedupGroupId !== null && recB!.dedupGroupId !== null) {
       expect(recA!.dedupGroupId).not.toBe(recB!.dedupGroupId);
     }
-    expect(recA!.isDuplicate).toBe(false);
+    expect(recA!.isDuplicate).toBe(true);
     expect(recB!.isDuplicate).toBe(false);
     expect(recC!.dedupGroupId).toBe(recA!.dedupGroupId);
     expect(recC!.dedupGroupId).not.toBeNull();
-    expect(recC!.isDuplicate).toBe(true);
+    expect(recC!.isDuplicate).toBe(false);
     expect(recB!.dedupGroupId).toBeNull();
   });
 
@@ -720,11 +720,11 @@ describe('dedup engine & API routes', () => {
     expect(recA!.isDuplicate).toBe(false);
     expect(recC!.dedupGroupId).toBe(recA!.dedupGroupId);
     expect(recC!.isDuplicate).toBe(true);
-    // D (7m from B) groups with B separately from {A, C}; D wins default Fitbod-over-Google primary
+    // D (empty 0-vol/0-set cardio echo, 7m from B) yields default primary to Google Health Activity B per ADR-0003
     expect(recD!.dedupGroupId).toBe(buildDedupGroupId(['fitbod:kb4:D', 'google-health:kb4:B']));
-    expect(recD!.isDuplicate).toBe(false);
+    expect(recD!.isDuplicate).toBe(true);
     expect(recB!.dedupGroupId).toBe(recD!.dedupGroupId);
-    expect(recB!.isDuplicate).toBe(true);
+    expect(recB!.isDuplicate).toBe(false);
   });
 
   it('produces permutation-invariant keep-both clustering across insertion orders', async () => {
@@ -790,10 +790,50 @@ describe('dedup engine & API routes', () => {
 
     expect(p2).toEqual(p1);
     expect(p3).toEqual(p1);
-    expect(p1['fitbod:perm:A']?.isDuplicate).toBe(false);
+    expect(p1['fitbod:perm:A']?.isDuplicate).toBe(true);
     expect(p1['fitbod:perm:B']?.isDuplicate).toBe(false);
     expect(p1['fitbod:perm:B']?.dedupGroupId).toBeNull();
+    expect(p1['google-health:perm:C']?.isDuplicate).toBe(false);
     expect(p1['google-health:perm:C']?.dedupGroupId).toBe(p1['fitbod:perm:A']?.dedupGroupId);
+  });
+
+  it('yields zero-volume zero-set Fitbod cardio echo to Google Health Activity unless prefer-fitbod override is set', async () => {
+    seedWorkout(dbHandle, {
+      id: 'fitbod:empty-cardio:1',
+      startedAt: '2026-12-16T09:00:00.000Z',
+      durationSec: 1800,
+      totalVolumeKg: 0,
+      muscleGroupsJson: JSON.stringify(['Cardio']),
+    });
+    seedActivity(dbHandle, {
+      id: 'google-health:empty-cardio:1',
+      startedAt: '2026-12-16T09:01:00.000Z',
+      durationSec: 1800,
+      name: 'Indoor Cycling',
+    });
+
+    const defaultFeed = (await (
+      await app.request('/api/workouts-activities?range=7D&includeDuplicates=true')
+    ).json()) as UnifiedFeedResponse;
+    expect(defaultFeed.items.find((i) => i.id === 'google-health:empty-cardio:1')?.isDuplicate).toBe(false);
+    expect(defaultFeed.items.find((i) => i.id === 'fitbod:empty-cardio:1')?.isDuplicate).toBe(true);
+
+    const overrideRes = await app.request('/api/dedup/overrides', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        primaryRecordId: 'fitbod:empty-cardio:1',
+        secondaryRecordId: 'google-health:empty-cardio:1',
+        action: 'prefer-fitbod',
+      }),
+    });
+    expect(overrideRes.status).toBe(200);
+
+    const overriddenFeed = (await (
+      await app.request('/api/workouts-activities?range=7D&includeDuplicates=true')
+    ).json()) as UnifiedFeedResponse;
+    expect(overriddenFeed.items.find((i) => i.id === 'fitbod:empty-cardio:1')?.isDuplicate).toBe(false);
+    expect(overriddenFeed.items.find((i) => i.id === 'google-health:empty-cardio:1')?.isDuplicate).toBe(true);
   });
 
   it('prioritizes explicit prefer-* override edge when combined with keep-both(A, B)', async () => {

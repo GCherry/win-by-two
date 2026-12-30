@@ -135,74 +135,84 @@ Created branch `feature/peloton-enrichment-sidecar` off `main`, updated `GLOSSAR
 
 ## Wave 1: Contracts, Migration, Server Implementation & UI <!-- serial -->
 
-**Triggered by:** Parent agent (Engineering) — pending
+**Triggered by:** Parent agent (Engineering) — Dec 30, 2026 01:05:23 PM PST
 
 ### Phase 1: Dependencies, `@wb2/core` Contracts, Migration `0005`, ESLint Isolation & Red Tests
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — pending
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 30, 2026 01:05:23 PM PST
 
-- [ ] Run `pnpm install --frozen-lockfile` without changing `pnpm-lock.yaml`
-- [ ] Add Expo-portable Peloton DTOs, formatters, chart/HR-zone domain shapers, API client methods, and TanStack Query keys/hooks in `packages/core/src/` (keeping `DataSourceId` strictly `'fitbod' | 'google-health'`)
-- [ ] Add `pelotonWorkouts` table (indexed `started_at`, unique `external_id`) to `apps/server/src/db/schema.ts` and generate forward-only Drizzle migration `0005_*.sql` without altering `0000`–`0004`
-- [ ] Update `eslint.config.mjs` and `tooling-boundaries.test.ts` to isolate `fitbod/`, `google/`, and `peloton/`
-- [ ] Add `POST /auth/peloton/connect`, `POST /auth/peloton/disconnect`, and `POST /api/sync/peloton` to `EXPECTED_MUTATING_ROUTES` in `security-contracts.test.ts` and write failing-before tests (`peloton-oauth`, `peloton-parsers` + PBT, `peloton-sync`, `peloton-matching` + PBT)
+- [x] Run `pnpm install --frozen-lockfile` without changing `pnpm-lock.yaml`
+- [x] Add Expo-portable Peloton DTOs, formatters, chart/HR-zone domain shapers, API client methods, and TanStack Query keys/hooks in `packages/core/src/` (keeping `DataSourceId` strictly `'fitbod' | 'google-health'`)
+- [x] Add `pelotonWorkouts` table (indexed `started_at`, unique `external_id`) to `apps/server/src/db/schema.ts` and generate forward-only Drizzle migration `0005_*.sql` without altering `0000`–`0004`
+- [x] Update `eslint.config.mjs` and `tooling-boundaries.test.ts` to isolate `fitbod/`, `google/`, and `peloton/`
+- [x] Add `POST /auth/peloton/connect`, `POST /auth/peloton/disconnect`, and `POST /api/sync/peloton` to `EXPECTED_MUTATING_ROUTES` in `security-contracts.test.ts` and write failing-before tests (`peloton-oauth`, `peloton-parsers` + PBT, `peloton-sync`, `peloton-matching` + PBT)
 
 #### Verification Plan
 
-- `pnpm install --frozen-lockfile` exits `0`
-- `pnpm --filter @wb2/server exec drizzle-kit generate` creates `0005_*.sql` cleanly with `0000`–`0004` untouched
-- Targeted Vitest Red run confirms expected failures prior to implementation
+- `pnpm install --frozen-lockfile` — **PASS** (exit `0`, `+492` packages in `4s`, `pnpm-lock.yaml` untouched).
+- `pnpm --filter @wb2/server exec drizzle-kit generate` — **PASS** (exit `0`, generated `drizzle/0005_keen_morgan_stark.sql`, `peloton_workouts` 41 columns & 2 indexes; `0000`–`0004` diff empty).
+- Red run: `pnpm --filter @wb2/server exec vitest run src/__tests__/security-contracts.test.ts src/__tests__/peloton-oauth.test.ts src/__tests__/peloton-parsers.test.ts src/__tests__/peloton-sync.test.ts src/__tests__/peloton-matching.test.ts` — **expected fail** (`5 failed (5)`: 4 missing `../peloton/*` module errors + missing `POST /auth/peloton/connect` route in `security-contracts.test.ts`).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Installed frozen workspace deps, added Expo-portable Peloton contracts across `@wb2/core`, generated forward-only migration `0005_keen_morgan_stark.sql`, added three-way integration ESLint isolation (`fitbod/`, `google/`, `peloton/`), updated `security-contracts.test.ts`, and confirmed TDD Red failures across all 5 targeted suites. Moving to Phase 2.
 
 ### Phase 2: Server Auth0 Lifecycle, Parsers, Sync, Dedup Tie-Break, Option A2 Matching, Queries, CLI & Exports
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — pending
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 30, 2026 01:08:00 PM PST
 
-- [ ] Lift `mapWithConcurrency` and `parseRetryAfterMs` into `apps/server/src/shared/`; widen `recordSyncState` to `SyncStateSource`; add optional `bodyEncoding?: 'form' | 'json'` in `oauth-common.ts` and `oauth-lifecycle.ts`
-- [ ] Implement `apps/server/src/peloton/{config,errors,oauth,parsers,client,sync,matching}.ts`
-- [ ] Update `compareDefaultPrimary` in `apps/server/src/dedup/core.ts` so empty Fitbod cardio (`totalVolumeKg === 0 && setsCount === 0`) yields to Google Health **Activities** while honoring explicit **Deduplication Overrides**
-- [ ] Wire Option A2 matching and standalone `peloton:<id>` projection into `fitness-reader/probes.ts`, `workouts/{feed,detail}.ts`, `dashboard/query.ts`, `query/{freshness,health,training,trends-rollup,formatters}.ts`, `llm/prompt.ts`, `export/{data-types,data-loader,workbook-builder}.ts`, and `backup/restore.ts`
-- [ ] Register `routes/peloton.ts`, expose `peloton` on `GET /api/health`, wire best-effort Peloton sync into `sync/orchestrator.ts` and extracted `sync/cli.ts` (`wb2 sync --peloton [--full]` / `--source peloton`), and add opt-in `peloton.live.test.ts`
+- [x] Lift `mapWithConcurrency` and `parseRetryAfterMs` into `apps/server/src/shared/`; widen `recordSyncState` to `SyncStateSource`; add optional `bodyEncoding?: 'form' | 'json'` in `oauth-common.ts` and `oauth-lifecycle.ts`
+- [x] Implement `apps/server/src/peloton/{config,errors,auth-helpers,oauth,parsers,client,sync,matching}.ts`
+- [x] Update `compareDefaultPrimary` in `apps/server/src/dedup/core.ts` so empty Fitbod cardio (`totalVolumeKg === 0 && setsCount === 0`) yields to Google Health **Activities** while honoring explicit **Deduplication Overrides**
+- [x] Wire Option A2 matching and standalone `peloton:<id>` projection into `fitness-reader/probes.ts`, `workouts/{feed,detail}.ts`, `dashboard/query.ts`, `query/{freshness,health,training,trends-rollup,formatters}.ts`, `llm/prompt.ts`, `export/{data-types,peloton-columns,data-loader,workbook-builder}.ts`, and `backup/restore.ts`
+- [x] Register `routes/peloton.ts`, expose `peloton` on `GET /api/health`, wire best-effort Peloton sync into `sync/orchestrator.ts` and extracted `sync/cli.ts` (`wb2 sync --peloton [--full]` / `--source peloton`), and add opt-in `peloton.live.test.ts`
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/server exec vitest run` passes all server unit, PBT, integration, security-contract, and backup-scrubbing tests
-- Verify `peloton` tokens are scrubbed by `backup/engine.ts` and `peloton_workouts` survive backup & `wb2 restore`
+- `pnpm --dir /home/antigravity/GCherry/win-by-two verify` — **PASS** (exit `0`): `@wb2/core` `4/4` files (`41/41` tests), `@wb2/server` `43/43` non-live files (`276/276` tests, `3` live skipped including `peloton.live.test.ts`).
+- `apps/server/src/__tests__/peloton-integration.test.ts` (`3/3` passed) verifies Option A2 enrichment, standalone `peloton:<id>` detail + 404, dashboard attendance, `status`/`activity-balance`/`recent-training`/`rollup` queries, Excel export Peloton columns + formula neutralization, bare `wb2 sync` exit `0` on Peloton `429`/`1015` vs explicit `--peloton` exit `1`, and backup scrubbing of `peloton` tokens while preserving `peloton_workouts` across restore.
+- `apps/server/src/__tests__/query-registry.test.ts` (`5/5` passed) and `apps/server/src/__tests__/fitness-reader.test.ts` (`8/8` passed) verify zero `count(*)` scans in freshness/snapshot paths and zero extra `sync_state`, `oauth_tokens`, or `LIMIT 1` probes when reusing `QueryExecutionContext`.
+- `apps/server/src/__tests__/dedup.pbt.test.ts` (`4/4` passed) and `dedup.test.ts` (`20/20` passed) verify strict 3-tier transitivity for zero-volume cardio tie-breaking and `prefer-fitbod` overrides.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Implemented shared concurrency/`Retry-After`/sync-state/JSON OAuth lifecycle helpers, the isolated `apps/server/src/peloton/` module (including `auth-helpers.ts` split for `max-lines` compliance and 3-arg `parsePelotonWorkoutRecord` merging detail over base timestamps), strict 3-tier `compareDefaultPrimary` tie-breaking, zero-extra-probe `QueryExecutionContext` reuse (`syncAndTokens` + `hasPelotonData` + `pelotonFreshness.hasData` gating across `freshness.ts`, `training.ts`, `trends-rollup.ts`, and `health.ts`), `peloton-columns.ts` Excel/Sheets export helper, routes, orchestrator/CLI sync wiring, and backup/restore preservation. Moving to Phase 3.
 
 ### Phase 3: Web UI, Integration Docs, UI/E2E Tests & Stage 4 Full Verification
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — pending
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 30, 2026 01:20:00 PM PST
 
-- [ ] Build `PelotonConnectionCard.tsx` (dual-mode Email/Password + Paste Token tabs, immediate password clear, MFA switch helper, Sync Now / Full Backfill / Reconnect / Disconnect), wire into `DataSourcesPanel.tsx`, and update `AppShell.tsx` stale/busy checks
-- [ ] Update `ActivityFeedList.tsx` (conditional `Peloton` filter chip), `FeedRow.tsx` (`Activity · Peloton`, `+ Peloton`, `Output PR`, `kJ`), `ActivityDrillDown.tsx`, and `WorkoutDrillDown.tsx` with `PelotonSessionSection.tsx` and Recharts v3 `PelotonPerformanceChart.tsx`
-- [ ] Author `docs/integrations/peloton-api.md` covering verified Auth0/REST quirks and SI mappings
-- [ ] Add Vitest + RTL tests (`PelotonConnectionCard.test.tsx`, `PelotonFeedAndDrillDown.test.tsx`) and Playwright E2E coverage
-- [ ] Run `pnpm verify`, `pnpm test:e2e`, `node scripts/agent-guard.mjs --check-probes`, and `guard.py --check-probes`, complete self-review, sync Issue `#121` checkboxes, fill Recap/Deployment, and commit
+- [x] Build `PelotonConnectionCard.tsx` (dual-mode Email/Password + Paste Token tabs, immediate password clear, MFA switch helper, Sync Now / Full Backfill / Reconnect / Disconnect), wire into `DataSourcesPanel.tsx`, and update `AppShell.tsx` stale/busy checks
+- [x] Update `ActivityFeedList.tsx` (conditional `Peloton` filter chip), `FeedRow.tsx` (`Activity · Peloton`, `+ Peloton`, `Output PR`, `kJ`), `ActivityDrillDown.tsx`, and `WorkoutDrillDown.tsx` with `PelotonSessionSection.tsx` and Recharts v3 `PelotonPerformanceChart.tsx`
+- [x] Author `docs/integrations/peloton-api.md` covering verified Auth0/REST quirks and SI mappings
+- [x] Add Vitest + RTL tests (`PelotonConnectionCard.test.tsx`, `PelotonFeedAndDrillDown.test.tsx`) and Playwright E2E coverage (`apps/web/e2e/peloton.spec.ts`)
+- [x] Run `pnpm verify`, `pnpm test:e2e`, `node scripts/agent-guard.mjs --check-probes`, and `guard.py --check-probes`, complete self-review, sync Issue `#121` checkboxes, fill Recap/Deployment, and commit
 
 #### Verification Plan
 
-- `pnpm verify` exits `0` (0 ESLint errors, 0 `max-lines` warnings, typecheck, build, test, validate-repo)
-- `pnpm test:e2e` exits `0`
-- Both probe scans exit `0`
+- `pnpm --dir /home/antigravity/GCherry/win-by-two verify` — **PASS** (exit `0`): `eslint .` (0 errors/warnings), `pnpm -r typecheck` (`@wb2/core`, `@wb2/server`, `@wb2/web`), `pnpm build` (Vite production build `4.22s`), `@wb2/core` `4/4` files (`41/41` tests), `@wb2/web` `9/9` files (`53/53` tests), `@wb2/server` `43/43` non-live files (`276/276` tests, `3` live skipped), and `node scripts/validate-repo.mjs` (`9/9` checks, `59` Markdown files, `0` broken links, `22` `_Avoid_` terms).
+- `pnpm --dir /home/antigravity/GCherry/win-by-two test:e2e` — **PASS** (exit `0`, `9 passed (14.2s)` across `app-shell.spec.ts` and `peloton.spec.ts`).
+- `node scripts/agent-guard.mjs --check-probes` — **PASS** (exit `0`, zero debug probes).
+- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --check-probes --root /home/antigravity/GCherry/win-by-two` — **PASS** (exit `0`, zero `[DEBUG-...]` probes).
+- `git diff --stat pnpm-lock.yaml apps/server/drizzle/0000* apps/server/drizzle/0001* apps/server/drizzle/0002* apps/server/drizzle/0003* apps/server/drizzle/0004* docs/agents/project-profile.md` — **PASS** (exit `0`, empty diff).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Built the dual-mode `PelotonConnectionCard` (with synchronous password clearing and MFA tab switching), integrated Peloton status into `AppShell` stale/busy states, added conditional `Peloton` feed filtering, enriched/standalone `FeedRow` labels, `PelotonSessionSection`, and Recharts v3 `PelotonPerformanceChart` (using `var(--wb2-*)` semantic tokens and an accessible visually-hidden sample table), authored `docs/integrations/peloton-api.md` (and restored the relative link in `ADR-0007`), and added RTL + Playwright E2E tests. Updated `packages/core/src/__tests__/hooks.test.ts` to assert all 9 synced query roots (adding `wb2Keys.pelotonStatus()`) and fixed `PelotonFeedAndDrillDown.test.tsx` to wrap `<AppProviders>` and match `formatWorkKj` integer rounding (`325 kJ`). All verification gates exited `0`.
 
 ## Final Recap
 
-_(write when all phases complete)_
+- Delivered the isolated opt-in Peloton **Enrichment Sidecar** (`Option A2`) across `@wb2/core`, `@wb2/server`, `@wb2/web`, SQLite migration `0005_keen_morgan_stark.sql`, CLI (`wb2 sync --peloton [--full]` / `--source peloton`), Ask WB2 query/prompt enrichment, and Excel/Google Sheets `Activities` columns without altering `DataSourceId` (`'fitbod' | 'google-health'`), shipped migrations `0000`–`0004`, `pnpm-lock.yaml`, `gh-pages`, or `oauth-client.json`.
+- Key hardening landed alongside implementation: strict 3-tier transitivity in `compareDefaultPrimary` for zero-volume cardio tie-breaking, Auth0 password discard on server and synchronous clear in React, JSON `OAuthProviderAdapter` + `withTokenRefreshLock` reuse, positive unit allowlists + Tread fastest-pace normalization, `createDbSingleFlight` + monotonic `Retry-After` worker draining on `429`/`1015`, 3-way ESLint isolation across `fitbod/`/`google/`/`peloton/`, `QueryExecutionContext` reuse eliminating redundant `sync_state`/`oauth_tokens`/`LIMIT 1` probes, and backup token scrubbing with `peloton_workouts` preservation.
+- Verification matrix: `pnpm verify` (`exit 0`, `56` passed test files / `370` passed tests / `3` live skipped, `validate-repo.mjs` `9/9` checks), `pnpm test:e2e` (`exit 0`, `9/9` Playwright specs), and both probe guards (`exit 0`).
+- Pre-existing follow-up flagged for `Retro`: `chill-hq/bin/guard.py --role planner` exited `1` due to legacy headings in `docs/agents/project-profile.md` (left untouched per scope).
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Local-first runtime & migration:** `apps/server` runs Drizzle migrations automatically on startup; `0005_keen_morgan_stark.sql` is purely additive (`CREATE TABLE peloton_workouts` + 2 indexes on `started_at` and unique `external_id`). Existing caches migrate forward with zero backfill required and zero impact while Peloton remains disconnected.
+- **Configuration & secrets:** Zero new required environment variables or secrets. Users opt in locally via Settings (`PelotonConnectionCard` Auth0 password grant discarded immediately or manual token paste). Tokens live solely in local `oauth_tokens` (`source = 'peloton'`) and are scrubbed by `backup/engine.ts` while `peloton_workouts` snapshots remain restorable.
+- **Rollback (two-way door):** Revert the PR commit(s) cleanly. Because `DataSourceId` and shipped migrations `0000`–`0004` are unchanged, reverting stops all Peloton routes/UI/sync calls without breaking Fitbod or Google Health; the additive `peloton_workouts` table can be left dormant or dropped manually from a local backup copy if desired.
+- **Post-merge smoke (optional, live account):** Run `WB2_LIVE_PELOTON=1 pnpm test:live` or connect in Settings → Data Sources to verify live Auth0 exchange, `backfill`, and Option A2 matching against Health Connect sessions.

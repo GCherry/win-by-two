@@ -1,6 +1,7 @@
 import type {
   BiometricBaselineRange,
   MuscleLoadItem,
+  PelotonConnectionStatus,
   SyncSourceStatus,
 } from '@wb2/core/types';
 import type { ValidatedExportRequest } from './validation.js';
@@ -37,6 +38,17 @@ export interface ExportActivityRow {
   distanceM: number | null;
   caloriesKcal: number | null;
   source: string;
+  pelotonClassTitle?: string | null;
+  pelotonInstructor?: string | null;
+  pelotonDiscipline?: string | null;
+  pelotonTotalOutputKj?: number | null;
+  pelotonIsTotalWorkPr?: boolean | null;
+  pelotonAvgOutputWatts?: number | null;
+  pelotonAvgCadenceRpm?: number | null;
+  pelotonAvgResistancePct?: number | null;
+  pelotonStriveScore?: number | null;
+  pelotonFtpWatts?: number | null;
+  pelotonLeaderboardRank?: number | null;
 }
 
 export interface ExportPrRow {
@@ -85,6 +97,8 @@ export interface LoadedExportData {
   windowEndDate: string;
   windowDays: number;
   sources: SyncSourceStatus[];
+  pelotonStatus?: PelotonConnectionStatus;
+  pelotonRowsInRange?: number;
   fitbodRowsInRange: number;
   googleHealthRowsInRange: number;
   workouts: ExportWorkoutRow[];

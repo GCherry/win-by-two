@@ -1,4 +1,7 @@
 import type { DataSourceId, TimeRange } from './core.js';
+import type { PelotonEnrichmentSummary, PelotonSessionDetail } from './peloton.js';
+
+export type ActivityRecordSource = DataSourceId | 'peloton';
 
 export type DedupRecordKind = 'workout' | 'activity';
 
@@ -28,7 +31,7 @@ export interface UpsertDedupOverrideInput {
 export interface UnifiedActivityRecord {
   id: string;
   kind: DedupRecordKind;
-  source: DataSourceId;
+  source: ActivityRecordSource;
   name: string;
   startedAt: string;
   endedAt: string;
@@ -60,7 +63,7 @@ export interface DedupGroupsResponse {
   };
 }
 
-export type FeedSourceFilter = 'all' | DataSourceId;
+export type FeedSourceFilter = 'all' | DataSourceId | 'peloton';
 
 export interface KeptBothLink {
   override: DedupOverride;
@@ -75,11 +78,13 @@ export interface UnifiedFeedItem extends UnifiedActivityRecord {
   activeOverride: DedupOverride | null;
   keptBothLinks?: KeptBothLink[];
   prCount?: number;
+  peloton?: PelotonEnrichmentSummary | null;
 }
 
 export interface UnifiedFeedResponse {
   includeDuplicates: boolean;
   items: UnifiedFeedItem[];
+  hasPelotonData?: boolean;
   counts: {
     totalRaw: number;
     totalDeduplicated: number;
@@ -135,6 +140,7 @@ export interface WorkoutDetailResponse {
   setsCount: number;
   exercises: WorkoutExerciseGroup[];
   prs: PersonalRecordItem[];
+  peloton?: PelotonSessionDetail | null;
 }
 
 export interface ActivitySessionMetrics {
@@ -149,6 +155,7 @@ export interface ActivitySessionMetrics {
 export interface ActivityDetailResponse {
   activity: UnifiedFeedItem;
   metrics: ActivitySessionMetrics;
+  peloton?: PelotonSessionDetail | null;
 }
 
 export interface BiometricDayRow {

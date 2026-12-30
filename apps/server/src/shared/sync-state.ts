@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import type { DataSourceId } from '@wb2/core/types';
+import type { SyncStateSource } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import { syncState } from '../db/schema.js';
 
@@ -15,7 +15,7 @@ export interface SyncStatePatch {
 
 export function recordSyncState(
   db: Wb2Database,
-  source: DataSourceId,
+  source: SyncStateSource,
   patch: SyncStatePatch,
 ): void {
   const existing = db

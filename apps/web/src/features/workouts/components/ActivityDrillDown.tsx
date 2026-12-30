@@ -11,6 +11,7 @@ import {
 import { activityDetailQueryOptions } from '@wb2/core/hooks';
 import type { UnitSystem } from '@wb2/core/types';
 import { wb2Client } from '../../../app/providers.js';
+import { PelotonSessionSection } from './PelotonSessionSection.js';
 
 export interface ActivityDrillDownProps {
   activityId: string;
@@ -57,7 +58,7 @@ export function ActivityDrillDown({ activityId, units }: ActivityDrillDownProps)
     return null;
   }
 
-  const { activity, metrics } = detail;
+  const { activity, metrics, peloton } = detail;
   const pace =
     activity.distanceM !== null && activity.durationSec > 0
       ? formatPace(activity.durationSec, activity.distanceM, units)
@@ -134,7 +135,9 @@ export function ActivityDrillDown({ activityId, units }: ActivityDrillDownProps)
         </dl>
       )}
 
-      {!hasExtraMetrics && (
+      {peloton && <PelotonSessionSection peloton={peloton} units={units} />}
+
+      {!hasExtraMetrics && !peloton && (
         <p className="text-xs text-muted">
           No extra session metrics were recorded for this Activity.
         </p>

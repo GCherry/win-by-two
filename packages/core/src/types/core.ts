@@ -1,4 +1,5 @@
 import type { QueryName } from './query-llm.js';
+import type { PelotonConnectionStatus, PelotonParallelSyncOutcome } from './peloton.js';
 
 export type UnitSystem = 'imperial' | 'metric';
 
@@ -18,8 +19,10 @@ export type NavDestination =
 export type DataSourceId = 'fitbod' | 'google-health';
 
 // Token/lock storage key for OAuth credentials; intentionally separate from DataSourceId
-// so export-only integrations (e.g. Google Drive/Sheets) never leak into Sync Source status/sync.
-export type OAuthTokenSource = DataSourceId | 'google-drive';
+// so export-only and sidecar integrations (e.g. Google Drive/Sheets, Peloton) never widen Sync Source unions.
+export type OAuthTokenSource = DataSourceId | 'google-drive' | 'peloton';
+
+export type SyncStateSource = DataSourceId | 'peloton';
 
 export type SyncConnectionState =
   | 'connected'
@@ -84,6 +87,7 @@ export interface ParallelSyncResponse {
   triggeredAt: string;
   onlyStale: boolean;
   results: Record<DataSourceId, ParallelSyncSourceOutcome>;
+  peloton?: PelotonParallelSyncOutcome;
 }
 
 export interface StrengthScoreSnapshot {
@@ -99,6 +103,7 @@ export interface HealthResponse {
   version: string;
   timestamp: string;
   sources: SyncSourceStatus[];
+  peloton?: PelotonConnectionStatus;
 }
 
 export interface WorkoutSet {

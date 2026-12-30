@@ -25,4 +25,4 @@ Instead, Peloton ships as an isolated **Enrichment Sidecar** (`Option A2` from r
 - All unofficial REST parsing and positive-allowlist SI conversions live inside `apps/server/src/peloton/parsers.ts`, so upstream schema drift degrades safely inside one module.
 - Standalone Peloton **Activities** use `peloton:<workoutId>` IDs routed via query parameters (`/api/activities/detail?id=...`) per `CODING_STANDARDS.md`.
 
-See `docs/integrations/peloton-api.md` (added in Phase 3), [0003-lossless-dedup-and-override-precedence.md](0003-lossless-dedup-and-override-precedence.md), and [0005-local-bff-oauth-security-and-cache-first-cli.md](0005-local-bff-oauth-security-and-cache-first-cli.md).
+See [peloton-api.md](../integrations/peloton-api.md), [0003-lossless-dedup-and-override-precedence.md](0003-lossless-dedup-and-override-precedence.md), and [0005-local-bff-oauth-security-and-cache-first-cli.md](0005-local-bff-oauth-security-and-cache-first-cli.md).
