@@ -16,7 +16,7 @@ file per the real-work skill (Section 3).
 
 **Branch:** `feature/sqlite-backup-and-restore` off `main` (`9da96cd`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md), [`DESIGN.md`](../DESIGN.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md), [`docs/adr/0006-scrubbed-sqlite-backup-snapshots-and-offline-restore.md`](../docs/adr/0006-scrubbed-sqlite-backup-snapshots-and-offline-restore.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md), [`DESIGN.md`](../../DESIGN.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md), [`docs/adr/0006-scrubbed-sqlite-backup-snapshots-and-offline-restore.md`](../../docs/adr/0006-scrubbed-sqlite-backup-snapshots-and-offline-restore.md).
 
 **Related skills:** `tdd`, `wb2-react`, `code-review`, `real-work`.
 
@@ -242,6 +242,7 @@ Implemented `DatabaseBackupsPanel` + `BackupSnapshotsList` (with `noValidate` on
 
 - **Delivered for `#46`:** Crash-consistent, secret-scrubbed SQLite **Backup Snapshots** via `better-sqlite3` `.backup()` with `PRAGMA foreign_keys = ON`, `PRAGMA secure_delete = ON`, `journal_mode = DELETE`, and `VACUUM`, automatic 24-hour debounced post-sync scheduling (enabled by default, non-blocking on error, wired across `/api/sync`, `/api/sync/fitbod`, `/api/sync/google-health`, OAuth callback `scheduleAutoSync`, and `wb2 sync`), dedicated singleton `backup_settings` table (Drizzle migration `0004_whole_red_ghost.sql`), `WB2_BACKUP_DIR` env override, strict directory safety guardrails (preserving pre-existing directory permissions), rolling retention pruning (`1`–`365`, default `14`, `wb2-backup-*.sqlite` only), Settings UI card with inline two-step `[Delete]` and one-click `[Copy Restore Command]`, and verified offline `wb2 restore` CLI with `apps/server/src/backup/pid-guard.ts` live-PID guard (failing closed on malformed PID files), `BEGIN EXCLUSIVE` check, dry-run preview default (`--yes` to apply), local-only `0o600` corrupt-DB `.bak` recovery, unpruned `wb2-pre-restore-*.sqlite` safety copy, `-wal`/`-shm` cleanup, `0o600` POSIX permissions, and forward `createDb` migrations.
 - **Verification:** `pnpm exec eslint . --max-warnings 0` exit `0` (`0` warnings), `pnpm verify` exit `0` (`@wb2/core` 41/41, `@wb2/web` 48/48, `@wb2/server` 256 passed / 2 live skipped, `validate:repo` 9/9), `pnpm test:e2e` exit `0` (`8 passed (12.4s)`), `guard.py --check-probes` exit `0`.
+- **Review & Acceptance:** Reviewer Round 2: Standards `PASS` + Spec `PASS` (`0` blocking at `0dd5c2c`); Planner Acceptance Check `T4`: `ALL MET` (20/20 checkboxes, 17/17 Verification Plan items).
 - **Skipped / Deferred:** Opt-in live integration tests (`fitbod.live.test.ts`, `google.live.test.ts`) were skipped per `docs/agents/project-profile.md`.
 
 ## Deployment Plan
