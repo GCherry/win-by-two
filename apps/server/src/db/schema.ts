@@ -200,3 +200,17 @@ export const llmSettings = sqliteTable('llm_settings', {
   openaiCompatibleApiKey: text('openai_compatible_api_key'),
   updatedAt: text('updated_at').notNull(),
 });
+
+export const backupSettings = sqliteTable('backup_settings', {
+  id: integer('id').primaryKey(),
+  autoBackupEnabled: integer('auto_backup_enabled', { mode: 'boolean' }).notNull().default(true),
+  backupDir: text('backup_dir'),
+  retentionCount: integer('retention_count').notNull().default(14),
+  lastBackupAt: text('last_backup_at'),
+  lastBackupFilename: text('last_backup_filename'),
+  lastBackupSizeBytes: integer('last_backup_size_bytes'),
+  lastBackupTrigger: text('last_backup_trigger'),
+  lastErrorAt: text('last_error_at'),
+  lastErrorMessage: text('last_error_message'),
+  updatedAt: text('updated_at').notNull(),
+});

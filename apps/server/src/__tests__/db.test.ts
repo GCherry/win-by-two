@@ -54,6 +54,7 @@ describe('SQLite DB initialization & migrations', () => {
       expect(tables.map((t) => t.name)).toEqual([
         'activities',
         'app_settings',
+        'backup_settings',
         'body_measurements',
         'conversation_messages',
         'conversations',

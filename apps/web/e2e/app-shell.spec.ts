@@ -692,4 +692,36 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     await page.getByTestId('provenance-disclosure').first().locator('summary').click();
     await expect(page.getByTestId('provenance-disclosure').first()).toContainText('exercise-progress');
   });
+
+  test('manages Database Backups in Settings: creates snapshot, copies restore command, and deletes via inline confirmation', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings' }).click();
+
+    const panel = page.getByTestId('database-backups-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'Database Backups' })).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Backup Now' }).click();
+    const row = panel.getByTestId('backup-snapshot-row').first();
+    await expect(row).toBeVisible();
+    const filename = (await row.locator('span.font-mono').innerText()).trim();
+    expect(filename).toMatch(/^wb2-backup-.*\.sqlite$/);
+
+    await row.getByRole('button', { name: `Copy restore command for ${filename}` }).click();
+    await expect(panel.getByRole('status')).toContainText(filename);
+
+    await row.getByRole('button', { name: `Delete snapshot ${filename}` }).click();
+    await row.getByRole('button', { name: `Cancel delete ${filename}` }).click();
+    await expect(
+      panel.getByTestId('backup-snapshot-row').getByText(filename, { exact: true }),
+    ).toBeVisible();
+
+    await row.getByRole('button', { name: `Delete snapshot ${filename}` }).click();
+    await row.getByRole('button', { name: `Confirm delete ${filename}` }).click();
+    await expect(
+      panel.getByTestId('backup-snapshot-row').getByText(filename, { exact: true }),
+    ).toBeHidden();
+  });
 });

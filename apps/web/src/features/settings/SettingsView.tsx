@@ -10,6 +10,7 @@ import { Moon, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { useShellPreferences } from '../../app/providers.js';
 import { GoogleDriveConnectionCard } from '../export/GoogleDriveConnectionCard.js';
+import { DatabaseBackupsPanel } from './DatabaseBackupsPanel.js';
 import { DataSourcesPanel } from './DataSourcesPanel.js';
 import { LlmProviderPanel } from './LlmProviderPanel.js';
 import {
@@ -82,6 +83,8 @@ export function SettingsView() {
       <GoogleDriveConnectionCard />
 
       <LlmProviderPanel />
+
+      <DatabaseBackupsPanel />
 
       <section
         aria-labelledby="preferences-heading"

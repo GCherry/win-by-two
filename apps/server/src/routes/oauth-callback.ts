@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import type { DataSourceId } from '@wb2/core/types';
+import { maybeRunPostSyncAutoBackup } from '../backup/engine.js';
 import { GOOGLE_DRIVE_SCOPES, type GoogleOAuthConfig } from '../google/config.js';
 import { exchangeGoogleAuthCode, type GoogleOAuthTokenSource } from '../google/oauth.js';
 import { syncGoogleHealth } from '../google/sync.js';
@@ -34,7 +35,11 @@ const GOOGLE_CALLBACK_TARGETS: Record<GoogleOAuthTokenSource, GoogleCallbackTarg
         fetchFn: ctx.fetchFn,
         now: ctx.getNow,
         sleep: ctx.sleep,
-      }).catch(() => undefined),
+      })
+        .then(() =>
+          maybeRunPostSyncAutoBackup(ctx.dbHandle, { env: ctx.env, now: ctx.getNow }),
+        )
+        .catch(() => undefined),
   },
   'google-drive': {
     syncStateSource: null,
@@ -165,7 +170,11 @@ export async function handleFitbodOAuthCallback(
           now: getNow,
           sleep: ctx.sleep,
           mcpClientFactory: ctx.fitbodMcpClientFactory,
-        }).catch(() => undefined),
+        })
+          .then(() =>
+            maybeRunPostSyncAutoBackup(dbHandle, { env: ctx.env, now: getNow }),
+          )
+          .catch(() => undefined),
     }),
   });
 
