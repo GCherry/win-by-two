@@ -165,7 +165,7 @@ function buildSummarySheet(workbook: ExcelJS.Workbook, data: LoadedExportData): 
   sheet.addRow([`Total Volume (${labels.weight})`, roundOrNull(kgToDisplayVolume(totalVolKg, units), 0), '']);
   sheet.addRow(['Total Workout Sets', data.workoutSets.length, '']);
   sheet.addRow(['Latest Strength Score', roundOrNull(data.latestStrengthScore, 1), 'Fitbod snapshot up to range end']);
-  sheet.addRow(['Activities (Deduplicated)', data.activities.length, 'Non-Fitbod Google Health Activities']);
+  sheet.addRow(['Activities (Deduplicated)', data.activities.length, 'Non-Fitbod Google Health and standalone Peloton Activities']);
   sheet.addRow(['Activity Duration (min)', roundOrNull(totalActivitySec / 60, 1), '']);
   sheet.addRow([`Activity Distance (${labels.distance})`, roundOrNull(metersToDisplayDistance(totalActivityDistM, units), 2), '']);
   sheet.addRow(['Personal Records (PRs)', data.personalRecords.length, 'Achieved in range']);

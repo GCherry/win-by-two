@@ -30,7 +30,7 @@ Two connection modes are exposed on `POST /auth/peloton/connect`:
 
 - `429` or Cloudflare plain-text `error code: 1015` → `rate_limited` (retryable with monotonic shared `Retry-After` backoff across concurrent workers).
 - `mfa_required` → `mfa_required` (HTTP `403`, prompts switch to Paste Token).
-- Invalid password / `invalid_grant` / `access_denied` during login → `invalid_credentials` (HTTP `401`).
+- Invalid password / `invalid_grant` / `access_denied` during login → `invalid_credentials` (HTTP `401` or `403`).
 - `unauthorized_client` / `invalid_client` → `upstream_error` (guides user to Paste Token).
 - `401` / revoked token during refresh or API calls → `needs-reconnect`.
 - `5xx` → `upstream_error` (retryable).
@@ -66,11 +66,11 @@ Unknown units return `null` rather than guessing.
 
 | Category | Allowed Units | Canonical SI Output |
 |---|---|---|
-| Distance | `mi`, `km`, `m`, `ft` | Meters (`m`) |
-| Elevation | `ft`, `m`, `km`, `mi` | Meters (`m`) |
+| Distance | `mi`, `km`, `m` | Meters (`m`) |
+| Elevation | `ft`, `m` | Meters (`m`) |
 | Speed | `mph`, `kph`, `km/h`, `m/s` | Meters per second (`m/s`) |
 | Pace / Split | `min/mi`, `min/km`, `min/500m`, `s/500m` | Meters per second (`m/s`) |
-| Power / Energy | `w`/`watts`, `kj`, `kcal`/`cal` | Watts (`W`), kilojoules (`kJ`), kilocalories (`kcal`) |
+| Power / Energy | `w`/`watts`, `kj`/`j`, `kcal`/`cal` | Watts (`W`), kilojoules (`kJ`), kilocalories (`kcal`) |
 | Rate / Ratio | `rpm`, `spm`, `%`, `bpm` | Numeric value as-is |
 
 ## Option A2 Matching Semantics
@@ -79,5 +79,5 @@ Unknown units return `null` rather than guessing.
 - Reuses `isCrossSourceOverlap` (`±15 min` start, `±20%` duration) against non-duplicate **Deduplication Group** slots (checking every member of a group so either Fitbod or Health Connect timestamps match).
 - Candidate `(slot, peloton)` edges sort strictly by `(startDiffMs asc, durationDiffSec asc, compareUtf16(memberId) asc, compareUtf16(pelotonId) asc)` and match greedily 1-to-1 for permutation invariance.
 - Matched **Activities** (and zero-volume, zero-set **Workouts**) adopt Peloton's display title (`classTitle · instructorName`) and backfill `null` distance, calories, heart rate, elevation, and exercise type.
-- Matched non-zero strength **Workouts** preserve their primary title and show Peloton's class title as a secondary line and drill-down section.
+- Matched **Workouts** with sets or volume preserve their primary Fitbod title, show Peloton's class title as a secondary line and drill-down section, and backfill `null` `distanceM` and `caloriesKcal`.
 - Unmatched `COMPLETE` Peloton rows surface as standalone **Activities** with `source: 'peloton'` and ID `peloton:<workoutId>`, routed through `GET /api/activities/detail?id=peloton:<workoutId>`.

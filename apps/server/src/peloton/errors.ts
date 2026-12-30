@@ -114,22 +114,6 @@ export function classifyPelotonHttpError(
     });
   }
 
-  if (
-    auth0Error === 'invalid_grant' ||
-    auth0Error === 'access_denied' ||
-    status === 401 ||
-    (phase === 'refresh' && status === 403)
-  ) {
-    return new PelotonSyncError({
-      code: status === 401 ? 'token_expired' : 'auth_revoked',
-      userMessage: 'Peloton session expired or was revoked — reconnect in Settings.',
-      message: `Peloton auth failed (HTTP ${status})`,
-      status,
-      retryable: false,
-      requiresReconnect: true,
-    });
-  }
-
   if (auth0Error === 'unauthorized_client' || auth0Error === 'invalid_client') {
     return new PelotonSyncError({
       code: 'upstream_error',
@@ -139,6 +123,21 @@ export function classifyPelotonHttpError(
       status,
       retryable: false,
       requiresReconnect: false,
+    });
+  }
+
+  if (
+    auth0Error === 'invalid_grant' ||
+    auth0Error === 'access_denied' ||
+    status === 401
+  ) {
+    return new PelotonSyncError({
+      code: status === 401 ? 'token_expired' : 'auth_revoked',
+      userMessage: 'Peloton session expired or was revoked — reconnect in Settings.',
+      message: `Peloton auth failed (HTTP ${status})`,
+      status,
+      retryable: false,
+      requiresReconnect: true,
     });
   }
 

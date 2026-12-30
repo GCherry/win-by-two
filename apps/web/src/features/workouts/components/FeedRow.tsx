@@ -79,8 +79,7 @@ export function FeedRow({
   const showSecondaryPelotonTitle =
     peloton !== null &&
     item.kind === 'workout' &&
-    item.totalVolumeKg !== null &&
-    item.totalVolumeKg > 0;
+    !(item.totalVolumeKg === 0 && item.setsCount === 0);
   const keptBothCount = item.keptBothLinks?.length ?? 0;
   const prCount = item.prCount ?? 0;
   const hasOverlapControls =

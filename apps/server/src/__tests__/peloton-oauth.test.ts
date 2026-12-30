@@ -308,4 +308,41 @@ describe('Peloton Auth0 dual-mode OAuth lifecycle & security contracts', () => {
     expect(getOAuthToken(handle.db, 'peloton')).toBeNull();
     expect(getPelotonConnectionStatus(handle.db, { nowMs: FIXED_NOW_MS }).cachedWorkoutsCount).toBe(1);
   });
+
+  it('classifies HTTP 403 unauthorized_client and plain 403 during refresh as upstream_error without forcing reconnect', async () => {
+    const handle = makeDb();
+    const config = loadPelotonConfig();
+
+    upsertOAuthToken(handle.db, {
+      source: 'peloton',
+      accessToken: 'expired-acc',
+      refreshToken: 'pel-ref-valid',
+      expiresAt: new Date(FIXED_NOW_MS - 60_000).toISOString(),
+    });
+
+    const unauthorizedClientFetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: 'unauthorized_client' }), { status: 403 }),
+    );
+    await expect(
+      getValidPelotonAccessToken(handle.db, config, {
+        fetchFn: unauthorizedClientFetch,
+        now: () => new Date(FIXED_NOW_ISO),
+      }),
+    ).rejects.toMatchObject({
+      code: 'upstream_error',
+      requiresReconnect: false,
+    });
+
+    const waf403Fetch = vi.fn(async () => new Response('Forbidden', { status: 403 }));
+    await expect(
+      getValidPelotonAccessToken(handle.db, config, {
+        fetchFn: waf403Fetch,
+        now: () => new Date(FIXED_NOW_ISO),
+      }),
+    ).rejects.toMatchObject({
+      code: 'upstream_error',
+      requiresReconnect: false,
+    });
+  });
 });

@@ -309,4 +309,66 @@ describe('Peloton Feed Chip, Badges & Drill-Downs', () => {
       expect(requestedUrls.some((u) => u.includes('source=peloton'))).toBe(true);
     });
   });
+
+  it('shows secondary Peloton class title on enriched bodyweight Workouts with 0 volume and >0 sets', async () => {
+    const feed: UnifiedFeedResponse = {
+      includeDuplicates: false,
+      hasPelotonData: true,
+      items: [
+        {
+          id: 'fitbod:bw-1',
+          kind: 'workout',
+          source: 'fitbod',
+          name: 'Core Bodyweight',
+          startedAt: '2026-12-19T12:00:00.000Z',
+          endedAt: '2026-12-19T12:20:00.000Z',
+          durationSec: 1200,
+          totalVolumeKg: 0,
+          muscleGroups: ['Abs'],
+          distanceM: null,
+          caloriesKcal: 120,
+          setsCount: 3,
+          dedupGroupId: null,
+          isDuplicate: false,
+          duplicateCount: 0,
+          linkedDuplicates: [],
+          matchReason: null,
+          activeOverride: null,
+          peloton: {
+            pelotonWorkoutId: 'peloton:pw-bw',
+            externalId: 'pw-bw',
+            discipline: 'strength',
+            displayTitle: '20 min Core · Emma Lovewell',
+            classTitle: '20 min Core',
+            instructorName: 'Emma Lovewell',
+            totalOutputKj: null,
+            isTotalWorkPr: false,
+            avgOutputWatts: null,
+            avgCadenceRpm: null,
+            avgResistancePct: null,
+            striveScore: 18,
+            ftpWatts: null,
+            leaderboardRank: null,
+            totalLeaderboardUsers: null,
+            standalone: false,
+          },
+        },
+      ],
+      counts: { totalRaw: 1, totalDeduplicated: 1, hiddenDuplicates: 0, workouts: 1, activities: 0 },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        if (input.startsWith('/api/settings')) {
+          return new Response(JSON.stringify(SAMPLE_SETTINGS), { status: 200 });
+        }
+        return new Response(JSON.stringify(feed), { status: 200 });
+      }),
+    );
+
+    renderFeed();
+    await screen.findByText('Core Bodyweight');
+    expect(screen.getByText('20 min Core · Emma Lovewell')).toBeTruthy();
+  });
 });
