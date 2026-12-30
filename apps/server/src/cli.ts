@@ -29,6 +29,8 @@ import {
   runNamedQuery,
   validateNamedQueryParams,
 } from './query/index.js';
+import { handleBackupCommand, handleRestoreCommand } from './backup/cli.js';
+import { maybeRunPostSyncAutoBackup } from './backup/engine.js';
 import { runParallelSync, type ParallelSyncOptions } from './sync/orchestrator.js';
 
 export interface CliResult {
@@ -39,6 +41,7 @@ export interface CliResult {
 
 export interface CliDependencies {
   dbHandle?: Wb2DbHandle;
+  env?: NodeJS.ProcessEnv;
   googleOAuthConfig?: GoogleOAuthConfig | null;
   fitbodOAuthConfig?: FitbodOAuthConfig;
   fetchFn?: ServerFetch;
@@ -64,8 +67,10 @@ function formatRootHelp(): string {
     '  wb2 query --list',
     '  wb2 query <name> [options]',
     '  wb2 sync [options]',
+    '  wb2 backup [--list] [options]',
+    '  wb2 restore <snapshot-path> [--yes] [options]',
     '',
-    'Run `wb2 query --help` or `wb2 sync --help` for command options.',
+    'Run `wb2 <command> --help` for command options.',
   ].join('\n');
 }
 
@@ -119,6 +124,7 @@ const VALUE_FLAGS = new Set([
   'format',
   'db',
   'source',
+  'backup-dir',
 ]);
 
 function parseArgs(args: readonly string[]): ParsedArgs {
@@ -401,6 +407,9 @@ async function handleSyncCommand(
       sleep: deps.sleep,
       fitbodMcpClientFactory: deps.fitbodMcpClientFactory,
     });
+    if (Object.values(result.results).some((r) => r.outcome === 'synced')) {
+      await maybeRunPostSyncAutoBackup(dbHandle, { env: deps.env, now: deps.now });
+    }
 
     const targetSources: DataSourceId[] = sources.length > 0 ? sources : [...VALID_SOURCES];
     const targetOutcomes = targetSources.map((src) => result.results[src]);
@@ -452,6 +461,14 @@ export async function runCli(
     }
     if (subcommand === 'sync') {
       return await handleSyncCommand(rest, deps);
+    }
+    if (subcommand === 'backup' || subcommand === 'restore') {
+      const parsed = parseArgs(rest);
+      const format = parsed.booleans.has('help') ? 'json' : resolveOutputFormat(parsed);
+      const cliOpts = { ...parsed, format, dbPath: getSingleFlag(parsed, 'db'), backupDir: getSingleFlag(parsed, 'backup-dir') };
+      return subcommand === 'backup'
+        ? await handleBackupCommand(cliOpts, deps)
+        : await handleRestoreCommand(cliOpts, deps);
     }
     return {
       exitCode: 1,

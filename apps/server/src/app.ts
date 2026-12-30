@@ -8,6 +8,7 @@ import { isJsonContentType } from './shared/http-errors.js';
 import { PendingOAuthStateStore } from './shared/oauth-common.js';
 import { registerAskAndLlmRoutes } from './routes/ask-llm.js';
 import { registerAuthAndSyncRoutes } from './routes/auth-sync.js';
+import { registerBackupRoutes } from './routes/backup.js';
 import type { AppRouteContext } from './routes/context.js';
 import { registerDataRoutes } from './routes/data.js';
 import { registerExportRoutes } from './routes/export.js';
@@ -131,6 +132,7 @@ export function createApp(options?: CreateAppOptions) {
   registerAuthAndSyncRoutes(app, ctx);
   registerAskAndLlmRoutes(app, ctx);
   registerExportRoutes(app, ctx);
+  registerBackupRoutes(app, ctx);
 
   return app;
 }

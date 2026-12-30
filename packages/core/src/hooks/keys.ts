@@ -41,6 +41,7 @@ export const wb2Keys = {
   ollamaModels: (baseUrl?: string) =>
     [...wb2Keys.ollamaModelsAll(), baseUrl?.trim() || 'default'] as const,
   googleDriveExportStatus: () => [...wb2Keys.all, 'google-drive-export-status'] as const,
+  backups: () => [...wb2Keys.all, 'backups'] as const,
 };
 
 export const WB2_SYNCED_DATA_QUERY_KEYS = [
@@ -51,6 +52,7 @@ export const WB2_SYNCED_DATA_QUERY_KEYS = [
   wb2Keys.activityDetails(),
   wb2Keys.personalRecordsAll(),
   wb2Keys.biometricsAll(),
+  wb2Keys.backups(),
 ] as const;
 
 export const WB2_DEDUP_QUERY_KEYS = [
@@ -113,4 +115,8 @@ export async function removeAllConversationDetails(queryClient: QueryClient): Pr
 
 export async function invalidateGoogleDriveExportStatus(queryClient: QueryClient): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: wb2Keys.googleDriveExportStatus() });
+}
+
+export async function invalidateBackups(queryClient: QueryClient): Promise<void> {
+  await queryClient.invalidateQueries({ queryKey: wb2Keys.backups() });
 }

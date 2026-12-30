@@ -45,6 +45,7 @@ import {
   type PersonalRecordsParams,
   type UnifiedFeedParams,
 } from './paths.js';
+import { createBackupClientMethods, type BackupClientMethods } from './backup-client.js';
 import { createExportClientMethods, type ExportClientMethods } from './export-client.js';
 import {
   createUtf8Decoder,
@@ -74,7 +75,7 @@ export type {
   UnifiedFeedParams,
 } from './paths.js';
 
-export interface Wb2Client extends ExportClientMethods {
+export interface Wb2Client extends ExportClientMethods, BackupClientMethods {
   getHealth(options?: { signal?: Wb2AbortSignal }): Promise<HealthResponse>;
   getDashboard(
     params?: DashboardQueryParams,
@@ -228,6 +229,7 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
 
   return {
     ...createExportClientMethods({ baseUrl, getFetch, requestJson }),
+    ...createBackupClientMethods({ requestJson }),
     getHealth(options) {
       return requestJson<HealthResponse>('/api/health', options);
     },

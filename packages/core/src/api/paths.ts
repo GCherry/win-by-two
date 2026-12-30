@@ -91,3 +91,11 @@ export const GOOGLE_DRIVE_EXPORT_STATUS_PATH = '/api/export/google-drive/status'
 export const GOOGLE_DRIVE_DISCONNECT_PATH = '/auth/google-drive/disconnect';
 export const EXPORT_XLSX_PATH = '/api/export/xlsx';
 export const EXPORT_GOOGLE_SHEETS_PATH = '/api/export/google-sheets';
+
+export const BACKUPS_PATH = '/api/backups';
+export const BACKUP_SETTINGS_PATH = '/api/backups/settings';
+export const BACKUP_RUN_PATH = '/api/backups/run';
+
+export function buildBackupSnapshotPath(filename: string): string {
+  return `/api/backups/snapshots/${encodeURIComponent(filename)}`;
+}

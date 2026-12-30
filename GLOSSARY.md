@@ -39,3 +39,9 @@ _Avoid_: merge rule, hard delete
 **CIMD**:
 Client ID Metadata Document, an OAuth 2.1 public-client pattern in which the client identifier is a publicly hosted HTTPS URL pointing to a static JSON metadata document rather than a pre-registered or dynamically registered client ID.
 _Avoid_: DCR client, static client secret
+
+### Persistence and durability
+
+**Backup Snapshot**:
+A point-in-time, secret-scrubbed copy of the local SQLite database stored as a standalone file for disaster recovery and safe storage in cloud-synced folders, distinct from a human-readable spreadsheet workbook.
+_Avoid_: DB export, raw database copy

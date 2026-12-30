@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 import type { DataSourceId, SyncTriggerMode } from '@wb2/core/types';
+import { maybeRunPostSyncAutoBackup } from '../backup/engine.js';
 import { getSyncSourceStatuses } from '../db/settings.js';
 import { FitbodSyncError } from '../fitbod/errors.js';
 import {
@@ -164,6 +165,9 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
       sleep: options?.sleep,
       fitbodMcpClientFactory: options?.fitbodMcpClientFactory,
     });
+    if (Object.values(result.results).some((r) => r.outcome === 'synced')) {
+      await maybeRunPostSyncAutoBackup(dbHandle, { env: ctx.env, now: getNow });
+    }
     return c.json(result);
   });
 
@@ -193,6 +197,7 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
         sleep: options?.sleep,
         mcpClientFactory: options?.fitbodMcpClientFactory,
       });
+      await maybeRunPostSyncAutoBackup(dbHandle, { env: ctx.env, now: getNow });
       return c.json(result);
     } catch (err) {
       if (err instanceof FitbodSyncError) {
@@ -223,6 +228,7 @@ export function registerAuthAndSyncRoutes(app: Hono, ctx: AppRouteContext): void
         now: getNow,
         sleep: options?.sleep,
       });
+      await maybeRunPostSyncAutoBackup(dbHandle, { env: ctx.env, now: getNow });
       return c.json(result);
     } catch (err) {
       if (err instanceof GoogleSyncError) {

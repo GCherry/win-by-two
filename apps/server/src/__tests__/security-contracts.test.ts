@@ -26,6 +26,9 @@ const EXPECTED_MUTATING_ROUTES = [
   'POST /auth/google-drive/disconnect',
   'POST /api/export/xlsx',
   'POST /api/export/google-sheets',
+  'PUT /api/backups/settings',
+  'POST /api/backups/run',
+  'DELETE /api/backups/snapshots/:filename',
 ];
 
 const handles: Wb2DbHandle[] = [];

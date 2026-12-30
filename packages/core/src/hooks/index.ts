@@ -5,6 +5,7 @@ import { wb2Keys } from './keys.js';
 
 export * from './keys.js';
 export * from './mutations.js';
+export * from './backup-mutations.js';
 
 export function healthQueryOptions(client: Wb2Client) {
   return queryOptions({
@@ -141,5 +142,14 @@ export function googleDriveExportStatusQueryOptions(client: Wb2Client) {
     queryFn: ({ signal }) => client.getGoogleDriveExportStatus({ signal }),
     staleTime: 30_000,
     retry: 1,
+  });
+}
+
+export function backupsQueryOptions(client: Wb2Client) {
+  return queryOptions({
+    queryKey: wb2Keys.backups(),
+    queryFn: ({ signal }) => client.getBackups({ signal }),
+    staleTime: 30_000,
+    retry: 0,
   });
 }
