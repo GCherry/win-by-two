@@ -26,6 +26,10 @@ Local-first fitness tracker and query UI combining **Fitbod MCP** and the **Goog
 - **Excel (`.xlsx`) & Google Sheets Export:**
   - Accessible **Export** modal (from both the Top Bar and Left Icon Rail) powered by a shared server-side `exceljs` 6-tab workbook builder (`Summary Report`, `Daily Rollup`, `Workouts`, `Workout Sets`, `Activities`, `PRs`) with `Full Workbook` and `Shareable Report` presets, custom tab selection, active/custom date ranges, active Settings units, native Excel numeric/date types, AutoFilter, frozen headers, formula-injection neutralization, and per-Sync Source freshness metadata (100% **No-LLM** native).
   - Always-available offline `.xlsx` downloads from the local SQLite cache plus optional one-click **Export to Google Sheets** via an isolated `google-drive` OAuth flow (`drive.file` scope, strictly separated from Google Health API `v4`).
+- **Database Backups & Offline Restore:**
+  - Automatic post-sync **Backup Snapshots** run at most once every 24 hours whenever a sync succeeds (enabled by default, non-blocking on error), alongside manual **Backup Now** runs in **Settings -> Database Backups** and `pnpm wb2 backup`.
+  - Every snapshot uses SQLite's online `.backup()` API, scrubs `oauth_tokens`, `oauth_refresh_locks`, and SQLite-saved LLM API keys (`PRAGMA secure_delete = ON` + `VACUUM`), resets `sync_state` to disconnected while preserving sync cursors, converts to single-file `DELETE` journal mode, verifies `PRAGMA integrity_check`, and writes with POSIX `0o600` permissions so snapshots are safe for OneDrive, Dropbox, iCloud, or external folders.
+  - Configurable destination (`./data/backups` default, `WB2_BACKUP_DIR` env override), rolling retention (`1`-`365`, default `14`, never pruning `wb2-pre-restore-*.sqlite` safety copies), inline two-step snapshot deletion, one-click copyable restore commands, and an offline `wb2 restore` CLI guarded by live-server PID (`<dbPath>.server.pid`) and `BEGIN EXCLUSIVE` lock checks.
 
 ## Local Setup
 
@@ -102,6 +106,14 @@ In **Settings -> Ask WB2 AI Provider**, you can stay on **No LLM (Default)** or 
   - Only scoped read-only query tool results (never OAuth tokens or unrequested tables) are sent to the configured provider.
 - **Base URL policy:** Configurable Ollama and OpenAI-compatible URLs allow `https://` and loopback `http://` (`localhost`, `127.0.0.1`, `[::1]`) by default. To allow private LAN `http://` hosts (`10.x`, `172.16–31.x`, `192.168.x`, `fc00::/7`, `*.local`), set `WB2_ALLOW_LAN_LLM_URLS=1` in `.env`. Embedded credentials, link-local metadata hosts (`169.254.0.0/16`), and public plain `http://` URLs are always rejected.
 
+### Database Backups & Restore
+
+WB2 saves secret-scrubbed SQLite **Backup Snapshots** to `./data/backups` by default and runs an automatic post-sync snapshot at most once every 24 hours.
+
+- Configure automatic backups, the destination folder (such as a OneDrive, Dropbox, or external directory), and rolling retention (`1`-`365`, default `14`) in **Settings -> Database Backups**.
+- Optional `.env` override: set `WB2_BACKUP_DIR` to pin the backup directory from your environment (makes the directory field read-only in Settings).
+- To restore a snapshot, stop `wb2-server`, run `pnpm wb2 restore <snapshot-path> --markdown` for a read-only verification preview, then re-run with `--yes`. Restoring creates an unpruned `wb2-pre-restore-<UTC-timestamp>.sqlite` safety copy first (or a local `0o600` `.bak` copy beside `wb2.sqlite` if the live database is corrupted), swaps the file atomically, applies forward Drizzle migrations, and requires reconnecting Fitbod and Google Health (plus re-entering any SQLite-saved BYO LLM API keys not set in `.env`).
+
 ## Local `wb2` CLI
 
 Query your local SQLite cache from a terminal or IDE agent without making network calls or paying extra API costs:
@@ -126,6 +138,17 @@ Trigger an explicit sync when you want to refresh cached data:
 pnpm wb2 sync --format markdown
 pnpm wb2 sync --source fitbod --only-stale
 ```
+
+Create, list, or restore secret-scrubbed SQLite **Backup Snapshots** from the CLI:
+
+```bash
+pnpm wb2 backup --markdown
+pnpm wb2 backup --list --markdown
+pnpm wb2 restore ./data/backups/wb2-backup-2026-12-30T12-00-00-000Z.sqlite --markdown
+pnpm wb2 restore ./data/backups/wb2-backup-2026-12-30T12-00-00-000Z.sqlite --yes
+```
+
+`wb2 backup` and `wb2 restore` support `--backup-dir <dir>`, `--db <path>`, and `--format json|markdown` (`--markdown`). `wb2 restore` runs a read-only verification preview by default and requires stopping `wb2-server` and passing `--yes` to replace the target database.
 
 ## CI/CD & Quality Gates
 
@@ -183,3 +206,4 @@ Configure branch protection or a ruleset on `main` requiring pull requests and t
 - [docs/architecture/react-expo-portable.md](docs/architecture/react-expo-portable.md) — `pnpm` monorepo boundaries, `@wb2/core` exports, API/hooks pattern, and Expo portability notes
 - [.agents/skills/ask-wb2/SKILL.md](.agents/skills/ask-wb2/SKILL.md) — Local cache-first fitness Q&A routing skill over the `wb2` CLI
 - [.agents/skills/wb2-react/SKILL.md](.agents/skills/wb2-react/SKILL.md) — Repo-specific frontend conventions for `packages/core/` and `apps/web/`
+- [GLOSSARY.md](GLOSSARY.md) & [docs/adr/0006-scrubbed-sqlite-backup-snapshots-and-offline-restore.md](docs/adr/0006-scrubbed-sqlite-backup-snapshots-and-offline-restore.md): Canonical domain vocabulary and architectural rationale for scrubbed SQLite **Backup Snapshots** and offline CLI restore
