@@ -548,5 +548,35 @@ describe('wb2 CLI', () => {
     });
     expect(symRes.exitCode).toBe(1);
     expect(symRes.stderr.toLowerCase()).toContain('symlink');
+
+    // Live SQLite DB, sidecar files (-wal/-shm/-journal), and symlinked --db target rejected
+    const realDbDir = path.join(repoRoot, 'db-dir');
+    fs.mkdirSync(realDbDir, { recursive: true });
+    const realDbPath = path.join(realDbDir, 'wb2.sqlite');
+    const symDbPath = path.join(repoRoot, 'wb2-link.sqlite');
+    const fileDbHandle = createDb(realDbPath);
+    fileDbHandle.close();
+    fs.symlinkSync(realDbPath, symDbPath);
+
+    for (const badOut of [
+      realDbPath,
+      `${realDbPath}-wal`,
+      `${realDbPath}-shm`,
+      `${realDbPath}-journal`,
+    ]) {
+      const dbGuardRes = await runCli(
+        ['export', '--db', realDbPath, '--out', badOut],
+        { now: () => NOW, repoRoot },
+      );
+      expect(dbGuardRes.exitCode).toBe(1);
+      expect(dbGuardRes.stderr).toContain('live SQLite database');
+    }
+
+    const symDbRes = await runCli(
+      ['export', '--db', symDbPath, '--out', path.join(repoRoot, 'after-sym.xlsx')],
+      { now: () => NOW, repoRoot },
+    );
+    expect(symDbRes.exitCode).toBe(1);
+    expect(symDbRes.stderr).toContain('ELOOP');
   });
 });

@@ -30,9 +30,11 @@ export function ExportModalBanners({
   return (
     <>
       {oauthFeedback && onDismissOAuthFeedback && (
-        <div className="rounded-xl overflow-hidden border border-line">
-          <OAuthFeedbackBanner feedback={oauthFeedback} onDismiss={onDismissOAuthFeedback} />
-        </div>
+        <OAuthFeedbackBanner
+          embedded
+          feedback={oauthFeedback}
+          onDismiss={onDismissOAuthFeedback}
+        />
       )}
       {feedback?.kind === 'xlsx-success' && (
         <div

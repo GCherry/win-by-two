@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GoogleDriveExportStatus, HealthResponse } from '@wb2/core/types';
 import { AppShell } from '../../../app/AppShell.js';
@@ -64,11 +64,14 @@ function makeDriveStatus(
 
 function renderShell() {
   const queryClient = createTestQueryClient();
-  return render(
-    <AppProviders queryClient={queryClient}>
-      <AppShell />
-    </AppProviders>,
-  );
+  return {
+    queryClient,
+    ...render(
+      <AppProviders queryClient={queryClient}>
+        <AppShell />
+      </AppProviders>,
+    ),
+  };
 }
 
 beforeEach(() => {
@@ -337,6 +340,7 @@ describe('ExportModal, GoogleDriveConnectionCard, and OAuth return reopen', () =
     expect(googleBanner).toHaveTextContent('Google:');
     expect(googleBanner).toHaveTextContent(/session expired or invalid/i);
     expect(screen.getAllByTestId('oauth-feedback-banner')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2_000);
     const healthCountAfter = fetchMock.mock.calls.filter(([u]) => String(u) === '/api/health').length;
     expect(healthCountAfter - healthCountBefore).toBeLessThanOrEqual(1);
 
@@ -418,7 +422,7 @@ describe('ExportModal, GoogleDriveConnectionCard, and OAuth return reopen', () =
     }
 
     try {
-      renderShell();
+      const { queryClient } = renderShell();
       fireEvent.click(screen.getByRole('button', { name: /^Export$/ }));
       const dialog = screen.getByTestId('export-modal') as HTMLDialogElement;
       vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
@@ -447,24 +451,47 @@ describe('ExportModal, GoogleDriveConnectionCard, and OAuth return reopen', () =
       fireEvent.pointerUp(dialog, { clientX: 20, clientY: 20 });
       expect(dialog).not.toHaveAttribute('open');
 
-      // Resolve in-flight export after close -> no download, no stale banner on reopen
-      resolveXlsx(
-        new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'Content-Disposition': 'attachment; filename="wb2-late.xlsx"',
-          },
-        }),
-      );
-      await Promise.resolve();
-      await Promise.resolve();
+      // Resolve in-flight export after close and wait for the entire fetch -> arrayBuffer -> mutation pipeline to settle
+      let arrayBufferResolved = false;
+      const lateResponse = new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'Content-Disposition': 'attachment; filename="wb2-late.xlsx"',
+        },
+      });
+      const origArrayBuffer = lateResponse.arrayBuffer.bind(lateResponse);
+      lateResponse.arrayBuffer = async () => {
+        const buf = await origArrayBuffer();
+        arrayBufferResolved = true;
+        return buf;
+      };
+      resolveXlsx(lateResponse);
+      await waitFor(() => {
+        expect(arrayBufferResolved).toBe(true);
+        expect(queryClient.isMutating()).toBe(0);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
       expect(URL.createObjectURL).not.toHaveBeenCalled();
 
       // Reopen and confirm no stale success banner appears
       fireEvent.click(screen.getByRole('button', { name: /^Export$/ }));
       expect(dialog).toHaveAttribute('open');
       expect(screen.queryByText(/wb2-late\.xlsx/)).not.toBeInTheDocument();
+
+      // Programmatic dialog.close() between pointerdown and pointerup must reset pressedOutside
+      fireEvent.pointerDown(dialog, { clientX: 20, clientY: 20 });
+      act(() => {
+        dialog.close();
+      });
+      expect(dialog).not.toHaveAttribute('open');
+      fireEvent.pointerUp(dialog, { clientX: 20, clientY: 20 });
+      fireEvent.click(screen.getByRole('button', { name: /^Export$/ }));
+      expect(dialog).toHaveAttribute('open');
+      fireEvent.pointerUp(dialog, { clientX: 20, clientY: 20 });
+      expect(dialog).toHaveAttribute('open');
     } finally {
       if (hadClosedBy && prevDescriptor) {
         Object.defineProperty(proto, 'closedBy', prevDescriptor);

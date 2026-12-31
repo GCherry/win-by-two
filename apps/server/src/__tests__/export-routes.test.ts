@@ -309,6 +309,7 @@ describe('isolated google-drive OAuth and export HTTP routes', () => {
       'https://evil.example/spreadsheets/d/sheet-123/edit',
       'https://docs.google.com.evil.example/edit',
       'https://user:pass@docs.google.com/spreadsheets/d/sheet-123/edit',
+      'https://docs.google.com:8443/spreadsheets/d/sheet-123/edit',
     ];
     for (const rejectedLink of rejectedLinks) {
       nextUploadResponse = new Response(

@@ -81,13 +81,45 @@ function validateFlags(
   return null;
 }
 
-function resolveSafeExportOutputPath(
+function getForbiddenDbPaths(dbPath: string): Set<string> {
+  const forbidden = new Set<string>();
+  if (dbPath === ':memory:') {
+    return forbidden;
+  }
+  const bases = new Set<string>([path.resolve(dbPath)]);
+  try {
+    bases.add(fs.realpathSync(dbPath));
+  } catch {
+    // Ignore when DB file does not yet exist on disk.
+  }
+  for (const base of bases) {
+    forbidden.add(base);
+    forbidden.add(`${base}-wal`);
+    forbidden.add(`${base}-shm`);
+    forbidden.add(`${base}-journal`);
+  }
+  return forbidden;
+}
+
+function canonicalizeCandidatePath(filePath: string): string {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    try {
+      return path.join(fs.realpathSync(path.dirname(filePath)), path.basename(filePath));
+    } catch {
+      return path.resolve(filePath);
+    }
+  }
+}
+
+function validateOutInput(
   rawOut: string | undefined,
   defaultFilename: string,
-  options: { repoRoot: string; dbPath: string },
-): string {
+  repoRoot: string,
+): { endsWithSeparator: boolean; resolvedCandidate: string } {
   const targetInput =
-    rawOut === undefined ? path.join(options.repoRoot, 'data', 'exports', defaultFilename) : rawOut;
+    rawOut === undefined ? path.join(repoRoot, 'data', 'exports', defaultFilename) : rawOut;
 
   if (typeof targetInput !== 'string' || targetInput.trim().length === 0) {
     throw new ExportValidationError('--out must be a non-empty file or directory path');
@@ -100,9 +132,22 @@ function resolveSafeExportOutputPath(
   const endsWithSeparator = trimmed.endsWith('/') || trimmed.endsWith('\\');
   const resolvedCandidate = path.isAbsolute(trimmed)
     ? path.resolve(trimmed)
-    : path.resolve(options.repoRoot, trimmed);
+    : path.resolve(repoRoot, trimmed);
 
   assertNoUserSymlinkComponents(resolvedCandidate, 'Export output path', 'invalid_export_path');
+  return { endsWithSeparator, resolvedCandidate };
+}
+
+function resolveSafeExportOutputPath(
+  rawOut: string | undefined,
+  defaultFilename: string,
+  options: { repoRoot: string; dbPath: string },
+): string {
+  const { endsWithSeparator, resolvedCandidate } = validateOutInput(
+    rawOut,
+    defaultFilename,
+    options.repoRoot,
+  );
 
   let finalPath = resolvedCandidate;
   if (endsWithSeparator) {
@@ -125,8 +170,11 @@ function resolveSafeExportOutputPath(
 
   assertNoUserSymlinkComponents(finalPath, 'Export output path', 'invalid_export_path');
 
-  if (options.dbPath !== ':memory:' && finalPath === path.resolve(options.dbPath)) {
-    throw new ExportValidationError('Export output path cannot overwrite the live SQLite database');
+  const forbidden = getForbiddenDbPaths(options.dbPath);
+  if (forbidden.has(finalPath) || forbidden.has(canonicalizeCandidatePath(finalPath))) {
+    throw new ExportValidationError(
+      'Export output path cannot overwrite the live SQLite database or its sidecar files',
+    );
   }
 
   return finalPath;
@@ -143,11 +191,11 @@ function writeFileAtomically(targetPath: string, buffer: Buffer): void {
     `.${path.basename(targetPath)}.tmp-${crypto.randomBytes(8).toString('hex')}`,
   );
   try {
-    fs.writeFileSync(tmpPath, buffer, { ...(isPosix ? { mode: 0o600 } : {}) });
-    fs.renameSync(tmpPath, targetPath);
+    fs.writeFileSync(tmpPath, buffer, { flag: 'wx', ...(isPosix ? { mode: 0o600 } : {}) });
     if (isPosix) {
-      fs.chmodSync(targetPath, 0o600);
+      fs.chmodSync(tmpPath, 0o600);
     }
+    fs.renameSync(tmpPath, targetPath);
   } catch (err) {
     try {
       fs.unlinkSync(tmpPath);
@@ -184,6 +232,18 @@ export async function handleExportCommand(
   const to = getSingleFlag(parsed.flags, 'to');
   const units = getSingleFlag(parsed.flags, 'units');
   const rawOut = getSingleFlag(parsed.flags, 'out');
+  const repoRoot = deps.repoRoot ?? DEFAULT_REPO_ROOT;
+
+  if (rawOut !== undefined) {
+    try {
+      validateOutInput(rawOut, 'workbook.xlsx', repoRoot);
+    } catch (err) {
+      if (err instanceof ExportValidationError || err instanceof BackupValidationError) {
+        return { exitCode: 1, stdout: '', stderr: err.message };
+      }
+      throw err;
+    }
+  }
 
   const rawRequest: Record<string, unknown> = {};
   if (preset !== undefined) rawRequest.preset = preset;
@@ -213,12 +273,11 @@ export async function handleExportCommand(
     );
     const now = deps.now ? deps.now() : new Date();
     const data = loadExportData(dbHandle.db, validated, { now });
-    const built = await buildExportWorkbook(data);
-
-    const outputPath = resolveSafeExportOutputPath(rawOut, built.filename, {
-      repoRoot: deps.repoRoot ?? DEFAULT_REPO_ROOT,
+    const outputPath = resolveSafeExportOutputPath(rawOut, data.filename, {
+      repoRoot,
       dbPath: dbHandle.dbPath,
     });
+    const built = await buildExportWorkbook(data);
     writeFileAtomically(outputPath, built.buffer);
 
     const result = {

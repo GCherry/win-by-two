@@ -15,6 +15,7 @@ export interface OAuthCallbackFeedback {
 export interface OAuthFeedbackBannerProps {
   feedback: OAuthCallbackFeedback | null;
   onDismiss: () => void;
+  embedded?: boolean;
 }
 
 function getSourceLabel(source: OAuthFeedbackSource): string {
@@ -25,7 +26,11 @@ function getSourceLabel(source: OAuthFeedbackSource): string {
   return 'Fitbod MCP';
 }
 
-export function OAuthFeedbackBanner({ feedback, onDismiss }: OAuthFeedbackBannerProps) {
+export function OAuthFeedbackBanner({
+  feedback,
+  onDismiss,
+  embedded = false,
+}: OAuthFeedbackBannerProps) {
   if (!feedback) {
     return null;
   }
@@ -37,13 +42,14 @@ export function OAuthFeedbackBanner({ feedback, onDismiss }: OAuthFeedbackBanner
       : feedback.phase === 'synced'
         ? 'bg-ok-soft text-ok'
         : 'bg-accent-2-soft text-accent-2';
+  const borderClass = embedded ? 'rounded-xl border border-line' : 'border-b border-line';
 
   return (
     <section
       role="status"
       aria-live="polite"
       data-testid="oauth-feedback-banner"
-      className={`border-b border-line px-4 py-2.5 flex items-center justify-between gap-3 text-xs ${colorClass}`}
+      className={`${borderClass} px-4 py-2.5 flex items-center justify-between gap-3 text-xs ${colorClass}`}
     >
       <div className="flex items-center gap-2 min-w-0">
         {feedback.phase === 'error' ? (

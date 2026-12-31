@@ -232,6 +232,7 @@ function sanitizeHttpsWebViewLink(candidate: unknown, fileId: string): string {
         parsed.protocol === 'https:' &&
         !parsed.username &&
         !parsed.password &&
+        !parsed.port &&
         ALLOWED_DRIVE_WEB_VIEW_HOSTS.has(parsed.hostname.toLowerCase())
       ) {
         return parsed.toString();

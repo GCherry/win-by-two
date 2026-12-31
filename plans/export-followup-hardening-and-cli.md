@@ -192,6 +192,14 @@ Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Verification Plan
 
+- **Round 1 `Reviewer` (`L2`) & Fixes (verified at `task-354`, `exit 0`):**
+  - Round 1 at `de8e93f` reported `Standards: clean` (0 blocking, 8 non-blocking notes) and `Spec: blocking` (1 blocking `Weak Verification Evidence` in `ExportModal.test.tsx:451-467`, 2 non-blocking notes).
+  - Fixed in Round 1 follow-up commit:
+    - `apps/web/src/features/export/__tests__/ExportModal.test.tsx`: tracked `lateResponse.arrayBuffer()` completion, returned `queryClient` from `renderShell()` to await `queryClient.isMutating() === 0`, flushed a macrotask inside `act()` before asserting `URL.createObjectURL` was not called and reopening, added `await vi.advanceTimersByTimeAsync(2_000)` past `OAUTH_HEALTH_POLL_INTERVAL_MS` on neutral `oauth=google`, and tested programmatic `dialog.close()` (wrapped in `act()`) between `pointerdown` and `pointerup`.
+    - `apps/server/src/export/google-drive.ts` & `apps/server/src/__tests__/export-routes.test.ts`: added `!parsed.port` check in `sanitizeHttpsWebViewLink` and tested `https://docs.google.com:8443/spreadsheets/d/sheet-123/edit` rejection.
+    - `apps/server/src/export/cli.ts` & `apps/server/src/__tests__/cli.test.ts`: pre-validated `--out` prior to `loadExportData` and resolved `finalPath` prior to `buildExportWorkbook` (using `data.filename`), added `getForbiddenDbPaths` / `canonicalizeCandidatePath` rejecting the live SQLite DB (including `realpathSync` canonicalization) and `-wal`/`-shm`/`-journal` sidecars, switched `fs.writeFileSync` to `flag: 'wx'`, moved `fs.chmodSync(tmpPath, 0o600)` before `fs.renameSync`, and added DB/sidecar overwrite + symlinked `--db` `ELOOP` regression assertions.
+    - `apps/web/src/features/sync/OAuthFeedbackBanner.tsx` & `apps/web/src/features/export/ExportModalBanners.tsx`: added optional `embedded` prop (default `false`) to render a single rounded border inside `ExportModal` instead of a double bottom border.
+  - **Re-verification (`task-354`, `exit 0`):** `eslint .` (`0` errors, `0` warnings), `pnpm -r typecheck` (`core`, `server`, `web`), `pnpm build` (Vite `8.4.4` in `6.80s`), `@wb2/core` `4/4` files (`41/41` tests), `@wb2/web` `9/9` files (`56/56` tests), `@wb2/server` `43` passed / `3` skipped live (`281` passed, `3` skipped), `node scripts/validate-repo.mjs` (`9/9` checks), `guard.py --check-probes` (`0` probes), `pnpm test:e2e` (`9 passed (20.0s)`).
 - `git ls-remote origin refs/heads/chore/export-followup-hardening-and-cli` matches `git rev-parse HEAD`.
 - All required PR CI checks report `success`.
 
