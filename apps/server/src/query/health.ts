@@ -24,6 +24,10 @@ import {
   parseTimestampMs,
   resolveQueryWindow,
 } from '../domain/window.js';
+import {
+  loadPelotonMatchCandidates,
+  matchPelotonWorkoutsToDedupSnapshot,
+} from '../peloton/matching.js';
 import { buildUnifiedFeedItems, compareRecordsNewestFirst } from '../workouts/feed.js';
 import { resolveQueryRuntime, type QueryExecutionContext } from './freshness.js';
 import {
@@ -187,9 +191,19 @@ export function queryActivityBalance(
   const window = resolveQueryWindow(params, settings.timeRange, nowDate);
 
   const snapshot = evaluateDedupSnapshot(db);
+  const pelotonMatch = matchPelotonWorkoutsToDedupSnapshot(
+    snapshot,
+    freshness.peloton?.hasData ? loadPelotonMatchCandidates(db) : [],
+  );
+  const standaloneById = new Map(pelotonMatch.standaloneRecords.map((s) => [s.record.id, s]));
+  const combinedRecords = [
+    ...snapshot.records,
+    ...pelotonMatch.standaloneRecords.map((s) => s.record),
+  ];
+
   const fromMs = window.from !== null ? parseTimestampMs(window.from) : null;
   const toMs = parseTimestampMs(window.to);
-  const filtered = snapshot.records.filter((rec) => {
+  const filtered = combinedRecords.filter((rec) => {
     if (!Number.isFinite(rec.startedAtMs)) {
       return false;
     }
@@ -215,6 +229,35 @@ export function queryActivityBalance(
 
   const fitbodItems = visibleRecords.filter((i) => i.source === 'fitbod');
   const googleItems = visibleRecords.filter((i) => i.source === 'google-health');
+
+  const seenPelotonIds = new Set<string>();
+  let pelotonEnrichedCount = 0;
+  let pelotonStandaloneCount = 0;
+  let pelotonOutputSum = 0;
+  let pelotonHasOutput = false;
+  for (const rec of visibleRecords) {
+    const standalone = standaloneById.get(rec.id);
+    if (standalone) {
+      if (!seenPelotonIds.has(standalone.summary.pelotonWorkoutId)) {
+        seenPelotonIds.add(standalone.summary.pelotonWorkoutId);
+        pelotonStandaloneCount += 1;
+        if (standalone.summary.totalOutputKj !== null) {
+          pelotonOutputSum += standalone.summary.totalOutputKj;
+          pelotonHasOutput = true;
+        }
+      }
+      continue;
+    }
+    const summary = pelotonMatch.enrichmentByPrimaryId.get(rec.id);
+    if (summary && !seenPelotonIds.has(summary.pelotonWorkoutId)) {
+      seenPelotonIds.add(summary.pelotonWorkoutId);
+      pelotonEnrichedCount += 1;
+      if (summary.totalOutputKj !== null) {
+        pelotonOutputSum += summary.totalOutputKj;
+        pelotonHasOutput = true;
+      }
+    }
+  }
 
   const fitbodDurationSec = fitbodItems.reduce(
     (sum, i) => sum + (Number.isFinite(i.durationSec) ? i.durationSec : 0),
@@ -259,7 +302,12 @@ export function queryActivityBalance(
   const totalAzm = azmValues.reduce((sum, v) => sum + v, 0);
   const avgDailyAzm = azmValues.length > 0 ? roundTo(totalAzm / azmValues.length, 1) : null;
 
-  const recentItems = buildUnifiedFeedItems(snapshot, visibleRecords.slice(0, limit), db);
+  const recentItems = buildUnifiedFeedItems(
+    snapshot,
+    visibleRecords.slice(0, limit),
+    db,
+    pelotonMatch,
+  );
 
   return {
     query: 'activity-balance',
@@ -285,6 +333,13 @@ export function queryActivityBalance(
       googleDistanceM,
       googleDistanceLabel: formatDistance(googleDistanceM, unitSystem),
       googleCaloriesKcal,
+      ...(pelotonEnrichedCount > 0 || pelotonStandaloneCount > 0
+        ? {
+            pelotonEnrichedCount,
+            pelotonStandaloneCount,
+            pelotonTotalOutputKj: pelotonHasOutput ? roundTo(pelotonOutputSum, 1) : null,
+          }
+        : {}),
       dedup: {
         totalRaw,
         totalDeduplicated,

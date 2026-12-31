@@ -4,6 +4,7 @@ import type { FitbodMcpClient } from './fitbod/client.js';
 import { loadFitbodOAuthConfig, type FitbodOAuthConfig } from './fitbod/config.js';
 import { loadGoogleOAuthConfig, type GoogleOAuthConfig } from './google/config.js';
 import type { LlmProvider, LlmProviderDeps, ResolvedLlmRuntimeConfig } from './llm/index.js';
+import { loadPelotonConfig, type PelotonConfig } from './peloton/config.js';
 import { isJsonContentType } from './shared/http-errors.js';
 import { PendingOAuthStateStore } from './shared/oauth-common.js';
 import { registerAskAndLlmRoutes } from './routes/ask-llm.js';
@@ -12,6 +13,7 @@ import { registerBackupRoutes } from './routes/backup.js';
 import type { AppRouteContext } from './routes/context.js';
 import { registerDataRoutes } from './routes/data.js';
 import { registerExportRoutes } from './routes/export.js';
+import { registerPelotonRoutes } from './routes/peloton.js';
 
 export interface CreateAppOptions {
   dbPath?: string;
@@ -19,6 +21,7 @@ export interface CreateAppOptions {
   env?: NodeJS.ProcessEnv;
   googleOAuthConfig?: Partial<GoogleOAuthConfig> | null;
   fitbodOAuthConfig?: Partial<FitbodOAuthConfig> | null;
+  pelotonConfig?: Partial<PelotonConfig> | null;
   fitbodMcpClientFactory?: () => Promise<FitbodMcpClient>;
   llmProviderFactory?: (config: ResolvedLlmRuntimeConfig, deps: LlmProviderDeps) => LlmProvider;
   fetchFn?: typeof fetch;
@@ -51,6 +54,8 @@ export function createApp(options?: CreateAppOptions) {
     loadGoogleOAuthConfig({ explicitConfig: options?.googleOAuthConfig });
   const resolveFitbodConfig = () =>
     loadFitbodOAuthConfig({ explicitConfig: options?.fitbodOAuthConfig });
+  const resolvePelotonConfig = () =>
+    loadPelotonConfig({ explicitConfig: options?.pelotonConfig ?? undefined });
   const getNow = () => (options?.now ? options.now() : new Date());
 
   const app = new Hono();
@@ -120,6 +125,7 @@ export function createApp(options?: CreateAppOptions) {
     fitbodStateStore,
     resolveGoogleConfig,
     resolveFitbodConfig,
+    resolvePelotonConfig,
     getNow,
     fitbodMcpClientFactory: options?.fitbodMcpClientFactory,
     llmProviderFactory: options?.llmProviderFactory,
@@ -130,6 +136,7 @@ export function createApp(options?: CreateAppOptions) {
 
   registerDataRoutes(app, ctx);
   registerAuthAndSyncRoutes(app, ctx);
+  registerPelotonRoutes(app, ctx);
   registerAskAndLlmRoutes(app, ctx);
   registerExportRoutes(app, ctx);
   registerBackupRoutes(app, ctx);

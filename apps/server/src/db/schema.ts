@@ -1,4 +1,4 @@
-import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export const workouts = sqliteTable('workouts', {
   id: text('id').primaryKey(),
@@ -214,3 +214,54 @@ export const backupSettings = sqliteTable('backup_settings', {
   lastErrorMessage: text('last_error_message'),
   updatedAt: text('updated_at').notNull(),
 });
+
+export const pelotonWorkouts = sqliteTable(
+  'peloton_workouts',
+  {
+    id: text('id').primaryKey(),
+    externalId: text('external_id').notNull(),
+    rideId: text('ride_id'),
+    discipline: text('discipline').notNull(),
+    deviceType: text('device_type'),
+    startedAt: text('started_at').notNull(),
+    endedAt: text('ended_at').notNull(),
+    durationSec: integer('duration_sec').notNull(),
+    classTitle: text('class_title'),
+    instructorName: text('instructor_name'),
+    difficultyRating: real('difficulty_rating'),
+    totalOutputKj: real('total_output_kj'),
+    isTotalWorkPr: integer('is_total_work_pr', { mode: 'boolean' }).notNull().default(false),
+    avgOutputWatts: real('avg_output_watts'),
+    maxOutputWatts: real('max_output_watts'),
+    avgCadenceRpm: real('avg_cadence_rpm'),
+    maxCadenceRpm: real('max_cadence_rpm'),
+    avgResistancePct: real('avg_resistance_pct'),
+    maxResistancePct: real('max_resistance_pct'),
+    avgHeartRateBpm: real('avg_heart_rate_bpm'),
+    maxHeartRateBpm: real('max_heart_rate_bpm'),
+    distanceM: real('distance_m'),
+    elevationGainM: real('elevation_gain_m'),
+    avgSpeedMps: real('avg_speed_mps'),
+    maxSpeedMps: real('max_speed_mps'),
+    avgInclinePct: real('avg_incline_pct'),
+    maxInclinePct: real('max_incline_pct'),
+    avgStrokeRateSpm: real('avg_stroke_rate_spm'),
+    maxStrokeRateSpm: real('max_stroke_rate_spm'),
+    caloriesKcal: real('calories_kcal'),
+    activeCaloriesKcal: real('active_calories_kcal'),
+    striveScore: real('strive_score'),
+    hrZonesSecJson: text('hr_zones_sec_json'),
+    ftpWatts: real('ftp_watts'),
+    leaderboardRank: integer('leaderboard_rank'),
+    totalLeaderboardUsers: integer('total_leaderboard_users'),
+    achievementsJson: text('achievements_json'),
+    performanceSeriesJson: text('performance_series_json'),
+    rawJson: text('raw_json').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('peloton_workouts_external_id_idx').on(table.externalId),
+    index('peloton_workouts_started_at_idx').on(table.startedAt),
+  ],
+);

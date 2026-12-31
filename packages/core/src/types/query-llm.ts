@@ -9,6 +9,7 @@ import type {
 } from './core.js';
 import type { BiometricBaselineRange, MuscleLoadItem, MuscleLoadSource } from './dashboard.js';
 import type { UnifiedFeedItem } from './feed.js';
+import type { PelotonEnrichmentSummary, PelotonFreshness } from './peloton.js';
 
 export type QueryName =
   | 'recent-training'
@@ -43,6 +44,7 @@ export interface QueryFreshnessMetadata {
   partialSource: boolean;
   warnings: string[];
   sources: Record<DataSourceId, SourceFreshness>;
+  peloton?: PelotonFreshness;
 }
 
 export interface QueryEnvelope<TData> {
@@ -64,6 +66,7 @@ export interface QueryWorkoutSummary {
   setsCount: number;
   exercisesCount: number;
   isDuplicate: boolean;
+  peloton?: PelotonEnrichmentSummary | null;
 }
 
 export interface QueryTopExercise {
@@ -95,6 +98,9 @@ export interface RecentTrainingQueryData {
   totalDurationLabel: string;
   totalVolumeKg: number;
   totalVolumeLabel: string;
+  pelotonSessionsCount?: number;
+  pelotonTotalOutputKj?: number | null;
+  pelotonOutputPrCount?: number;
   workouts: QueryWorkoutSummary[];
   topExercises: QueryTopExercise[];
   personalRecords: QueryPersonalRecordItem[];
@@ -159,6 +165,9 @@ export interface ActivityBalanceQueryData {
   googleDistanceM: number;
   googleDistanceLabel: string;
   googleCaloriesKcal: number;
+  pelotonEnrichedCount?: number;
+  pelotonStandaloneCount?: number;
+  pelotonTotalOutputKj?: number | null;
   dedup: {
     totalRaw: number;
     totalDeduplicated: number;
@@ -220,6 +229,8 @@ export interface RollupBucket {
   activityDistanceM: number;
   activityDistanceLabel: string;
   activityCaloriesKcal: number;
+  pelotonSessionsCount?: number;
+  pelotonOutputKj?: number | null;
   avgDailySteps: number | null;
   totalAzm: number;
   avgSleepSec: number | null;
@@ -247,6 +258,7 @@ export interface CacheTableCounts {
   sleepSessions: number;
   activities: number;
   bodyMeasurements: number;
+  pelotonWorkouts?: number;
 }
 
 export interface CacheStatusQueryData {

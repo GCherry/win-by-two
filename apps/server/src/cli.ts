@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type {
-  DataSourceId,
-  ParallelSyncResponse,
-  ParallelSyncSourceOutcome,
-} from '@wb2/core/types';
+import type { ParallelSyncResponse } from '@wb2/core/types';
+import { handleBackupCommand, handleRestoreCommand } from './backup/cli.js';
 import { createDb, type Wb2DbHandle } from './db/client.js';
 import {
   BASELINE_LOOKBACK_MAX_DAYS,
@@ -13,10 +10,9 @@ import {
   QueryWindowValidationError,
 } from './domain/window.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
-import { loadFitbodOAuthConfig, type FitbodOAuthConfig } from './fitbod/config.js';
-import { loadGoogleOAuthConfig, type GoogleOAuthConfig } from './google/config.js';
-import { loadDotEnvIntoProcessEnv } from './shared/env.js';
-import type { ServerFetch } from './shared/oauth-common.js';
+import type { FitbodOAuthConfig } from './fitbod/config.js';
+import type { GoogleOAuthConfig } from './google/config.js';
+import type { PelotonConfig } from './peloton/config.js';
 import {
   CLI_FLAG_TO_QUERY_PARAM,
   formatQueryResultMarkdown,
@@ -29,9 +25,10 @@ import {
   runNamedQuery,
   validateNamedQueryParams,
 } from './query/index.js';
-import { handleBackupCommand, handleRestoreCommand } from './backup/cli.js';
-import { maybeRunPostSyncAutoBackup } from './backup/engine.js';
-import { runParallelSync, type ParallelSyncOptions } from './sync/orchestrator.js';
+import { loadDotEnvIntoProcessEnv } from './shared/env.js';
+import type { ServerFetch } from './shared/oauth-common.js';
+import { handleSyncCommand } from './sync/cli.js';
+import type { ParallelSyncOptions } from './sync/orchestrator.js';
 
 export interface CliResult {
   exitCode: number;
@@ -44,6 +41,7 @@ export interface CliDependencies {
   env?: NodeJS.ProcessEnv;
   googleOAuthConfig?: GoogleOAuthConfig | null;
   fitbodOAuthConfig?: FitbodOAuthConfig;
+  pelotonConfig?: PelotonConfig;
   fetchFn?: ServerFetch;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -54,7 +52,6 @@ export interface CliDependencies {
   ) => Promise<ParallelSyncResponse>;
 }
 
-const VALID_SOURCES: readonly DataSourceId[] = ['fitbod', 'google-health'];
 const BOOLEAN_QUERY_FLAGS = new Set(['include-duplicates']);
 const QUERY_TRANSPORT_VALUE_FLAGS = new Set(['format', 'db']);
 const QUERY_TRANSPORT_BOOLEAN_FLAGS = new Set(['help', 'list', 'markdown']);
@@ -97,19 +94,6 @@ function formatQueryHelp(): string {
     '  --format <json|markdown> Output format (default: json)',
     '  --markdown               Shorthand for --format markdown',
     '  --db <path>              Override SQLite DB path',
-  ].join('\n');
-}
-
-function formatSyncHelp(): string {
-  return [
-    'Usage: wb2 sync [options]',
-    '',
-    'Options:',
-    '  --source <fitbod|google-health>  Sync specific source (repeatable or comma-separated)',
-    '  --only-stale                     Skip sources synced within the last hour',
-    '  --format <json|markdown>         Output format (default: json)',
-    '  --markdown                       Shorthand for --format markdown',
-    '  --db <path>                      Override SQLite DB path',
   ].join('\n');
 }
 
@@ -222,56 +206,6 @@ function extractCliQueryRawParams(
   return { ok: true, rawParams };
 }
 
-function formatSyncOutcomeLine(outcome: ParallelSyncSourceOutcome): string {
-  if (outcome.outcome === 'synced') {
-    const counts = outcome.result?.counts;
-    const summary = counts
-      ? Object.entries(counts)
-          .filter(([, v]) => typeof v === 'number' && v > 0)
-          .map(([k, v]) => `${k}=${v}`)
-          .join(', ')
-      : '';
-    return `- **${outcome.status.label} (${outcome.source}):** synced (${outcome.result?.mode ?? 'incremental'})${summary ? ` [${summary}]` : ''}`;
-  }
-  if (outcome.outcome === 'error') {
-    const code = outcome.errorCode ?? outcome.status.errorCode ?? 'unknown_error';
-    const msg = outcome.errorMessage ?? outcome.status.detail ?? 'Sync failed';
-    return `- **${outcome.status.label} (${outcome.source}):** ERROR [${code}] ${msg}`;
-  }
-  const reason = outcome.reason ?? 'skipped';
-  const detail = outcome.status.detail ? ` — ${outcome.status.detail}` : '';
-  const code = outcome.status.errorCode ? ` [${outcome.status.errorCode}]` : '';
-  return `- **${outcome.status.label} (${outcome.source}):** skipped (${reason})${code}${detail}`;
-}
-
-function isOutcomeFailure(
-  outcome: ParallelSyncSourceOutcome,
-  treatDisconnectedAsFailure: boolean,
-): boolean {
-  if (outcome.outcome === 'error') return true;
-  if (outcome.outcome === 'skipped') {
-    if (outcome.reason === 'needs-reconnect') return true;
-    if (outcome.reason === 'disconnected' && treatDisconnectedAsFailure) return true;
-  }
-  return false;
-}
-
-function formatSyncFailureSummary(
-  outcomes: readonly ParallelSyncSourceOutcome[],
-  treatDisconnectedAsFailure: boolean,
-): string {
-  return outcomes
-    .filter((o) => isOutcomeFailure(o, treatDisconnectedAsFailure))
-    .map((o) => {
-      if (o.outcome === 'error') {
-        return `${o.source}: [${o.errorCode ?? 'error'}] ${o.errorMessage ?? o.status.detail ?? 'Sync failed'}`;
-      }
-      const code = o.status.errorCode ?? o.reason ?? 'skipped';
-      return `${o.source}: [${code}] ${o.status.detail ?? o.reason ?? 'Reconnect required'}`;
-    })
-    .join('\n');
-}
-
 async function handleQueryCommand(
   args: readonly string[],
   deps: CliDependencies,
@@ -358,95 +292,6 @@ async function handleQueryCommand(
   }
 }
 
-async function handleSyncCommand(
-  args: readonly string[],
-  deps: CliDependencies,
-): Promise<CliResult> {
-  const parsed = parseArgs(args);
-  if (parsed.booleans.has('help')) {
-    return { exitCode: 0, stdout: formatSyncHelp(), stderr: '' };
-  }
-
-  const format = resolveOutputFormat(parsed);
-  const rawSources = parsed.flags.get('source') ?? [];
-  const sources: DataSourceId[] = [];
-  for (const item of rawSources) {
-    for (const part of item.split(',')) {
-      const trimmed = part.trim() as DataSourceId;
-      if (!trimmed) continue;
-      if (!VALID_SOURCES.includes(trimmed)) {
-        return {
-          exitCode: 1,
-          stdout: '',
-          stderr: `Invalid --source "${trimmed}". Expected "fitbod" or "google-health".`,
-        };
-      }
-      if (!sources.includes(trimmed)) {
-        sources.push(trimmed);
-      }
-    }
-  }
-
-  const dbPath = getSingleFlag(parsed, 'db');
-  const ownsDb = !deps.dbHandle;
-  const dbHandle = deps.dbHandle ?? createDb(dbPath);
-
-  try {
-    const googleOAuthConfig =
-      deps.googleOAuthConfig !== undefined ? deps.googleOAuthConfig : loadGoogleOAuthConfig();
-    const fitbodOAuthConfig = deps.fitbodOAuthConfig ?? loadFitbodOAuthConfig();
-    const syncRunner = deps.runSyncFn ?? runParallelSync;
-
-    const result = await syncRunner(dbHandle.db, {
-      sources: sources.length > 0 ? sources : undefined,
-      onlyStale: parsed.booleans.has('only-stale'),
-      googleOAuthConfig,
-      fitbodOAuthConfig,
-      fetchFn: deps.fetchFn,
-      now: deps.now,
-      sleep: deps.sleep,
-      fitbodMcpClientFactory: deps.fitbodMcpClientFactory,
-    });
-    if (Object.values(result.results).some((r) => r.outcome === 'synced')) {
-      await maybeRunPostSyncAutoBackup(dbHandle, { env: deps.env, now: deps.now });
-    }
-
-    const targetSources: DataSourceId[] = sources.length > 0 ? sources : [...VALID_SOURCES];
-    const targetOutcomes = targetSources.map((src) => result.results[src]);
-    const explicitSourceSelection = sources.length > 0;
-    const allTargetDisconnected =
-      targetOutcomes.length > 0 &&
-      targetOutcomes.every((o) => o.outcome === 'skipped' && o.reason === 'disconnected');
-    const treatDisconnectedAsFailure = explicitSourceSelection || allTargetDisconnected;
-    const hasFailure = targetOutcomes.some((o) => isOutcomeFailure(o, treatDisconnectedAsFailure));
-
-    const stdout =
-      format === 'markdown'
-        ? [
-            '## WB2 Sync',
-            '',
-            `- **Triggered at:** ${result.triggeredAt}`,
-            `- **Only stale:** ${result.onlyStale}`,
-            '',
-            ...targetOutcomes.map(formatSyncOutcomeLine),
-          ].join('\n')
-        : JSON.stringify(result, null, 2);
-
-    const stderr = hasFailure
-      ? formatSyncFailureSummary(targetOutcomes, treatDisconnectedAsFailure)
-      : '';
-    return {
-      exitCode: hasFailure ? 1 : 0,
-      stdout,
-      stderr,
-    };
-  } finally {
-    if (ownsDb) {
-      dbHandle.close();
-    }
-  }
-}
-
 export async function runCli(
   argv: readonly string[],
   deps: CliDependencies = {},
@@ -460,12 +305,27 @@ export async function runCli(
       return await handleQueryCommand(rest, deps);
     }
     if (subcommand === 'sync') {
-      return await handleSyncCommand(rest, deps);
+      const parsed = parseArgs(rest);
+      const format = parsed.booleans.has('help') ? 'json' : resolveOutputFormat(parsed);
+      return await handleSyncCommand(
+        {
+          flags: parsed.flags,
+          booleans: parsed.booleans,
+          format,
+          dbPath: getSingleFlag(parsed, 'db'),
+        },
+        deps,
+      );
     }
     if (subcommand === 'backup' || subcommand === 'restore') {
       const parsed = parseArgs(rest);
       const format = parsed.booleans.has('help') ? 'json' : resolveOutputFormat(parsed);
-      const cliOpts = { ...parsed, format, dbPath: getSingleFlag(parsed, 'db'), backupDir: getSingleFlag(parsed, 'backup-dir') };
+      const cliOpts = {
+        ...parsed,
+        format,
+        dbPath: getSingleFlag(parsed, 'db'),
+        backupDir: getSingleFlag(parsed, 'backup-dir'),
+      };
       return subcommand === 'backup'
         ? await handleBackupCommand(cliOpts, deps)
         : await handleRestoreCommand(cliOpts, deps);

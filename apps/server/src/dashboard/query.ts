@@ -21,7 +21,13 @@ import {
   compareTimestampsAsc,
   normalizePositiveTarget,
   resolveUtcDateWindow,
+  toUtcDateFromTimestamp,
 } from '../domain/window.js';
+import { evaluateDedupSnapshot } from '../dedup/engine.js';
+import {
+  loadPelotonMatchCandidates,
+  matchPelotonWorkoutsToDedupSnapshot,
+} from '../peloton/matching.js';
 import {
   buildAttendanceMonth,
   buildWaveSeries,
@@ -269,8 +275,25 @@ export function queryDashboard(
     neglected: computedMuscleLoad.neglected,
   };
 
-  // Monthly Attendance Calendar
-  const attendance = buildAttendanceMonth(targetMonth, nonDupWorkouts, nonDupActivities);
+  // Monthly Attendance Calendar (including unmatched standalone Peloton Activities)
+  let attendanceActivities: ReadonlyArray<{ date: string }> = nonDupActivities;
+  if (reader.hasAnyPelotonCacheRow()) {
+    const pelotonMatch = matchPelotonWorkoutsToDedupSnapshot(
+      evaluateDedupSnapshot(db),
+      loadPelotonMatchCandidates(db),
+    );
+    const standaloneDates: Array<{ date: string }> = [];
+    for (const standalone of pelotonMatch.standaloneRecords) {
+      const date = toUtcDateFromTimestamp(standalone.record.startedAt);
+      if (date && date.startsWith(targetMonth)) {
+        standaloneDates.push({ date });
+      }
+    }
+    if (standaloneDates.length > 0) {
+      attendanceActivities = [...nonDupActivities, ...standaloneDates];
+    }
+  }
+  const attendance = buildAttendanceMonth(targetMonth, nonDupWorkouts, attendanceActivities);
 
   const workoutsTargetWeekly = normalizePositiveTarget(settings.targets.workoutsPerWeek);
   const stepsTargetDaily = normalizePositiveTarget(settings.targets.dailySteps);

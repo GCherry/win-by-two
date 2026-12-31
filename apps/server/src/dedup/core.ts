@@ -102,10 +102,18 @@ export function toPublicRecord(rec: DedupInputRecord): UnifiedActivityRecord {
   };
 }
 
+function getDefaultPrimaryTier(rec: DedupInputRecord): number {
+  if (rec.kind === 'activity') {
+    return 1;
+  }
+  return rec.totalVolumeKg === 0 && rec.setsCount === 0 ? 2 : 0;
+}
+
 export function compareDefaultPrimary(a: DedupInputRecord, b: DedupInputRecord): number {
-  // 1. Prefer Fitbod Workout over Google Health Activity
-  if (a.kind !== b.kind) {
-    return a.kind === 'workout' ? -1 : 1;
+  // 1. Strict 3-tier order: non-empty Fitbod Workout > Google Health Activity > empty Fitbod cardio echo
+  const tierDiff = getDefaultPrimaryTier(a) - getDefaultPrimaryTier(b);
+  if (tierDiff !== 0) {
+    return tierDiff;
   }
   // 2. Prefer longer duration (treat non-finite durations as lowest priority)
   const aDuration = Number.isFinite(a.durationSec) ? a.durationSec : Number.NEGATIVE_INFINITY;

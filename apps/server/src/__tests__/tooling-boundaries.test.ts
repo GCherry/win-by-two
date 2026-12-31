@@ -107,6 +107,38 @@ describe('tooling & ESLint architectural boundaries (#61)', () => {
       'apps/server/src/fitbod/sample.ts',
     );
     expect(sharedAllowed.filter((m) => m.ruleId === 'no-restricted-imports')).toHaveLength(0);
+
+    const pelotonToFitbod = await lintSnippet(
+      "import { x } from '../fitbod/oauth.js'; export const a = x;",
+      'apps/server/src/peloton/sample.ts',
+    );
+    expect(
+      pelotonToFitbod.filter((m) => m.ruleId === 'no-restricted-imports' && m.severity === 2),
+    ).not.toHaveLength(0);
+
+    const pelotonToGoogle = await lintSnippet(
+      "import { x } from '../google/oauth.js'; export const a = x;",
+      'apps/server/src/peloton/sample.ts',
+    );
+    expect(
+      pelotonToGoogle.filter((m) => m.ruleId === 'no-restricted-imports' && m.severity === 2),
+    ).not.toHaveLength(0);
+
+    const fitbodToPeloton = await lintSnippet(
+      "import { x } from '../peloton/oauth.js'; export const a = x;",
+      'apps/server/src/fitbod/sample.ts',
+    );
+    expect(
+      fitbodToPeloton.filter((m) => m.ruleId === 'no-restricted-imports' && m.severity === 2),
+    ).not.toHaveLength(0);
+
+    const googleToPeloton = await lintSnippet(
+      "import { x } from '../peloton/oauth.js'; export const a = x;",
+      'apps/server/src/google/sample.ts',
+    );
+    expect(
+      googleToPeloton.filter((m) => m.ruleId === 'no-restricted-imports' && m.severity === 2),
+    ).not.toHaveLength(0);
   });
 
   it('isolates Recharts to features/**/components/** and bans @wb2/server across all apps/web/src/**', async () => {

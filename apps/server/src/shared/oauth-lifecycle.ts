@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { isRefreshTokenExpired, isRefreshTokenExpiringSoon } from '@wb2/core/domain';
-import type { DataSourceId, OAuthTokenSource } from '@wb2/core/types';
+import type { OAuthTokenSource, SyncStateSource } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import {
   deleteOAuthToken,
@@ -67,13 +67,14 @@ export interface OAuthProviderAdapter<
   TError extends ProviderSyncError<string> = ProviderSyncError<string>,
 > {
   readonly source: OAuthTokenSource;
-  readonly syncStateSource: DataSourceId | null;
+  readonly syncStateSource: SyncStateSource | null;
   readonly accessTokenRefreshBufferMs: number;
   readonly shortCircuitOnExpiredRefreshToken: boolean;
   readonly defaultAccessTtlSec?: number;
   readonly clearRefreshExpiryOnRotationWithoutTtl: boolean;
   readonly recordMissingTokenInSyncState: boolean;
   readonly recordTransientErrorInSyncState: boolean;
+  readonly bodyEncoding?: 'form' | 'json';
   readonly tokenRequestHeaders?: Readonly<Record<string, string>>;
   resolveDefaultScope(deps?: OAuthLifecycleDeps): string;
   resolveTokenEndpoint(deps?: OAuthLifecycleDeps & { signal?: AbortSignal }): Promise<string>;
@@ -159,9 +160,23 @@ export function buildOAuthAuthUrl(
   return { url: authUrl.toString(), state };
 }
 
+function encodeTokenBody(
+  params: URLSearchParams,
+  bodyEncoding: 'form' | 'json' | undefined,
+): { contentType: string; body: string } {
+  if (bodyEncoding === 'json') {
+    const obj: Record<string, string> = {};
+    for (const [k, v] of params.entries()) {
+      obj[k] = v;
+    }
+    return { contentType: 'application/json', body: JSON.stringify(obj) };
+  }
+  return { contentType: 'application/x-www-form-urlencoded', body: params.toString() };
+}
+
 function recordNeedsReconnect(
   db: Wb2Database,
-  syncStateSource: DataSourceId,
+  syncStateSource: SyncStateSource,
   err: ProviderSyncError<string>,
   nowIso: string,
 ): void {
@@ -192,16 +207,16 @@ export async function exchangeOAuthAuthCode<TError extends ProviderSyncError<str
   let payload: OAuthTokenResponse | null;
   try {
     const tokenEndpoint = await adapter.resolveTokenEndpoint({ ...deps, signal });
-    const body = adapter.buildExchangeParams(params);
+    const encoded = encodeTokenBody(adapter.buildExchangeParams(params), adapter.bodyEncoding);
     let response: Response;
     try {
       response = await fetchFn(tokenEndpoint, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Type': encoded.contentType,
           ...adapter.tokenRequestHeaders,
         },
-        body: body.toString(),
+        body: encoded.body,
         signal,
       });
     } catch (err) {
@@ -318,17 +333,20 @@ export async function refreshOAuthAccessToken<TError extends ProviderSyncError<s
         try {
           const tokenEndpoint = await adapter.resolveTokenEndpoint({ ...deps, signal });
           const fetchFn = deps?.fetchFn ?? fetch;
-          const body = adapter.buildRefreshParams(current.refreshToken);
+          const encoded = encodeTokenBody(
+            adapter.buildRefreshParams(current.refreshToken),
+            adapter.bodyEncoding,
+          );
 
           let response: Response;
           try {
             response = await fetchFn(tokenEndpoint, {
               method: 'POST',
               headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
+                'Content-Type': encoded.contentType,
                 ...adapter.tokenRequestHeaders,
               },
-              body: body.toString(),
+              body: encoded.body,
               signal,
             });
           } catch (err) {
@@ -496,6 +514,7 @@ export async function disconnectOAuthToken<TError extends ProviderSyncError<stri
         revocationEndpoint: revocation.revocationEndpoint,
         token: tokenToRevoke,
         ...(revocation.clientId ? { clientId: revocation.clientId } : {}),
+        ...(adapter.bodyEncoding ? { bodyEncoding: adapter.bodyEncoding } : {}),
         signal: deps?.signal,
       });
     }

@@ -99,3 +99,8 @@ export const BACKUP_RUN_PATH = '/api/backups/run';
 export function buildBackupSnapshotPath(filename: string): string {
   return `/api/backups/snapshots/${encodeURIComponent(filename)}`;
 }
+
+export const PELOTON_STATUS_PATH = '/api/peloton/status';
+export const PELOTON_CONNECT_PATH = '/auth/peloton/connect';
+export const PELOTON_DISCONNECT_PATH = '/auth/peloton/disconnect';
+export const PELOTON_SYNC_PATH = '/api/sync/peloton';

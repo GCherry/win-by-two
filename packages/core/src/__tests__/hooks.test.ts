@@ -71,6 +71,7 @@ function seedAllKeys(queryClient: QueryClient) {
     wb2Keys.personalRecords({ range: '7D' }),
     wb2Keys.biometrics('7D'),
     wb2Keys.backups(),
+    wb2Keys.pelotonStatus(),
   ] as const;
 
   const unrelatedKeys = [
@@ -155,8 +156,8 @@ describe('@wb2/core/domain defaults and settings helpers', () => {
 });
 
 describe('@wb2/core/hooks deepened mutation option builders', () => {
-  it('invalidates all 8 synced roots on success and error for sync and disconnect mutations without touching unrelated keys', async () => {
-    expect(WB2_SYNCED_DATA_QUERY_KEYS).toHaveLength(8);
+  it('invalidates all 9 synced roots on success and error for sync and disconnect mutations without touching unrelated keys', async () => {
+    expect(WB2_SYNCED_DATA_QUERY_KEYS).toHaveLength(9);
 
     const cases = [
       {

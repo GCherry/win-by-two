@@ -12,6 +12,7 @@ import {
   bodyMeasurements,
   dailyHealthMetrics,
   muscleBalanceSnapshots,
+  pelotonWorkouts,
   personalRecords,
   sleepSessions,
   strengthScoreSnapshots,
@@ -26,7 +27,8 @@ export type EarliestDateTable =
   | 'dailyHealthMetrics'
   | 'sleepSessions'
   | 'bodyMeasurements'
-  | 'personalRecords';
+  | 'personalRecords'
+  | 'pelotonWorkouts';
 
 export const DEFAULT_EARLIEST_DATE_TABLES: readonly EarliestDateTable[] = [
   'workouts',
@@ -34,6 +36,7 @@ export const DEFAULT_EARLIEST_DATE_TABLES: readonly EarliestDateTable[] = [
   'dailyHealthMetrics',
   'sleepSessions',
   'bodyMeasurements',
+  'pelotonWorkouts',
 ];
 
 export interface PaddedDateWindowBounds {
@@ -217,7 +220,22 @@ function queryTableEarliestDate(db: Wb2Database, table: EarliestDateTable): stri
           .where(sql`${personalRecords.achievedAt} GLOB ${SQL_DATE_PREFIX_GLOB}`)
           .get()?.minVal,
       );
+    case 'pelotonWorkouts':
+      return toUtcDateFromTimestamp(
+        db
+          .select({ minVal: sql<string | null>`min(${pelotonWorkouts.startedAt})` })
+          .from(pelotonWorkouts)
+          .where(sql`${pelotonWorkouts.startedAt} GLOB ${SQL_DATE_PREFIX_GLOB}`)
+          .get()?.minVal,
+      );
   }
+}
+
+/**
+ * Short-circuiting `LIMIT 1` probe checking whether any Peloton Enrichment Sidecar row exists.
+ */
+export function hasAnyPelotonCacheRow(db: Wb2Database): boolean {
+  return db.select({ id: pelotonWorkouts.id }).from(pelotonWorkouts).limit(1).get() !== undefined;
 }
 
 /**

@@ -6,6 +6,7 @@ import { wb2Keys } from './keys.js';
 export * from './keys.js';
 export * from './mutations.js';
 export * from './backup-mutations.js';
+export * from './peloton-hooks.js';
 
 export function healthQueryOptions(client: Wb2Client) {
   return queryOptions({
@@ -14,7 +15,10 @@ export function healthQueryOptions(client: Wb2Client) {
     staleTime: 30_000,
     retry: 1,
     refetchInterval: (query) =>
-      query.state.data?.sources.some((s) => s.state === 'syncing') ? 2_000 : false,
+      query.state.data?.sources?.some((s) => s.state === 'syncing') ||
+      query.state.data?.peloton?.state === 'syncing'
+        ? 2_000
+        : false,
   });
 }
 

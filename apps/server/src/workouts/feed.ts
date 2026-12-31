@@ -21,11 +21,21 @@ import {
   resolveUtcDateWindow,
   toUtcDateFromTimestamp,
 } from '../domain/window.js';
+import {
+  loadPelotonMatchCandidates,
+  matchPelotonWorkoutsToDedupSnapshot,
+  type PelotonMatchResult,
+} from '../peloton/matching.js';
 import { compareUtf16 } from '../shared/sort.js';
 
 export type PersonalRecordRow = typeof personalRecords.$inferSelect;
 
-const VALID_FEED_SOURCES: readonly FeedSourceFilter[] = ['all', 'fitbod', 'google-health'];
+const VALID_FEED_SOURCES: readonly FeedSourceFilter[] = [
+  'all',
+  'fitbod',
+  'google-health',
+  'peloton',
+];
 const POSITIVE_INT_RE = /^\d+$/;
 const PR_MATCH_WINDOW_PAD_MS = 3_600_000;
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
@@ -210,6 +220,7 @@ export function buildUnifiedFeedItem(
   snapshot: DedupSnapshot,
   allPrs: readonly PersonalRecordRow[],
   precomputedPrCount?: number,
+  pelotonMatch?: PelotonMatchResult,
 ): UnifiedFeedItem {
   const { computed, byId, groupById, exerciseNamesByWorkoutId } = snapshot;
   const state = computed.assignments.get(rec.id) ?? { dedupGroupId: null, isDuplicate: false };
@@ -263,9 +274,36 @@ export function buildUnifiedFeedItem(
           ).length
         : 0;
 
+  const pelotonSummary =
+    pelotonMatch?.enrichmentByPrimaryId.get(rec.id) ??
+    (state.dedupGroupId ? pelotonMatch?.enrichmentByGroupId.get(state.dedupGroupId) : undefined) ??
+    null;
+  const pelotonCandidate =
+    pelotonMatch?.candidateByPrimaryId.get(rec.id) ??
+    (group ? pelotonMatch?.candidateByPrimaryId.get(group.primary.id) : undefined) ??
+    null;
+
+  const isEmptyCardioWorkout =
+    rec.kind === 'workout' && rec.totalVolumeKg === 0 && rec.setsCount === 0;
+  const enrichedName =
+    pelotonSummary && (rec.kind === 'activity' || isEmptyCardioWorkout)
+      ? pelotonSummary.displayTitle
+      : rec.name;
+  const enrichedDistanceM =
+    rec.distanceM !== null ? rec.distanceM : (pelotonCandidate?.distanceM ?? null);
+  const enrichedCaloriesKcal =
+    rec.caloriesKcal !== null
+      ? rec.caloriesKcal
+      : pelotonCandidate?.caloriesKcal !== null && pelotonCandidate?.caloriesKcal !== undefined
+        ? Math.round(pelotonCandidate.caloriesKcal)
+        : null;
+
   return {
     ...toPublicRecord({
       ...rec,
+      name: enrichedName,
+      distanceM: enrichedDistanceM,
+      caloriesKcal: enrichedCaloriesKcal,
       dedupGroupId: state.dedupGroupId,
       isDuplicate: state.isDuplicate,
     }),
@@ -275,6 +313,7 @@ export function buildUnifiedFeedItem(
     activeOverride: group?.activeOverride ?? null,
     keptBothLinks,
     prCount,
+    ...(pelotonSummary ? { peloton: pelotonSummary } : {}),
   };
 }
 
@@ -282,29 +321,61 @@ export function buildUnifiedFeedItems(
   snapshot: DedupSnapshot,
   records: readonly DedupInputRecord[],
   db: Wb2Database,
+  pelotonMatch?: PelotonMatchResult,
 ): UnifiedFeedItem[] {
   if (records.length === 0) {
     return [];
   }
+  const resolvedMatch =
+    pelotonMatch ?? matchPelotonWorkoutsToDedupSnapshot(snapshot, loadPelotonMatchCandidates(db));
+  const standaloneById = new Map(resolvedMatch.standaloneRecords.map((s) => [s.record.id, s]));
   const hasWorkout = records.some((rec) => rec.kind === 'workout');
   const allPrs = hasWorkout ? db.select().from(personalRecords).all() : [];
-  return records.map((rec) => buildUnifiedFeedItem(rec, snapshot, allPrs));
+  return records.map((rec) => {
+    const standalone = standaloneById.get(rec.id);
+    if (standalone) {
+      return {
+        ...toPublicRecord(standalone.record),
+        duplicateCount: 0,
+        linkedDuplicates: [],
+        matchReason: null,
+        activeOverride: null,
+        keptBothLinks: [],
+        prCount: 0,
+        peloton: standalone.summary,
+      };
+    }
+    return buildUnifiedFeedItem(rec, snapshot, allPrs, undefined, resolvedMatch);
+  });
 }
 
 export function buildFeedItemForRecord(
   db: Wb2Database,
   recordId: string,
-  options?: { precomputedPrCount?: number },
+  options?: {
+    precomputedPrCount?: number;
+    snapshot?: DedupSnapshot;
+    pelotonMatch?: PelotonMatchResult;
+  },
 ): UnifiedFeedItem | null {
-  const snapshot = evaluateDedupSnapshot(db);
+  const snapshot = options?.snapshot ?? evaluateDedupSnapshot(db);
   const target = snapshot.byId.get(recordId);
   if (!target) {
     return null;
   }
 
+  const resolvedMatch =
+    options?.pelotonMatch ??
+    matchPelotonWorkoutsToDedupSnapshot(snapshot, loadPelotonMatchCandidates(db));
   const needsPrLoad = options?.precomputedPrCount === undefined && target.kind === 'workout';
   const allPrs = needsPrLoad ? db.select().from(personalRecords).all() : [];
-  return buildUnifiedFeedItem(target, snapshot, allPrs, options?.precomputedPrCount);
+  return buildUnifiedFeedItem(
+    target,
+    snapshot,
+    allPrs,
+    options?.precomputedPrCount,
+    resolvedMatch,
+  );
 }
 
 export function queryUnifiedFeed(
@@ -319,11 +390,17 @@ export function queryUnifiedFeed(
 
   const snapshot = evaluateDedupSnapshot(db);
   const { records, computed } = snapshot;
+  const pelotonCandidates = loadPelotonMatchCandidates(db);
+  const pelotonMatch = matchPelotonWorkoutsToDedupSnapshot(snapshot, pelotonCandidates);
+  const allRecords: DedupInputRecord[] = [
+    ...records,
+    ...pelotonMatch.standaloneRecords.map((s) => s.record),
+  ];
 
   const dateWindow = options?.range
     ? (() => {
         let earliestDate: string | undefined;
-        for (const rec of records) {
+        for (const rec of allRecords) {
           const recDate = toUtcDateFromTimestamp(rec.startedAt);
           if (recDate && (!earliestDate || recDate < earliestDate)) {
             earliestDate = recDate;
@@ -335,7 +412,7 @@ export function queryUnifiedFeed(
 
   const hasFromBound = fromMs !== null;
   const hasToBound = toMs !== null;
-  const filtered = records.filter((rec) => {
+  const filtered = allRecords.filter((rec) => {
     if (dateWindow) {
       const recDate = toUtcDateFromTimestamp(rec.startedAt);
       if (!recDate || recDate < dateWindow.windowStartDate || recDate > dateWindow.windowEndDate) {
@@ -350,6 +427,16 @@ export function queryUnifiedFeed(
     }
     if (hasToBound && rec.startedAtMs > toMs) {
       return false;
+    }
+    if (sourceFilter === 'peloton') {
+      if (rec.source === 'peloton') {
+        return true;
+      }
+      const state = computed.assignments.get(rec.id);
+      return (
+        pelotonMatch.enrichmentByPrimaryId.has(rec.id) ||
+        Boolean(state?.dedupGroupId && pelotonMatch.enrichmentByGroupId.has(state.dedupGroupId))
+      );
     }
     if (sourceFilter !== 'all' && rec.source !== sourceFilter) {
       return false;
@@ -373,13 +460,14 @@ export function queryUnifiedFeed(
     .sort(compareRecordsNewestFirst)
     .slice(0, limit);
 
-  const items = buildUnifiedFeedItems(snapshot, visible, db);
+  const items = buildUnifiedFeedItems(snapshot, visible, db, pelotonMatch);
   const workoutsCount = items.filter((i) => i.kind === 'workout').length;
   const activitiesCount = items.filter((i) => i.kind === 'activity').length;
 
   return {
     includeDuplicates,
     items,
+    hasPelotonData: pelotonCandidates.length > 0,
     counts: {
       totalRaw,
       totalDeduplicated,

@@ -127,13 +127,27 @@ export async function revokeOAuthTokenBestEffort(
     revocationEndpoint: string;
     token: string;
     clientId?: string;
+    bodyEncoding?: 'form' | 'json';
     timeoutMs?: number;
     signal?: AbortSignal;
   },
 ): Promise<void> {
-  const body = new URLSearchParams({ token: params.token });
-  if (params.clientId) {
-    body.set('client_id', params.clientId);
+  const isJson = params.bodyEncoding === 'json';
+  let contentType: string;
+  let body: string;
+  if (isJson) {
+    contentType = 'application/json';
+    body = JSON.stringify({
+      token: params.token,
+      ...(params.clientId ? { client_id: params.clientId } : {}),
+    });
+  } else {
+    const form = new URLSearchParams({ token: params.token });
+    if (params.clientId) {
+      form.set('client_id', params.clientId);
+    }
+    contentType = 'application/x-www-form-urlencoded';
+    body = form.toString();
   }
   const { signal, cleanup } = createOAuthTimeoutSignal(
     params.timeoutMs ?? DEFAULT_OAUTH_REVOKE_TIMEOUT_MS,
@@ -142,8 +156,8 @@ export async function revokeOAuthTokenBestEffort(
   try {
     await fetchFn(params.revocationEndpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
+      headers: { 'Content-Type': contentType },
+      body,
       signal,
     });
   } catch {

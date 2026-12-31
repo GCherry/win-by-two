@@ -7,6 +7,7 @@ import {
 } from '@wb2/core/format';
 import type { ExportTabId, UnitSystem } from '@wb2/core/types';
 import type { LoadedExportData } from './data-loader.js';
+import { formatPelotonActivityCells, PELOTON_ACTIVITY_COLUMNS } from './peloton-columns.js';
 import { finiteOrNull, roundOrNull, sanitizeSpreadsheetText } from './validation.js';
 
 export interface BuiltExportWorkbook {
@@ -138,6 +139,21 @@ function buildSummarySheet(workbook: ExcelJS.Workbook, data: LoadedExportData): 
         : `${rowCount} cached record(s) in range · state: ${src.state}`;
     sheet.addRow([src.label, src.lastSyncedAt ?? 'Never synced', notes]);
   }
+  const pelotonRows = data.pelotonRowsInRange ?? 0;
+  if (
+    data.pelotonStatus &&
+    (data.pelotonStatus.state !== 'disconnected' || pelotonRows > 0)
+  ) {
+    const pelotonNotes =
+      pelotonRows === 0
+        ? `No Peloton sessions in range · state: ${data.pelotonStatus.state}`
+        : `${pelotonRows} enriched/standalone session(s) in range · state: ${data.pelotonStatus.state}`;
+    sheet.addRow([
+      'Peloton (Sidecar)',
+      data.pelotonStatus.lastSyncedAt ?? 'Never synced',
+      pelotonNotes,
+    ]);
+  }
 
   addSection('Training Summary');
   const totalVolKg = data.workouts.reduce((sum, w) => sum + w.totalVolumeKg, 0);
@@ -149,7 +165,7 @@ function buildSummarySheet(workbook: ExcelJS.Workbook, data: LoadedExportData): 
   sheet.addRow([`Total Volume (${labels.weight})`, roundOrNull(kgToDisplayVolume(totalVolKg, units), 0), '']);
   sheet.addRow(['Total Workout Sets', data.workoutSets.length, '']);
   sheet.addRow(['Latest Strength Score', roundOrNull(data.latestStrengthScore, 1), 'Fitbod snapshot up to range end']);
-  sheet.addRow(['Activities (Deduplicated)', data.activities.length, 'Non-Fitbod Google Health Activities']);
+  sheet.addRow(['Activities (Deduplicated)', data.activities.length, 'Non-Fitbod Google Health and standalone Peloton Activities']);
   sheet.addRow(['Activity Duration (min)', roundOrNull(totalActivitySec / 60, 1), '']);
   sheet.addRow([`Activity Distance (${labels.distance})`, roundOrNull(metersToDisplayDistance(totalActivityDistM, units), 2), '']);
   sheet.addRow(['Personal Records (PRs)', data.personalRecords.length, 'Achieved in range']);
@@ -368,6 +384,7 @@ function buildActivitiesSheet(workbook: ExcelJS.Workbook, data: LoadedExportData
     { header: 'Calories (kcal)', key: 'calories' },
     { header: 'Source', key: 'source' },
     { header: 'Activity ID', key: 'id' },
+    ...PELOTON_ACTIVITY_COLUMNS,
   ];
 
   for (const a of data.activities) {
@@ -380,6 +397,7 @@ function buildActivitiesSheet(workbook: ExcelJS.Workbook, data: LoadedExportData
       calories: finiteOrNull(a.caloriesKcal),
       source: sanitizeSpreadsheetText(a.source),
       id: sanitizeSpreadsheetText(a.id),
+      ...formatPelotonActivityCells(a),
     });
   }
 
@@ -387,7 +405,14 @@ function buildActivitiesSheet(workbook: ExcelJS.Workbook, data: LoadedExportData
   sheet.getColumn(4).numFmt = '0.0';
   sheet.getColumn(5).numFmt = '0.00';
   sheet.getColumn(6).numFmt = '#,##0';
-  applyTableChrome(sheet, 8);
+  sheet.getColumn(12).numFmt = '0.0';
+  sheet.getColumn(14).numFmt = '#,##0';
+  sheet.getColumn(15).numFmt = '#,##0';
+  sheet.getColumn(16).numFmt = '0';
+  sheet.getColumn(17).numFmt = '0.0';
+  sheet.getColumn(18).numFmt = '#,##0';
+  sheet.getColumn(19).numFmt = '#,##0';
+  applyTableChrome(sheet, 8 + PELOTON_ACTIVITY_COLUMNS.length);
   autoFitColumns(sheet);
 }
 

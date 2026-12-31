@@ -15,8 +15,13 @@ import type {
 } from '@wb2/core/types';
 import type { Wb2Database } from '../db/client.js';
 import type { FitnessReadWindow } from '../db/fitness-reader/index.js';
+import { evaluateDedupSnapshot } from '../dedup/engine.js';
 import { computeMuscleLoad, computeSetVolumeKg } from '../domain/muscle-load.js';
 import { resolveQueryWindow } from '../domain/window.js';
+import {
+  loadPelotonMatchCandidates,
+  matchPelotonWorkoutsToDedupSnapshot,
+} from '../peloton/matching.js';
 import { resolveQueryRuntime, type QueryExecutionContext } from './freshness.js';
 import {
   clampLimit,
@@ -51,6 +56,13 @@ export function queryRecentTraining(
   const visibleWorkouts = includeDuplicates
     ? allWorkouts
     : allWorkouts.filter((w) => !w.isDuplicate);
+
+  const pelotonMatch = freshness.peloton?.hasData
+    ? matchPelotonWorkoutsToDedupSnapshot(
+        evaluateDedupSnapshot(db),
+        loadPelotonMatchCandidates(db),
+      )
+    : null;
 
   const sets = reader.readWorkoutSetsByWorkoutIds(visibleWorkouts.map((w) => w.id));
   const setsByWorkout = new Map<string, typeof sets>();
@@ -96,9 +108,36 @@ export function queryRecentTraining(
     2,
   );
 
+  const seenPelotonIds = new Set<string>();
+  let pelotonSessionsCount = 0;
+  let pelotonOutputSum = 0;
+  let pelotonHasOutput = false;
+  let pelotonOutputPrCount = 0;
+
+  const findPelotonForWorkout = (w: { id: string; dedupGroupId: string | null }) =>
+    pelotonMatch?.enrichmentByPrimaryId.get(w.id) ??
+    (w.dedupGroupId ? pelotonMatch?.enrichmentByGroupId.get(w.dedupGroupId) : undefined) ??
+    null;
+
+  for (const w of visibleWorkouts) {
+    const peloton = findPelotonForWorkout(w);
+    if (peloton && !seenPelotonIds.has(peloton.pelotonWorkoutId)) {
+      seenPelotonIds.add(peloton.pelotonWorkoutId);
+      pelotonSessionsCount += 1;
+      if (peloton.totalOutputKj !== null) {
+        pelotonOutputSum += peloton.totalOutputKj;
+        pelotonHasOutput = true;
+      }
+      if (peloton.isTotalWorkPr) {
+        pelotonOutputPrCount += 1;
+      }
+    }
+  }
+
   const workoutSummaries: QueryWorkoutSummary[] = visibleWorkouts.slice(0, limit).map((w) => {
     const wSets = setsByWorkout.get(w.id) ?? [];
     const exercisesCount = new Set(wSets.map((s) => s.exerciseName)).size;
+    const peloton = findPelotonForWorkout(w);
     return {
       id: w.id,
       startedAt: w.startedAt,
@@ -111,6 +150,7 @@ export function queryRecentTraining(
       setsCount: wSets.length,
       exercisesCount,
       isDuplicate: w.isDuplicate,
+      ...(peloton ? { peloton } : {}),
     };
   });
 
@@ -166,6 +206,13 @@ export function queryRecentTraining(
       totalDurationLabel: formatDuration(totalDurationSec),
       totalVolumeKg,
       totalVolumeLabel: formatVolume(totalVolumeKg, unitSystem),
+      ...(pelotonSessionsCount > 0
+        ? {
+            pelotonSessionsCount,
+            pelotonTotalOutputKj: pelotonHasOutput ? roundTo(pelotonOutputSum, 1) : null,
+            pelotonOutputPrCount,
+          }
+        : {}),
       workouts: workoutSummaries,
       topExercises,
       personalRecords: prItems,

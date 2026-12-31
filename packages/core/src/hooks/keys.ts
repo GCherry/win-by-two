@@ -42,6 +42,7 @@ export const wb2Keys = {
     [...wb2Keys.ollamaModelsAll(), baseUrl?.trim() || 'default'] as const,
   googleDriveExportStatus: () => [...wb2Keys.all, 'google-drive-export-status'] as const,
   backups: () => [...wb2Keys.all, 'backups'] as const,
+  pelotonStatus: () => [...wb2Keys.all, 'peloton-status'] as const,
 };
 
 export const WB2_SYNCED_DATA_QUERY_KEYS = [
@@ -53,6 +54,7 @@ export const WB2_SYNCED_DATA_QUERY_KEYS = [
   wb2Keys.personalRecordsAll(),
   wb2Keys.biometricsAll(),
   wb2Keys.backups(),
+  wb2Keys.pelotonStatus(),
 ] as const;
 
 export const WB2_DEDUP_QUERY_KEYS = [

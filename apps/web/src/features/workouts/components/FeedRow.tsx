@@ -4,6 +4,7 @@ import {
   formatDuration,
   formatShortDateTime,
   formatVolume,
+  formatWorkKj,
 } from '@wb2/core/format';
 import type {
   UnifiedFeedItem,
@@ -54,11 +55,31 @@ export function FeedRow({
   onResetOverride,
 }: FeedRowProps) {
   const domainLabel = item.kind === 'workout' ? 'Workout' : 'Activity';
-  const sourceLabel = item.source === 'fitbod' ? 'Fitbod' : 'Google Health';
+  const sourceLabel =
+    item.source === 'fitbod'
+      ? 'Fitbod'
+      : item.source === 'peloton'
+        ? 'Peloton'
+        : 'Google Health';
   const sourceBadgeClass =
-    item.source === 'fitbod' ? 'bg-accent text-accent-ink' : 'bg-accent-2-soft text-accent-2';
+    item.source === 'fitbod'
+      ? 'bg-accent text-accent-ink'
+      : item.source === 'peloton'
+        ? 'bg-accent-soft text-accent'
+        : 'bg-accent-2-soft text-accent-2';
 
+  const peloton = item.peloton ?? null;
   const primaryMetric = formatPrimaryMetric(item, units);
+  const outputKjLabel =
+    peloton?.totalOutputKj !== null &&
+    peloton?.totalOutputKj !== undefined &&
+    peloton.totalOutputKj > 0
+      ? formatWorkKj(peloton.totalOutputKj)
+      : null;
+  const showSecondaryPelotonTitle =
+    peloton !== null &&
+    item.kind === 'workout' &&
+    !(item.totalVolumeKg === 0 && item.setsCount === 0);
   const keptBothCount = item.keptBothLinks?.length ?? 0;
   const prCount = item.prCount ?? 0;
   const hasOverlapControls =
@@ -80,6 +101,17 @@ export function FeedRow({
               >
                 {domainLabel} · {sourceLabel}
               </span>
+              {peloton && item.source !== 'peloton' && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-accent-soft text-accent">
+                  + Peloton
+                </span>
+              )}
+              {peloton?.isTotalWorkPr && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-accent-2-soft text-accent-2">
+                  <Trophy className="w-2.5 h-2.5" aria-hidden="true" />
+                  <span>Output PR</span>
+                </span>
+              )}
               {item.isDuplicate && (
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-line bg-surface-2 text-muted">
                   Duplicate
@@ -96,9 +128,13 @@ export function FeedRow({
             </div>
 
             <div className="text-sm font-bold text-ink truncate">{item.name}</div>
+            {showSecondaryPelotonTitle && (
+              <div className="text-xs font-medium text-accent truncate">{peloton.displayTitle}</div>
+            )}
             <div className="text-xs text-muted num">
               {formatShortDateTime(item.startedAt)} · {formatDuration(item.durationSec)}
               {primaryMetric ? ` · ${primaryMetric}` : ''}
+              {outputKjLabel ? ` · ${outputKjLabel}` : ''}
             </div>
           </div>
 

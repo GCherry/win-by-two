@@ -9,6 +9,7 @@ import { workoutDetailQueryOptions } from '@wb2/core/hooks';
 import type { UnitSystem } from '@wb2/core/types';
 import { Trophy } from 'lucide-react';
 import { wb2Client } from '../../../app/providers.js';
+import { PelotonSessionSection } from './PelotonSessionSection.js';
 
 export interface WorkoutDrillDownProps {
   workoutId: string;
@@ -178,6 +179,7 @@ export function WorkoutDrillDown({ workoutId, units }: WorkoutDrillDownProps) {
           ))}
         </div>
       )}
+      {detail.peloton && <PelotonSessionSection peloton={detail.peloton} units={units} />}
     </div>
   );
 }

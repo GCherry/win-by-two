@@ -25,6 +25,16 @@ import { computeSetVolumeKg } from '../domain/muscle-load.js';
 import { DATE_PREFIX_RE, parseDatePrefix } from '../domain/window.js';
 import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
 import { extractActivitySessionMetrics } from '../google/parsers.js';
+import { formatPelotonDisciplineLabel } from '@wb2/core/format';
+import {
+  getPelotonRowById,
+  getPelotonSessionDetailById,
+  loadPelotonMatchCandidates,
+  matchPelotonWorkoutsToDedupSnapshot,
+  toPelotonEnrichmentSummary,
+  toPelotonSessionDetail,
+} from '../peloton/matching.js';
+import { evaluateDedupSnapshot } from '../dedup/engine.js';
 
 export { DATE_PREFIX_RE, parseDatePrefix, WorkoutsQueryError };
 export const POSITIVE_INT_RE = /^\d+$/;
@@ -118,8 +128,15 @@ export function getWorkoutDetail(db: Wb2Database, workoutId: string): WorkoutDet
 
   const allPrs = db.select().from(personalRecords).all();
   const matchedPrRows = matchPersonalRecordsForWorkout(row, exerciseNamesLower, allPrs);
+  const snapshot = evaluateDedupSnapshot(db);
+  const pelotonMatch = matchPelotonWorkoutsToDedupSnapshot(
+    snapshot,
+    loadPelotonMatchCandidates(db),
+  );
   const workoutItem = buildFeedItemForRecord(db, workoutId, {
     precomputedPrCount: matchedPrRows.length,
+    snapshot,
+    pelotonMatch,
   });
   if (!workoutItem || workoutItem.kind !== 'workout') {
     throw new WorkoutsQueryError(`Workout not found: ${workoutId}`, 404);
@@ -196,28 +213,97 @@ export function getWorkoutDetail(db: Wb2Database, workoutId: string): WorkoutDet
     prs: group.prs,
   }));
 
+  const pelotonDetail = workoutItem.peloton
+    ? getPelotonSessionDetailById(db, workoutItem.peloton.pelotonWorkoutId, false)
+    : null;
+
   return {
     workout: workoutItem,
     exerciseCount: exercises.length,
     setsCount: setRows.length,
     exercises,
     prs: matchedPrItems,
+    peloton: pelotonDetail,
   };
 }
 
 export function getActivityDetail(db: Wb2Database, activityId: string): ActivityDetailResponse {
+  if (activityId.startsWith('peloton:')) {
+    const pelotonRow = getPelotonRowById(db, activityId);
+    if (!pelotonRow) {
+      throw new WorkoutsQueryError(`Activity not found: ${activityId}`, 404);
+    }
+    const summary = toPelotonEnrichmentSummary(pelotonRow, true);
+    const pelotonDetail = toPelotonSessionDetail(pelotonRow, true);
+    return {
+      activity: {
+        id: pelotonRow.id,
+        kind: 'activity',
+        source: 'peloton',
+        name: summary.displayTitle,
+        startedAt: pelotonRow.startedAt,
+        endedAt: pelotonRow.endedAt,
+        durationSec: pelotonRow.durationSec,
+        totalVolumeKg: null,
+        muscleGroups: [],
+        distanceM: pelotonRow.distanceM,
+        caloriesKcal:
+          pelotonRow.caloriesKcal !== null ? Math.round(pelotonRow.caloriesKcal) : null,
+        setsCount: 0,
+        dedupGroupId: null,
+        isDuplicate: false,
+        duplicateCount: 0,
+        linkedDuplicates: [],
+        matchReason: null,
+        activeOverride: null,
+        keptBothLinks: [],
+        prCount: 0,
+        peloton: summary,
+      },
+      metrics: {
+        exerciseType: formatPelotonDisciplineLabel(pelotonRow.discipline),
+        avgHeartRateBpm: pelotonRow.avgHeartRateBpm,
+        maxHeartRateBpm: pelotonRow.maxHeartRateBpm,
+        activeZoneMinutes: null,
+        steps: null,
+        elevationGainM: pelotonRow.elevationGainM,
+      },
+      peloton: pelotonDetail,
+    };
+  }
+
   const row = db.select().from(activities).where(eq(activities.id, activityId)).get();
   if (!row) {
     throw new WorkoutsQueryError(`Activity not found: ${activityId}`, 404);
   }
 
-  const activityItem = buildFeedItemForRecord(db, activityId);
+  const snapshot = evaluateDedupSnapshot(db);
+  const pelotonMatch = matchPelotonWorkoutsToDedupSnapshot(
+    snapshot,
+    loadPelotonMatchCandidates(db),
+  );
+  const activityItem = buildFeedItemForRecord(db, activityId, { snapshot, pelotonMatch });
   if (!activityItem || activityItem.kind !== 'activity') {
     throw new WorkoutsQueryError(`Activity not found: ${activityId}`, 404);
   }
 
+  const baseMetrics = extractActivitySessionMetrics(row.rawJson);
+  const pelotonDetail = activityItem.peloton
+    ? getPelotonSessionDetailById(db, activityItem.peloton.pelotonWorkoutId, false)
+    : null;
+
   return {
     activity: activityItem,
-    metrics: extractActivitySessionMetrics(row.rawJson),
+    metrics: pelotonDetail
+      ? {
+          ...baseMetrics,
+          exerciseType:
+            baseMetrics.exerciseType ?? formatPelotonDisciplineLabel(pelotonDetail.discipline),
+          avgHeartRateBpm: baseMetrics.avgHeartRateBpm ?? pelotonDetail.avgHeartRateBpm,
+          maxHeartRateBpm: baseMetrics.maxHeartRateBpm ?? pelotonDetail.maxHeartRateBpm,
+          elevationGainM: baseMetrics.elevationGainM ?? pelotonDetail.elevationGainM,
+        }
+      : baseMetrics,
+    peloton: pelotonDetail,
   };
 }

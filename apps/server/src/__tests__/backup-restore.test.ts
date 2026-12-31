@@ -192,13 +192,14 @@ describe('Server PID guard, lock detection, inspection, and offline restore', ()
     expect(checkLive.db.select().from(workouts).all()).toHaveLength(2);
     checkLive.close();
 
-    // Simulate older schema snapshot (drop backup_settings + remove migration 0004 record)
+    // Simulate older schema snapshot (drop backup_settings + peloton_workouts + remove migrations 0004/0005)
     const olderSnapPath = path.join(root, 'older-schema.sqlite');
     fs.copyFileSync(snap.snapshot.fullPath, olderSnapPath);
     const oldDb = new Database(olderSnapPath);
+    oldDb.exec('DROP TABLE peloton_workouts');
     oldDb.exec('DROP TABLE backup_settings');
     oldDb.exec(
-      'DELETE FROM __drizzle_migrations WHERE rowid = (SELECT MAX(rowid) FROM __drizzle_migrations)',
+      'DELETE FROM __drizzle_migrations WHERE rowid IN (SELECT rowid FROM __drizzle_migrations ORDER BY rowid DESC LIMIT 2)',
     );
     oldDb.close();
 

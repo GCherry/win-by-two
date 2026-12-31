@@ -184,8 +184,8 @@ export default defineConfig(
         {
           patterns: [
             {
-              group: ['../google', '../google/*', '**/google/**'],
-              message: 'fitbod/ must not import from google/; share helpers via apps/server/src/shared/.',
+              group: ['../google', '../google/*', '**/google/**', '../peloton', '../peloton/*', '**/peloton/**'],
+              message: 'fitbod/ must not import from google/ or peloton/; share helpers via apps/server/src/shared/.',
             },
           ],
         },
@@ -200,8 +200,24 @@ export default defineConfig(
         {
           patterns: [
             {
-              group: ['../fitbod', '../fitbod/*', '**/fitbod/**'],
-              message: 'google/ must not import from fitbod/; share helpers via apps/server/src/shared/.',
+              group: ['../fitbod', '../fitbod/*', '**/fitbod/**', '../peloton', '../peloton/*', '**/peloton/**'],
+              message: 'google/ must not import from fitbod/ or peloton/; share helpers via apps/server/src/shared/.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['apps/server/src/peloton/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../fitbod', '../fitbod/*', '**/fitbod/**', '../google', '../google/*', '**/google/**'],
+              message: 'peloton/ must not import from fitbod/ or google/; share helpers via apps/server/src/shared/.',
             },
           ],
         },
