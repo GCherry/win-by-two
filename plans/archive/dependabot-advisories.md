@@ -16,7 +16,7 @@ file per the real-work skill (Section 3).
 
 **Branch:** `fix/dependabot-advisories` off `main` (`2d62d0a520f3bf1663a096f588cf095f30163a60`).
 
-**Domain docs:** [`AGENTS.md`](../AGENTS.md), [`docs/agents/project-profile.md`](../docs/agents/project-profile.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md).
+**Domain docs:** [`AGENTS.md`](../../AGENTS.md), [`docs/agents/project-profile.md`](../../docs/agents/project-profile.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md).
 
 **Related skills:** `real-work`, `code-review`.
 
