@@ -103,35 +103,43 @@ Locked all three targeted override strategies (`exceljs>uuid`, `@esbuild-kit/cor
 
 ## Wave 1: Overrides, Lockfile Refresh & Verification <!-- serial -->
 
-**Triggered by:** Parent agent (Engineering) — pending
+**Triggered by:** Parent agent (Engineering) — Dec 30, 2026 04:10:30 PM PST
 
 ### Phase 1: Apply `pnpm-workspace.yaml` Overrides, Refresh `pnpm-lock.yaml`, & Run Gates
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Parent agent (Engineering) — pending
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Parent agent (Engineering) — Dec 30, 2026 04:10:30 PM PST
 
-- [ ] Add the 3 scoped overrides to `pnpm-workspace.yaml` preserving `"exceljs>unzipper": ">=0.12.5"`
-- [ ] Run `pnpm install` and `pnpm install --frozen-lockfile` (`exit 0`)
-- [ ] Confirm `pnpm audit --json` exits `0` (`0` vulnerabilities across all severities) and `pnpm audit --prod --audit-level=low` exits `0`
-- [ ] Verify lockfile resolution (`uuid@8.3.2`, `esbuild@0.18.20`, and `minimatch@11.0.13` gone; `uuid@11.1.1`, `minimatch@>=11.0.25`, and legacy `minimatch@3.1.5`/`5.1.9` present)
-- [ ] Run targeted runtime smoke checks: `drizzle-kit check` and `exceljs` `addConditionalFormatting` + `writeBuffer()`
-- [ ] Run `pnpm verify`, `pnpm test:e2e`, `node scripts/agent-guard.mjs --check-probes`, and `guard.py --check-probes` (`exit 0`), write back results, and commit
+- [x] Add the 3 scoped overrides to `pnpm-workspace.yaml` preserving `"exceljs>unzipper": ">=0.12.5"`
+- [x] Run `pnpm install` and `pnpm install --frozen-lockfile` (`exit 0`)
+- [x] Confirm `pnpm audit --json` exits `0` (`0` vulnerabilities across all severities) and `pnpm audit --prod --audit-level=low` exits `0`
+- [x] Verify lockfile resolution (`uuid@8.3.2`, `esbuild@0.18.20`, and `minimatch@11.0.13` gone; `uuid@11.1.1`, `minimatch@>=11.0.25`, and legacy `minimatch@3.1.5`/`5.1.9` present)
+- [x] Run targeted runtime smoke checks: `drizzle-kit check` and `exceljs` `addConditionalFormatting` + `writeBuffer()`
+- [x] Run `pnpm verify`, `pnpm test:e2e`, `node scripts/agent-guard.mjs --check-probes`, and `guard.py --check-probes` (`exit 0`), write back results, and commit
 
 #### Verification Plan
 
-- `pnpm audit --json` exits `0` with all vulnerability counters at `0`
-- `pnpm --filter @wb2/server exec drizzle-kit check` exits `0`
-- `exceljs` conditional-formatting `writeBuffer()` smoke test exits `0` (`byteLength > 0`)
-- `pnpm verify`, `pnpm test:e2e`, and both probe guards exit `0`
+- `pnpm --dir /home/antigravity/GCherry/win-by-two install` — **PASS** (`+9 -27` packages, `4.1s`); `pnpm install --frozen-lockfile` — **PASS** (`exit 0`, `37ms`).
+- `pnpm --dir /home/antigravity/GCherry/win-by-two audit --json` — **PASS** (`exit 0`, `vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0 }`, `totalDependencies: 612`).
+- `pnpm --dir /home/antigravity/GCherry/win-by-two audit --prod --audit-level=low` — **PASS** (`exit 0`, `No known vulnerabilities found`).
+- Lockfile diff (`pnpm-lock.yaml`): removed `esbuild@0.18.20` + 22 `@esbuild/*@0.18.20` binaries, `minimatch@11.0.13`, `uuid@8.3.2`, `@isaacs/nonrecursive-glob-match@1.1.0`, `brace-expansion@5.1.4`; added `uuid@11.1.1`, `minimatch@11.0.31`, `@isaacs/nonrecursive-glob-match@1.1.14`, `brace-expansion@5.1.6`; preserved `esbuild@0.25.12`, `esbuild@0.28.2`, `minimatch@3.1.5`, and `minimatch@5.1.9`.
+- `pnpm --filter @wb2/server exec drizzle-kit check` — **PASS** (`exit 0`, `Everything's fine`).
+- `exceljs` smoke tests — **PASS** (`exit 0`): `cellIs` `writeBuffer()` (`6131` bytes) and `dataBar` `x14` `writeBuffer()` (`6347` bytes, exercises `cf-rule-ext-xform.js` `require('uuid').v4`).
+- `pnpm --dir /home/antigravity/GCherry/win-by-two verify` — **PASS** (`exit 0`): `eslint .` (`0` errors/warnings), `pnpm -r typecheck`, `pnpm build` (Vite `4.43s`), `@wb2/core` `4/4` (`41/41`), `@wb2/web` `9/9` (`54/54`), `@wb2/server` `43/43` non-live (`277/277`, `3` live skipped), `validate-repo.mjs` `9/9` (`60` Markdown files, `0` broken links, `22` `_Avoid_` terms).
+- `pnpm --dir /home/antigravity/GCherry/win-by-two test:e2e` — **PASS** (`exit 0`, `9 passed (13.9s)` across `app-shell.spec.ts` and `peloton.spec.ts`).
+- `node scripts/agent-guard.mjs --check-probes` & `chill-hq/bin/guard.py --check-probes` — **PASS** (`exit 0`).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Applied the 3 scoped overrides in `pnpm-workspace.yaml` (`exceljs>uuid: "^11.1.1"`, `@esbuild-kit/core-utils>esbuild: "^0.25.12"`, `minimatch@^11: ">=11.0.25"`), refreshed `pnpm-lock.yaml` (net `-18` packages), proved zero vulnerabilities via `pnpm audit`, verified CJS `exceljs` `uuid@11.1.1` and `drizzle-kit` `esbuild@0.25.12` runtime compatibility, and passed all unit, E2E, lint, typecheck, build, hygiene, and probe gates (`exit 0`).
 
 ## Final Recap
 
-_(write when all phases complete)_
+- Resolved all 3 moderate npm Dependabot advisories (`GHSA-w5hq-g745-h8pq` `uuid`, `GHSA-67mh-4wv8-2f99` `esbuild`, `GHSA-p9q2-3w37-w9wr` `minimatch`) via targeted `pnpm-workspace.yaml` overrides with zero application code changes, zero prerelease upgrades, and net `-18` lockfile packages (`+9 -27`).
+- Confirmed CJS compatibility for `exceljs>uuid@11.1.1`, `drizzle-kit` schema/config loading on `esbuild@0.25.12`, legacy `minimatch@3.1.5`/`5.1.9` preservation, `pnpm audit` `0` vulnerabilities across all severities, `pnpm verify` (`exit 0`, `56` files / `372` passed tests / `3` live skipped), `pnpm test:e2e` (`exit 0`, `9/9`), and both probe scans (`exit 0`).
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Local-first & CI:** Purely a lockfile/override update (`pnpm-workspace.yaml` + `pnpm-lock.yaml`); no database migrations, env vars, or runtime config changes. Run `pnpm install --frozen-lockfile` on pull/checkout.
+- **Rollback (two-way door):** Revert the PR commit and run `pnpm install --frozen-lockfile` to restore previous transitive versions cleanly.
+- **Post-merge verification:** Confirm GitHub's `Security` workflow (`Dependency Audit`) and Dependabot alerts count drop to `0` on `main`.
