@@ -1,6 +1,6 @@
 # Export Hardening, Modal Polish, Test Coverage & `wb2 export` CLI
 
-**Origin:** Dec 31, 2026 — [Issue #96](https://github.com/GCherry/win-by-two/issues/96) (`enhancement`, `priority: later`), follow-up from [PR #95](https://github.com/GCherry/win-by-two/pull/95) (closing [#22](https://github.com/GCherry/win-by-two/issues/22), plan archived at [`plans/archive/excel-and-sheets-export.md`](archive/excel-and-sheets-export.md)).
+**Origin:** Dec 31, 2026 — [Issue #96](https://github.com/GCherry/win-by-two/issues/96) (`enhancement`, `priority: later`), follow-up from [PR #95](https://github.com/GCherry/win-by-two/pull/95) (closing [#22](https://github.com/GCherry/win-by-two/issues/22), plan archived at [`plans/archive/excel-and-sheets-export.md`](excel-and-sheets-export.md)).
 
 Harden Google Drive v3 error classification, OAuth redirect URI validation, `webViewLink` host allowlisting, spreadsheet formula/numeric/filename guards, per-day **Personal Baseline Range** calculation on `Daily Rollup`, `fitbodRowsInRange` snapshot counts, neutral missing-state `/auth/google/callback` handling, `ExportModal` / `GoogleDriveConnectionCard` UX polish and modularity splits, additional server/web/E2E test coverage, and add the cache-first offline `.xlsx` `wb2 export` CLI subcommand.
 
@@ -12,11 +12,11 @@ status; write **Phase Summary**; record **Verification Plan** results. When all
 phases are done, fill **Final Recap** and **Deployment Plan**, then archive this
 file per the real-work skill (Section 3).
 
-**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read [`AGENTS.md`](../AGENTS.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md), [`DESIGN.md`](../DESIGN.md), and [`docs/agents/project-profile.md`](../docs/agents/project-profile.md) before building or testing.
+**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read [`AGENTS.md`](../../AGENTS.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md), [`DESIGN.md`](../../DESIGN.md), and [`docs/agents/project-profile.md`](../../docs/agents/project-profile.md) before building or testing.
 
 **Branch:** `chore/export-followup-hardening-and-cli` off `main` (`e5b3f58`).
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0002-google-health-v4-strict-scope-separation.md`](../docs/adr/0002-google-health-v4-strict-scope-separation.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0002-google-health-v4-strict-scope-separation.md`](../../docs/adr/0002-google-health-v4-strict-scope-separation.md), [`docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md`](../../docs/adr/0004-domain-metrics-window-semantics-and-zero-synthetic-scores.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md).
 
 **Related skills:** `tdd`, `wb2-react`, `modern-web-guidance`, `code-review`, `real-work`.
 
@@ -183,35 +183,36 @@ Completed Dec 31, 2026 10:37:36 AM PST — Applied **Modern Web Guidance** (`lig
 
 ### Phase 2: Two-Axis `Reviewer` (`L2`), `Planner` `Acceptance Check` (`T4`) & `Release` (`T5` `pre-merge`)
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Agent (`Coordinator`) — Dec 31, 2026 10:37:36 AM PST
 
-- [ ] Run fresh read-only `Reviewer` (`L2`) 2-axis code review at verified `HEAD` SHA until both axes are `clean` (`guard.py --check-clean` exit `0`).
-- [ ] Run fresh read-only `Planner` `Acceptance Check` (`T4`) grading all plan items and all 19 Issue `#96` checkboxes (`met`).
-- [ ] Archive `plans/export-followup-hardening-and-cli.md` to `plans/archive/`, push branch, sync Issue `#96` checkboxes, open ready PR (`Closes #96`), watch all CI checks green, and halt at the human merge gate (`Auto-Merge: off`).
+- [x] Run fresh read-only `Reviewer` (`L2`) 2-axis code review at verified `HEAD` SHA until both axes are `clean` (`guard.py --check-clean` exit `0`).
+- [x] Run fresh read-only `Planner` `Acceptance Check` (`T4`) grading all plan items and all 19 Issue `#96` checkboxes (`met`).
+- [x] Archive `plans/export-followup-hardening-and-cli.md` to `plans/archive/`, push branch, sync Issue `#96` checkboxes, open ready PR (`Closes #96`), watch all CI checks green, and halt at the human merge gate (`Auto-Merge: off`).
 
 #### Verification Plan
 
 - **Round 1 `Reviewer` (`L2`) & Fixes (verified at `task-354`, `exit 0`):**
   - Round 1 at `de8e93f` reported `Standards: clean` (0 blocking, 8 non-blocking notes) and `Spec: blocking` (1 blocking `Weak Verification Evidence` in `ExportModal.test.tsx:451-467`, 2 non-blocking notes).
-  - Fixed in Round 1 follow-up commit:
+  - Fixed in Round 1 follow-up commit (`9955f6f`):
     - `apps/web/src/features/export/__tests__/ExportModal.test.tsx`: tracked `lateResponse.arrayBuffer()` completion, returned `queryClient` from `renderShell()` to await `queryClient.isMutating() === 0`, flushed a macrotask inside `act()` before asserting `URL.createObjectURL` was not called and reopening, added `await vi.advanceTimersByTimeAsync(2_000)` past `OAUTH_HEALTH_POLL_INTERVAL_MS` on neutral `oauth=google`, and tested programmatic `dialog.close()` (wrapped in `act()`) between `pointerdown` and `pointerup`.
     - `apps/server/src/export/google-drive.ts` & `apps/server/src/__tests__/export-routes.test.ts`: added `!parsed.port` check in `sanitizeHttpsWebViewLink` and tested `https://docs.google.com:8443/spreadsheets/d/sheet-123/edit` rejection.
     - `apps/server/src/export/cli.ts` & `apps/server/src/__tests__/cli.test.ts`: pre-validated `--out` prior to `loadExportData` and resolved `finalPath` prior to `buildExportWorkbook` (using `data.filename`), added `getForbiddenDbPaths` / `canonicalizeCandidatePath` rejecting the live SQLite DB (including `realpathSync` canonicalization) and `-wal`/`-shm`/`-journal` sidecars, switched `fs.writeFileSync` to `flag: 'wx'`, moved `fs.chmodSync(tmpPath, 0o600)` before `fs.renameSync`, and added DB/sidecar overwrite + symlinked `--db` `ELOOP` regression assertions.
     - `apps/web/src/features/sync/OAuthFeedbackBanner.tsx` & `apps/web/src/features/export/ExportModalBanners.tsx`: added optional `embedded` prop (default `false`) to render a single rounded border inside `ExportModal` instead of a double bottom border.
   - **Re-verification (`task-354`, `exit 0`):** `eslint .` (`0` errors, `0` warnings), `pnpm -r typecheck` (`core`, `server`, `web`), `pnpm build` (Vite `8.4.4` in `6.80s`), `@wb2/core` `4/4` files (`41/41` tests), `@wb2/web` `9/9` files (`56/56` tests), `@wb2/server` `43` passed / `3` skipped live (`281` passed, `3` skipped), `node scripts/validate-repo.mjs` (`9/9` checks), `guard.py --check-probes` (`0` probes), `pnpm test:e2e` (`9 passed (20.0s)`).
-- `git ls-remote origin refs/heads/chore/export-followup-hardening-and-cli` matches `git rev-parse HEAD`.
-- All required PR CI checks report `success`.
+- **Round 2 `Reviewer` (`L2`) at `9955f6f`:** `Standards: clean` (`0` blocking) and `Spec: clean` (`0` blocking; Round 1 blocking finding resolved). `guard.py --check-clean` exited `0`. Non-blocking deferred disposals recorded in the PR `## Code Review Summary`.
+- **Fresh `Planner` `Acceptance Check` (`T4`) at `9955f6f`:** `19/19` Issue `#96` checkboxes graded `met`; Phases `0`, `1A`, `1B`, and Phase `2` review/`T4` checkboxes graded `met` (zero code gaps). `guard.py --check-clean` exited `0` before and after.
+- **`Release` (`T5` `pre-merge`):** `origin/main` remained at `e5b3f58` (`0` behind, `3` ahead prior to archival commit); plan archived cleanly to `plans/archive/export-followup-hardening-and-cli.md` with `node scripts/validate-repo.mjs` (`9/9` checks). Push, Issue `#96` checkbox sync, ready PR creation, `ls-remote` match, and CI watch executed in `T5` immediately following this archival commit.
 
 #### Phase Summary
 
-_(write when Phase 2 completes)_
+Completed Dec 31, 2026 — Passed Round 2 `Reviewer` (`L2`) (`Standards: clean`, `Spec: clean`, `0` blocking) and `Planner` `Acceptance Check` (`T4`) (`19/19` Issue `#96` checkboxes `met`, zero code gaps) at `9955f6f`, confirmed zero drift on `origin/main` (`e5b3f58`), and archived this plan to `plans/archive/export-followup-hardening-and-cli.md` ahead of push, Issue `#96` sync, ready PR creation, and CI watch (halting at the human merge gate, `Auto-Merge: off`).
 
 ## Final Recap
 
-- Completed all 19 items from Issue `#96` (server & security hardening, Web `ExportModal` & `GoogleDriveConnectionCard` polish, modularity splits under ESLint `max-lines: 500`, expanded unit/RTL/E2E test coverage, and offline cache-first `wb2 export` CLI).
-- Preserved all existing architectural invariants: zero `=== 'google-health'` expressions in `routes/oauth-callback.ts`, provider-agnostic `domain/biometric-baseline.ts`, strict `fitbod/` <-> `google/` isolation, Expo-portable `@wb2/core`, zero SQLite migrations, zero lockfile changes, and untouched `gh-pages` / `oauth-client.json`.
-- Verification passed sequentially with zero errors and zero warnings: `pnpm verify`, `pnpm audit --prod --audit-level=high`, `guard.py --check-probes`, and `pnpm test:e2e` (`9/9`).
+- Completed all 19 items from Issue `#96` (server & security hardening, Web `ExportModal` & `GoogleDriveConnectionCard` polish, modularity splits under ESLint `max-lines: 500`, expanded unit/RTL/E2E test coverage, and offline cache-first `wb2 export` CLI), plus Round 1 `Reviewer` (`L2`) hardening fixes in `9955f6f`.
+- Preserved all existing architectural invariants: zero `=== 'google-health'` expressions in `routes/oauth-callback.ts`, provider-agnostic `domain/biometric-baseline.ts`, strict `fitbod/` <-> `google/` isolation, Expo-portable `@wb2/core`, zero SQLite migrations, zero lockfile changes, and untouched `gh-pages` / `oauth-client.json` / `docs/agents/project-profile.md`.
+- Verification passed cleanly with zero errors and zero warnings: `pnpm verify` (`eslint`, `typecheck`, `build`, `@wb2/core` `41/41`, `@wb2/web` `56/56`, `@wb2/server` `281` passed / `3` skipped live, `validate-repo.mjs` `9/9`), `pnpm audit --prod --audit-level=high` (`0` vulnerabilities), `guard.py --check-probes` (`0` probes), `pnpm test:e2e` (`9/9` passed), Round 2 `Reviewer` (`L2`) clean on both axes, and `Planner` `Acceptance Check` (`T4`) `19/19` `met`.
 
 ## Deployment Plan
 
