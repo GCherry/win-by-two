@@ -35,11 +35,17 @@ export class GoogleDriveExportError extends ProviderSyncError<ExportErrorCode> {
   }) {
     super({
       ...params,
-      retryable: params.status === 429 || params.status === 502,
+      retryable: params.code === 'rate_limited' || params.status === 429 || params.status === 502,
     });
     this.name = 'GoogleDriveExportError';
     this.status = params.status;
   }
+}
+
+const ALLOWED_DRIVE_WEB_VIEW_HOSTS = new Set(['docs.google.com', 'drive.google.com']);
+
+function isGoogleRateLimitBody(lower: string): boolean {
+  return lower.includes('ratelimitexceeded') || lower.includes('userratelimitexceeded');
 }
 
 const GOOGLE_DRIVE_EXPORT_OAUTH_ERRORS: GoogleOAuthErrorFactory<GoogleDriveExportError> = {
@@ -58,20 +64,21 @@ const GOOGLE_DRIVE_EXPORT_OAUTH_ERRORS: GoogleOAuthErrorFactory<GoogleDriveExpor
       requiresReconnect: true,
     }),
   classifyHttpError: (status, bodyText) => {
+    const lower = bodyText.toLowerCase();
+    if (status === 429 || (status === 403 && isGoogleRateLimitBody(lower))) {
+      return new GoogleDriveExportError({
+        code: 'rate_limited',
+        status: 429,
+        userMessage: 'Google Drive rate limit reached — please wait a moment and try again.',
+        requiresReconnect: false,
+      });
+    }
     if (status === 401 || status === 403 || (status === 400 && isGoogleInvalidGrantBody(bodyText))) {
       return new GoogleDriveExportError({
         code: 'auth_revoked',
         status: 403,
         userMessage: 'Google Drive permission was revoked — reconnect to export to Google Sheets.',
         requiresReconnect: true,
-      });
-    }
-    if (status === 429) {
-      return new GoogleDriveExportError({
-        code: 'rate_limited',
-        status: 429,
-        userMessage: 'Google Drive rate limit reached — please wait a moment and try again.',
-        requiresReconnect: false,
       });
     }
     return new GoogleDriveExportError({
@@ -176,6 +183,23 @@ function classifyDriveUploadHttpError(status: number, rawBody: string): GoogleDr
         requiresReconnect: false,
       });
     }
+    if (isGoogleRateLimitBody(lower)) {
+      return new GoogleDriveExportError({
+        code: 'rate_limited',
+        status: 429,
+        userMessage: 'Google Drive rate limit reached — please wait a moment and try again.',
+        requiresReconnect: false,
+      });
+    }
+    if (lower.includes('storagequotaexceeded')) {
+      return new GoogleDriveExportError({
+        code: 'storage_quota_exceeded',
+        status: 403,
+        userMessage:
+          'Google Drive storage quota exceeded — free up space in Google Drive and try again.',
+        requiresReconnect: false,
+      });
+    }
     return new GoogleDriveExportError({
       code: 'auth_revoked',
       status: 403,
@@ -204,7 +228,12 @@ function sanitizeHttpsWebViewLink(candidate: unknown, fileId: string): string {
   if (typeof candidate === 'string' && candidate.trim().length > 0) {
     try {
       const parsed = new URL(candidate.trim());
-      if (parsed.protocol === 'https:') {
+      if (
+        parsed.protocol === 'https:' &&
+        !parsed.username &&
+        !parsed.password &&
+        ALLOWED_DRIVE_WEB_VIEW_HOSTS.has(parsed.hostname.toLowerCase())
+      ) {
         return parsed.toString();
       }
     } catch {

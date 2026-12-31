@@ -3,8 +3,10 @@ import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 
 export type OAuthFeedbackPhase = 'syncing' | 'synced' | 'error';
 
+export type OAuthFeedbackSource = OAuthTokenSource | 'google';
+
 export interface OAuthCallbackFeedback {
-  source: OAuthTokenSource;
+  source: OAuthFeedbackSource;
   status: 'connected' | 'error';
   phase: OAuthFeedbackPhase;
   message: string;
@@ -15,9 +17,11 @@ export interface OAuthFeedbackBannerProps {
   onDismiss: () => void;
 }
 
-function getSourceLabel(source: OAuthTokenSource): string {
+function getSourceLabel(source: OAuthFeedbackSource): string {
+  if (source === 'google') return 'Google';
   if (source === 'google-health') return 'Google Health';
   if (source === 'google-drive') return 'Google Drive';
+  if (source === 'peloton') return 'Peloton';
   return 'Fitbod MCP';
 }
 

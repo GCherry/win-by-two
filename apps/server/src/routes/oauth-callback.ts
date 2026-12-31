@@ -13,8 +13,8 @@ import { syncFitbod } from '../fitbod/sync.js';
 import { executeOAuthCallback, type OAuthCallbackTarget } from '../shared/oauth-callback.js';
 import type { AppRouteContext } from './context.js';
 
-function inferFallbackGoogleSource(path: string): GoogleOAuthTokenSource {
-  return path.includes('/google-drive/') ? 'google-drive' : 'google-health';
+function inferFallbackGoogleParam(path: string): 'google-drive' | 'google' {
+  return path.includes('/google-drive/') ? 'google-drive' : 'google';
 }
 
 interface GoogleCallbackTargetSpec {
@@ -77,7 +77,7 @@ export async function handleGoogleOAuthCallback(
     );
   }
 
-  const fallbackSource = inferFallbackGoogleSource(c.req.path);
+  const fallbackParam = inferFallbackGoogleParam(c.req.path);
   const outcome = await executeOAuthCallback({
     db: dbHandle.db,
     stateStore: googleStateStore,
@@ -87,11 +87,11 @@ export async function handleGoogleOAuthCallback(
       code: c.req.query('code'),
       state: c.req.query('state'),
     },
-    fallbackOAuthParam: fallbackSource,
+    fallbackOAuthParam: fallbackParam,
     getNow,
     onAutoSyncScheduled: ctx.onAutoSyncScheduled,
     resolveTarget: (pending): OAuthCallbackTarget => {
-      const tokenSource: GoogleOAuthTokenSource = pending?.tokenSource ?? fallbackSource;
+      const tokenSource: GoogleOAuthTokenSource = pending.tokenSource ?? 'google-health';
       const spec = GOOGLE_CALLBACK_TARGETS[tokenSource];
       return {
         oauthParam: tokenSource,

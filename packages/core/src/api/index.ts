@@ -50,7 +50,7 @@ import { createExportClientMethods, type ExportClientMethods } from './export-cl
 import { createPelotonClientMethods, type PelotonClientMethods } from './peloton-client.js';
 import {
   createUtf8Decoder,
-  extractApiErrorDetails,
+  createWb2ApiErrorFromResponse,
   extractApiErrorMessage,
   Wb2ApiError,
   type Wb2AbortSignal,
@@ -215,14 +215,7 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
     });
 
     if (!response.ok) {
-      const details = await extractApiErrorDetails(response);
-      const message = details.message
-        ? `WB2 API request failed (${response.status}) for ${path}: ${details.message}`
-        : undefined;
-      throw new Wb2ApiError(response.status, path, message, {
-        code: details.code,
-        requiresReconnect: details.requiresReconnect,
-      });
+      throw await createWb2ApiErrorFromResponse(response, path);
     }
 
     return (await response.json()) as T;

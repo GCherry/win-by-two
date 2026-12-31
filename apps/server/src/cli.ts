@@ -9,6 +9,7 @@ import {
   BASELINE_LOOKBACK_MIN_DAYS,
   QueryWindowValidationError,
 } from './domain/window.js';
+import { handleExportCommand } from './export/cli.js';
 import type { FitbodMcpClient } from './fitbod/client.js';
 import type { FitbodOAuthConfig } from './fitbod/config.js';
 import type { GoogleOAuthConfig } from './google/config.js';
@@ -39,6 +40,7 @@ export interface CliResult {
 export interface CliDependencies {
   dbHandle?: Wb2DbHandle;
   env?: NodeJS.ProcessEnv;
+  repoRoot?: string;
   googleOAuthConfig?: GoogleOAuthConfig | null;
   fitbodOAuthConfig?: FitbodOAuthConfig;
   pelotonConfig?: PelotonConfig;
@@ -64,6 +66,7 @@ function formatRootHelp(): string {
     '  wb2 query --list',
     '  wb2 query <name> [options]',
     '  wb2 sync [options]',
+    '  wb2 export [options]',
     '  wb2 backup [--list] [options]',
     '  wb2 restore <snapshot-path> [--yes] [options]',
     '',
@@ -109,6 +112,9 @@ const VALUE_FLAGS = new Set([
   'db',
   'source',
   'backup-dir',
+  'out',
+  'preset',
+  'tabs',
 ]);
 
 function parseArgs(args: readonly string[]): ParsedArgs {
@@ -309,6 +315,20 @@ export async function runCli(
       const format = parsed.booleans.has('help') ? 'json' : resolveOutputFormat(parsed);
       return await handleSyncCommand(
         {
+          flags: parsed.flags,
+          booleans: parsed.booleans,
+          format,
+          dbPath: getSingleFlag(parsed, 'db'),
+        },
+        deps,
+      );
+    }
+    if (subcommand === 'export') {
+      const parsed = parseArgs(rest);
+      const format = parsed.booleans.has('help') ? 'json' : resolveOutputFormat(parsed);
+      return await handleExportCommand(
+        {
+          positionals: parsed.positionals,
           flags: parsed.flags,
           booleans: parsed.booleans,
           format,

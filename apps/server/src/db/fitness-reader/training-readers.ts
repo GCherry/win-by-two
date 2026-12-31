@@ -298,3 +298,26 @@ export function readMuscleBalanceSnapshots(db: Wb2Database): MuscleBalanceSnapsh
     .where(inArray(muscleBalanceSnapshots.windowKey, [...VALID_MUSCLE_WINDOW_KEYS]))
     .all();
 }
+
+export function countMuscleBalanceSnapshotsInWindow(
+  db: Wb2Database,
+  window: FitnessReadWindow,
+): number {
+  const bounds = resolveSqlBounds(window);
+  const conds: SQL[] = [
+    inArray(muscleBalanceSnapshots.windowKey, [...VALID_MUSCLE_WINDOW_KEYS]),
+    lt(muscleBalanceSnapshots.capturedAt, bounds.upperBoundExclusive),
+  ];
+  if (bounds.lowerBound !== null) {
+    conds.push(gte(muscleBalanceSnapshots.capturedAt, bounds.lowerBound));
+  }
+  return db
+    .select({ capturedAt: muscleBalanceSnapshots.capturedAt })
+    .from(muscleBalanceSnapshots)
+    .where(and(...conds))
+    .all()
+    .filter((row) => {
+      const date = toUtcDateFromTimestamp(row.capturedAt);
+      return date !== null && matchesTimestampWindow(row.capturedAt, date, window);
+    }).length;
+}

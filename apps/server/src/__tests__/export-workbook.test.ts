@@ -5,6 +5,7 @@ import {
   activities,
   bodyMeasurements,
   dailyHealthMetrics,
+  muscleBalanceSnapshots,
   personalRecords,
   sleepSessions,
   strengthScoreSnapshots,
@@ -367,8 +368,11 @@ describe('exceljs 6-tab workbook builder', () => {
     expect((rollup.getRow(5).getCell(1).value as Date).toISOString().slice(0, 10)).toBe('2026-12-22');
     expect(rollup.getRow(5).getCell(2).value).toBe(10500);
     expect(rollup.getRow(5).getCell(2).type).toBe(ExcelJS.ValueType.Number);
-    expect(rollup.getRow(5).getCell(6).value).toBe(51);
-    expect(rollup.getRow(5).getCell(7).value).toBe(58);
+    // 2026-12-22 has only 1 sample and no explicit personalRange -> null; 2026-12-23 has explicit 51-58
+    expect(rollup.getRow(5).getCell(6).value).toBeNull();
+    expect(rollup.getRow(5).getCell(7).value).toBeNull();
+    expect(rollup.getRow(6).getCell(6).value).toBe(51);
+    expect(rollup.getRow(6).getCell(7).value).toBe(58);
     // Verify no unsynced placeholder columns exist
     const rollupHeaders = rollup.getRow(1).values as unknown[];
     expect(rollupHeaders.join('|')).not.toMatch(/SpO2|Respiratory|Skin Temp|VO2/i);
@@ -437,6 +441,147 @@ describe('exceljs 6-tab workbook builder', () => {
     expect(loadedEmpty.worksheets).toHaveLength(6);
     const summaryText = JSON.stringify(loadedEmpty.getWorksheet('Summary Report')!.getSheetValues());
     expect(summaryText).toContain('No cached data in range');
+  });
+
+  it('computes true per-day trailing 30d baselines, counts snapshots in fitbodRowsInRange, sanitizes PR subtitle, and handles custom dates + >400d sparse rollup', async () => {
+    const handle = makeMemoryDb();
+    // 10 daily rows across Dec 1..Dec 10 so day 5+ have >= 5 trailing samples; later rows spike higher
+    const metricRows = Array.from({ length: 10 }, (_, idx) => {
+      const day = String(idx + 1).padStart(2, '0');
+      const rhr = idx < 5 ? 50 + idx : 80 + idx;
+      const hrv = idx < 5 ? 60 + idx : 30 + idx;
+      return {
+        date: `2026-12-${day}`,
+        steps: 9000,
+        activeZoneMinutes: 30,
+        caloriesKcal: 2300,
+        restingHeartRateBpm: rhr,
+        hrvMs: hrv,
+        rawJson: '{}',
+        updatedAt: NOW_ISO,
+      };
+    });
+    handle.db.insert(dailyHealthMetrics).values(metricRows).run();
+
+    // Formula-triggering PR unit checks Summary Report col 3 neutralization
+    handle.db
+      .insert(personalRecords)
+      .values({
+        id: 'pr-formula-unit',
+        exerciseName: 'Squat',
+        metricType: 'custom',
+        value: 120,
+        unit: '=badunit',
+        achievedAt: '2026-12-06T12:00:00.000Z',
+        workoutId: null,
+        rawJson: '{}',
+        updatedAt: NOW_ISO,
+      })
+      .run();
+
+    const customReq = validateExportWorkbookRequest(
+      { dateMode: 'custom', from: '2026-12-01', to: '2026-12-10', preset: 'shareable' },
+      'metric',
+      '7D',
+    );
+    const customData = loadExportData(handle.db, customReq, { now: NOW });
+    expect(customData.windowStartDate).toBe('2026-12-01');
+    expect(customData.windowEndDate).toBe('2026-12-10');
+    expect(customData.dailyRollup).toHaveLength(10);
+
+    // Day 5 (idx 4, 2026-12-05) sees only [50..54] -> high < 60, while Day 10 (idx 9) sees [50..89] -> high > 80
+    const day5 = customData.dailyRollup.find((r) => r.date === '2026-12-05')!;
+    const day10 = customData.dailyRollup.find((r) => r.date === '2026-12-10')!;
+    expect(day5.rhrBaselineHighBpm).not.toBeNull();
+    expect(day10.rhrBaselineHighBpm).not.toBeNull();
+    expect(day5.rhrBaselineHighBpm!).toBeLessThan(60);
+    expect(day10.rhrBaselineHighBpm!).toBeGreaterThan(80);
+    // Summary Report stays anchored to windowEndDate
+    expect(customData.rhrBaseline.max).toBe(day10.rhrBaselineHighBpm);
+
+    const customBuilt = await buildExportWorkbook(customData);
+    const loadedCustom = new ExcelJS.Workbook();
+    await loadedCustom.xlsx.load(customBuilt.buffer as unknown as ExcelJS.Buffer);
+    const summaryRows: unknown[][] = [];
+    loadedCustom.getWorksheet('Summary Report')!.eachRow((row) => {
+      summaryRows.push(row.values as unknown[]);
+    });
+    const prRow = summaryRows.find((r) => r[1] === 'Squat');
+    expect(prRow?.[3]).toBe("'=badunit · custom · 2026-12-06");
+
+    // Snapshot-only Fitbod cache counts in fitbodRowsInRange (does not claim "No cached data in range")
+    const snapDb = makeMemoryDb();
+    snapDb.db
+      .insert(strengthScoreSnapshots)
+      .values({
+        id: 'ss-only',
+        overallScore: 72,
+        muscleScoresJson: '{}',
+        rawJson: '{}',
+        capturedAt: '2026-12-22T12:00:00.000Z',
+      })
+      .run();
+    snapDb.db
+      .insert(muscleBalanceSnapshots)
+      .values({
+        id: 'mb-only',
+        windowKey: '4w',
+        muscleGroup: 'Chest',
+        volumeKg: 1000,
+        setsCount: 10,
+        percentage: 100,
+        rawJson: '{}',
+        capturedAt: '2026-12-22T12:00:00.000Z',
+      })
+      .run();
+    const snapReq = validateExportWorkbookRequest({ preset: 'shareable', range: '7D' }, 'metric', '7D');
+    const snapData = loadExportData(snapDb.db, snapReq, { now: NOW });
+    expect(snapData.fitbodRowsInRange).toBe(2);
+    const snapBuilt = await buildExportWorkbook(snapData);
+    const loadedSnap = new ExcelJS.Workbook();
+    await loadedSnap.xlsx.load(snapBuilt.buffer as unknown as ExcelJS.Buffer);
+    const snapSummaryRows: unknown[][] = [];
+    loadedSnap.getWorksheet('Summary Report')!.eachRow((row) => {
+      snapSummaryRows.push(row.values as unknown[]);
+    });
+    const fitbodRow = snapSummaryRows.find((r) => r[1] === 'Fitbod MCP');
+    expect(String(fitbodRow?.[3] ?? '')).toContain('2 cached record(s) in range');
+
+    // Sparse rollup for windowDays > 400 emits only active dates in ascending UTC order
+    const sparseDb = makeMemoryDb();
+    sparseDb.db
+      .insert(dailyHealthMetrics)
+      .values([
+        {
+          date: '2025-02-01',
+          steps: 7000,
+          activeZoneMinutes: 10,
+          caloriesKcal: 2000,
+          restingHeartRateBpm: null,
+          hrvMs: null,
+          rawJson: '{}',
+          updatedAt: NOW_ISO,
+        },
+        {
+          date: '2026-08-15',
+          steps: 12000,
+          activeZoneMinutes: 50,
+          caloriesKcal: 2800,
+          restingHeartRateBpm: null,
+          hrvMs: null,
+          rawJson: '{}',
+          updatedAt: NOW_ISO,
+        },
+      ])
+      .run();
+    const sparseReq = validateExportWorkbookRequest(
+      { dateMode: 'custom', from: '2025-01-01', to: '2026-12-25', tabs: ['daily-rollup'] },
+      'metric',
+      '7D',
+    );
+    const sparseData = loadExportData(sparseDb.db, sparseReq, { now: NOW });
+    expect(sparseData.windowDays).toBeGreaterThan(400);
+    expect(sparseData.dailyRollup.map((r) => r.date)).toEqual(['2025-02-01', '2026-08-15']);
   });
 
   it('chunks workout_sets queries across more than 500 workouts without hitting SQLite variable limits', async () => {

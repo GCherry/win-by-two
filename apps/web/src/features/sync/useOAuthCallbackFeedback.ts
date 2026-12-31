@@ -4,10 +4,9 @@ import {
   invalidateGoogleDriveExportStatus,
   invalidateSyncedData,
 } from '@wb2/core/hooks';
-import type { OAuthTokenSource } from '@wb2/core/types';
 import { useEffect, useRef, useState } from 'react';
 import { wb2Client } from '../../app/providers.js';
-import type { OAuthCallbackFeedback } from './OAuthFeedbackBanner.js';
+import type { OAuthCallbackFeedback, OAuthFeedbackSource } from './OAuthFeedbackBanner.js';
 
 export const OAUTH_HEALTH_POLL_INTERVAL_MS = 1_500;
 export const OAUTH_HEALTH_POLL_MAX_MS = 20_000;
@@ -44,16 +43,18 @@ function parseOAuthCallbackFromUrl(): ParsedOAuthUrl {
   const rawReason = params.get('reason');
   const hasAuxParams = params.has('nav') || params.has('export');
 
-  const source: OAuthTokenSource | null =
+  const source: OAuthFeedbackSource | null =
     rawSource === 'google-health' || rawSource === 'fitbod' || rawSource === 'google-drive'
       ? rawSource
-      : null;
+      : rawSource === 'google' && rawStatus !== 'connected'
+        ? 'google'
+        : null;
 
   if (!source) {
     return { feedback: null, hasParamsToStrip: hasAuxParams };
   }
 
-  if (rawStatus === 'connected') {
+  if (rawStatus === 'connected' && source !== 'google') {
     if (source === 'google-drive') {
       return {
         feedback: {
@@ -121,7 +122,7 @@ export function useOAuthCallbackFeedback(): {
     if (initial.feedback) {
       if (initial.feedback.source === 'google-drive') {
         void invalidateGoogleDriveExportStatus(queryClient);
-      } else {
+      } else if (initial.feedback.source !== 'google') {
         void invalidateSyncedData(queryClient);
       }
     }
@@ -133,6 +134,7 @@ export function useOAuthCallbackFeedback(): {
       !target ||
       target.status !== 'connected' ||
       target.source === 'google-drive' ||
+      target.source === 'google' ||
       dismissedRef.current
     ) {
       return;

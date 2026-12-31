@@ -393,6 +393,54 @@ describe('OAuth, sync, config, and POSIX DB parity contracts', () => {
         },
       }),
     ).toThrow(/HTTPS/);
+
+    // Redirect URIs allow HTTPS and loopback HTTP (RFC 8252) while rejecting non-loopback HTTP and embedded credentials
+    const loopbackRedirect = loadGoogleOAuthConfig({
+      env: {
+        GOOGLE_CLIENT_ID: 'id',
+        GOOGLE_CLIENT_SECRET: 'sec',
+        GOOGLE_REDIRECT_URI: 'http://[::1]:8765/auth/google/callback',
+        GOOGLE_DRIVE_REDIRECT_URI: 'https://example.com/auth/google-drive/callback',
+      },
+    });
+    expect(loopbackRedirect?.redirectUri).toBe('http://[::1]:8765/auth/google/callback');
+    expect(loopbackRedirect?.driveRedirectUri).toBe('https://example.com/auth/google-drive/callback');
+
+    expect(() =>
+      loadGoogleOAuthConfig({
+        env: {
+          GOOGLE_CLIENT_ID: 'id',
+          GOOGLE_CLIENT_SECRET: 'sec',
+          GOOGLE_REDIRECT_URI: 'http://evil.example/auth/google/callback',
+        },
+      }),
+    ).toThrow(/HTTPS/);
+
+    expect(() =>
+      loadGoogleOAuthConfig({
+        env: {
+          GOOGLE_CLIENT_ID: 'id',
+          GOOGLE_CLIENT_SECRET: 'sec',
+          GOOGLE_DRIVE_REDIRECT_URI: 'https://user:pass@example.com/auth/google-drive/callback',
+        },
+      }),
+    ).toThrow(/credentials/);
+
+    expect(
+      loadFitbodOAuthConfig({
+        env: { FITBOD_REDIRECT_URI: 'http://127.0.0.1:9000/auth/fitbod/callback' },
+      }).redirectUri,
+    ).toBe('http://127.0.0.1:9000/auth/fitbod/callback');
+    expect(() =>
+      loadFitbodOAuthConfig({
+        env: { FITBOD_REDIRECT_URI: 'http://evil.example/auth/fitbod/callback' },
+      }),
+    ).toThrow(/HTTPS/);
+    expect(() =>
+      loadFitbodOAuthConfig({
+        env: { FITBOD_REDIRECT_URI: 'https://user:pass@example.com/auth/fitbod/callback' },
+      }),
+    ).toThrow(/credentials/);
   });
 
   it('contains zero ../google/ imports inside apps/server/src/fitbod/', () => {

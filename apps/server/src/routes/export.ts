@@ -19,6 +19,26 @@ import { handleGoogleOAuthCallback } from './oauth-callback.js';
 const XLSX_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+async function buildValidatedExportWorkbook(
+  ctx: AppRouteContext,
+  rawBody: Record<string, unknown> | null | undefined,
+) {
+  const { dbHandle, resolveGoogleConfig, getNow } = ctx;
+  const settings = getOrInitAppSettings(dbHandle.db);
+  const validated = validateExportWorkbookRequest(
+    rawBody,
+    settings.unitSystem,
+    settings.timeRange,
+  );
+  const googleConfig = resolveGoogleConfig();
+  const data = loadExportData(dbHandle.db, validated, {
+    now: getNow(),
+    googleOAuthConfigured: googleConfig !== null,
+  });
+  const built = await buildExportWorkbook(data);
+  return { built, googleConfig };
+}
+
 export function registerExportRoutes(app: Hono, ctx: AppRouteContext): void {
   const { dbHandle, googleStateStore, resolveGoogleConfig, getNow } = ctx;
 
@@ -70,18 +90,7 @@ export function registerExportRoutes(app: Hono, ctx: AppRouteContext): void {
     }
 
     try {
-      const settings = getOrInitAppSettings(dbHandle.db);
-      const validated = validateExportWorkbookRequest(
-        bodyResult.data,
-        settings.unitSystem,
-        settings.timeRange,
-      );
-      const googleConfig = resolveGoogleConfig();
-      const data = loadExportData(dbHandle.db, validated, {
-        now: getNow(),
-        googleOAuthConfigured: googleConfig !== null,
-      });
-      const built = await buildExportWorkbook(data);
+      const { built } = await buildValidatedExportWorkbook(ctx, bodyResult.data);
 
       return new Response(new Uint8Array(built.buffer), {
         status: 200,
@@ -107,18 +116,7 @@ export function registerExportRoutes(app: Hono, ctx: AppRouteContext): void {
     }
 
     try {
-      const settings = getOrInitAppSettings(dbHandle.db);
-      const validated = validateExportWorkbookRequest(
-        bodyResult.data,
-        settings.unitSystem,
-        settings.timeRange,
-      );
-      const googleConfig = resolveGoogleConfig();
-      const data = loadExportData(dbHandle.db, validated, {
-        now: getNow(),
-        googleOAuthConfigured: googleConfig !== null,
-      });
-      const built = await buildExportWorkbook(data);
+      const { built, googleConfig } = await buildValidatedExportWorkbook(ctx, bodyResult.data);
       const uploaded = await uploadWorkbookToGoogleSheets(
         dbHandle.db,
         googleConfig,

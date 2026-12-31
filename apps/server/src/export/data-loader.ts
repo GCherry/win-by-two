@@ -13,7 +13,6 @@ import { getSyncSourceStatuses } from '../db/settings.js';
 import { evaluateDedupSnapshot } from '../dedup/engine.js';
 import { computeMuscleLoad, computeSetVolumeKg } from '../domain/muscle-load.js';
 import {
-  addDaysToUtcDateStr,
   diffDaysInclusive,
   resolveUtcDateWindow,
   toUtcDateFromTimestamp,
@@ -26,16 +25,16 @@ import {
 } from '../peloton/matching.js';
 import { getPelotonConnectionStatus } from '../peloton/oauth.js';
 import { compareUtf16 } from '../shared/sort.js';
-import { meanOf, parseStringArray } from '../shared/stats.js';
+import { parseStringArray } from '../shared/stats.js';
 import type {
   ExportActivityRow,
-  ExportDailyRollupRow,
   ExportPrRow,
   ExportWorkoutRow,
   ExportWorkoutSetRow,
   LoadedExportData,
 } from './data-types.js';
 import { toPelotonExportFields } from './peloton-columns.js';
+import { buildExportDailyRollup, computeExportMetricAverages } from './rollup-helpers.js';
 import { finiteOrNull, type ValidatedExportRequest } from './validation.js';
 
 export type {
@@ -46,8 +45,6 @@ export type {
   ExportWorkoutSetRow,
   LoadedExportData,
 } from './data-types.js';
-
-const CONTINUOUS_DAILY_ROLLUP_MAX_DAYS = 400;
 
 export function loadExportData(
   db: Wb2Database,
@@ -199,14 +196,16 @@ export function loadExportData(
       workoutId: row.workoutId,
     }));
 
-  // Daily health metrics with in-window latest reading and trailing 30-day Personal Baseline Range
+  // Daily Health Metrics with window-end and per-day trailing 30-day Personal Baseline Ranges
   const dailySlice = reader.readDailyMetrics(exportWindow, {
     baselineDays: BASELINE_LOOKBACK_DAYS,
+    includePerDayBaselines: true,
   });
   const dailyInWindow = dailySlice.inWindow;
   const dailyByDate = new Map(dailyInWindow.map((row) => [row.date, row]));
   const rhrBaseline = dailySlice.rhrBaseline!;
   const hrvBaseline = dailySlice.hrvBaseline!;
+  const perDayBaselines = dailySlice.perDayBaselines ?? new Map();
 
   // Sleep sessions (primary longest session per UTC wake date; raw count kept for metadata)
   const sleepSlice = reader.readSleepSessions(exportWindow);
@@ -254,6 +253,7 @@ export function loadExportData(
       : null;
 
   const muscleSnapshots = reader.readMuscleBalanceSnapshots();
+  const muscleSnapshotsInWindow = reader.countMuscleBalanceSnapshotsInWindow(exportWindow);
   const muscleLoad = computeMuscleLoad({
     range: request.dateMode === 'custom' ? (windowDays <= 30 ? '30D' : '90D') : request.range,
     workoutsInWindow: workoutDbRows,
@@ -261,70 +261,19 @@ export function loadExportData(
     snapshotRows: muscleSnapshots,
   }).allItems;
 
-  // Aggregate daily rollup
-  const workoutsByDate = new Map<string, { count: number; volumeKg: number }>();
-  for (const w of exportWorkouts) {
-    const prev = workoutsByDate.get(w.date) ?? { count: 0, volumeKg: 0 };
-    workoutsByDate.set(w.date, { count: prev.count + 1, volumeKg: prev.volumeKg + w.totalVolumeKg });
-  }
-  const activitiesByDate = new Map<string, { count: number; durationSec: number }>();
-  for (const a of exportActivities) {
-    const prev = activitiesByDate.get(a.date) ?? { count: 0, durationSec: 0 };
-    activitiesByDate.set(a.date, {
-      count: prev.count + 1,
-      durationSec: prev.durationSec + a.durationSec,
-    });
-  }
-
-  let rollupDates: string[];
-  if (windowDays <= CONTINUOUS_DAILY_ROLLUP_MAX_DAYS) {
-    rollupDates = [];
-    for (let i = 0; i < windowDays; i += 1) {
-      rollupDates.push(addDaysToUtcDateStr(windowStartDate, i));
-    }
-  } else {
-    const active = new Set<string>([
-      ...dailyByDate.keys(),
-      ...sleepByDate.keys(),
-      ...bodyByDate.keys(),
-      ...workoutsByDate.keys(),
-      ...activitiesByDate.keys(),
-    ]);
-    rollupDates = [...active].sort(compareUtf16);
-  }
-
-  const dailyRollup: ExportDailyRollupRow[] = rollupDates.map((date) => {
-    const dm = dailyByDate.get(date);
-    const sl = sleepByDate.get(date);
-    const bd = bodyByDate.get(date);
-    const wk = workoutsByDate.get(date);
-    const ac = activitiesByDate.get(date);
-    const hasRhr = dm && finiteOrNull(dm.restingHeartRateBpm) !== null;
-    const hasHrv = dm && finiteOrNull(dm.hrvMs) !== null;
-    return {
-      date,
-      steps: dm ? finiteOrNull(dm.steps) : null,
-      activeZoneMinutes: dm ? finiteOrNull(dm.activeZoneMinutes) : null,
-      caloriesKcal: dm ? finiteOrNull(dm.caloriesKcal) : null,
-      restingHeartRateBpm: dm ? finiteOrNull(dm.restingHeartRateBpm) : null,
-      rhrBaselineLowBpm: hasRhr ? rhrBaseline.min : null,
-      rhrBaselineHighBpm: hasRhr ? rhrBaseline.max : null,
-      hrvMs: dm ? finiteOrNull(dm.hrvMs) : null,
-      hrvBaselineLowMs: hasHrv ? hrvBaseline.min : null,
-      hrvBaselineHighMs: hasHrv ? hrvBaseline.max : null,
-      sleepDurationSec: sl ? finiteOrNull(sl.durationSec) : null,
-      sleepEfficiencyPct: sl ? finiteOrNull(sl.efficiency) : null,
-      deepSleepSec: sl ? finiteOrNull(sl.deepSec) : null,
-      lightSleepSec: sl ? finiteOrNull(sl.lightSec) : null,
-      remSleepSec: sl ? finiteOrNull(sl.remSec) : null,
-      awakeSleepSec: sl ? finiteOrNull(sl.awakeSec) : null,
-      weightKg: bd?.weightKg ?? null,
-      bodyFatPct: bd?.bodyFatPct ?? null,
-      workoutsCount: wk?.count ?? 0,
-      workoutVolumeKg: wk?.volumeKg ?? 0,
-      activitiesCount: ac?.count ?? 0,
-      activityDurationSec: ac?.durationSec ?? 0,
-    };
+  const dailyRollup = buildExportDailyRollup({
+    windowStartDate,
+    windowDays,
+    dailyByDate,
+    sleepByDate,
+    bodyByDate,
+    perDayBaselines,
+    exportWorkouts,
+    exportActivities,
+  });
+  const averages = computeExportMetricAverages({
+    dailyInWindow,
+    primarySleepSessions: sleepSlice.primarySessions,
   });
 
   const sources = getSyncSourceStatuses(db, {
@@ -347,7 +296,11 @@ export function loadExportData(
     sources,
     pelotonStatus,
     pelotonRowsInRange,
-    fitbodRowsInRange: exportWorkouts.length + exportPrs.length,
+    fitbodRowsInRange:
+      exportWorkouts.length +
+      exportPrs.length +
+      strengthSlice.inWindow.length +
+      muscleSnapshotsInWindow,
     googleHealthRowsInRange:
       dailyInWindow.length +
       sleepSlice.rawRows.length +
@@ -365,34 +318,6 @@ export function loadExportData(
     latestBodyFatPct,
     rhrBaseline,
     hrvBaseline,
-    avgSleepSec: meanOf(
-      sleepSlice.primarySessions
-        .map((s) => finiteOrNull(s.durationSec))
-        .filter((v): v is number => v !== null),
-    ),
-    avgSleepEfficiencyPct: meanOf(
-      sleepSlice.primarySessions
-        .map((s) => finiteOrNull(s.efficiency))
-        .filter((v): v is number => v !== null),
-    ),
-    avgHrvMs: meanOf(
-      dailyInWindow.map((r) => finiteOrNull(r.hrvMs)).filter((v): v is number => v !== null),
-    ),
-    avgRhrBpm: meanOf(
-      dailyInWindow
-        .map((r) => finiteOrNull(r.restingHeartRateBpm))
-        .filter((v): v is number => v !== null),
-    ),
-    avgSteps: meanOf(
-      dailyInWindow.map((r) => finiteOrNull(r.steps)).filter((v): v is number => v !== null),
-    ),
-    avgAzm: meanOf(
-      dailyInWindow
-        .map((r) => finiteOrNull(r.activeZoneMinutes))
-        .filter((v): v is number => v !== null),
-    ),
-    avgCaloriesKcal: meanOf(
-      dailyInWindow.map((r) => finiteOrNull(r.caloriesKcal)).filter((v): v is number => v !== null),
-    ),
+    ...averages,
   };
 }

@@ -133,52 +133,58 @@ Completed Dec 31, 2026 10:28:54 AM PST — Created branch `chore/export-followup
 
 ### Phase 1A: `@wb2/core` & Server Hardening, Modularity Cleanup, `wb2 export` CLI & Server Tests
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent (`Engineering`) — pending
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 31, 2026 10:29:00 AM PST
 
-- [ ] Update `packages/core/src/types/export.ts` (`'storage_quota_exceeded'`), `packages/core/src/api/transport.ts` (strip leading `[.-]+` + `createWb2ApiErrorFromResponse`), `api/index.ts`, `api/export-client.ts`, and `packages/core/src/__tests__/export.test.ts`.
-- [ ] Validate `redirectUri` and `driveRedirectUri` in `apps/server/src/google/config.ts` (and unify config return) plus `redirectUri` in `apps/server/src/fitbod/config.ts` with `allowInsecureLocalEndpoints = true` strictly for redirect URIs.
-- [ ] Classify Google Drive v3 `403` `rateLimitExceeded`, `userRateLimitExceeded`, and `storageQuotaExceeded` as `requiresReconnect: false` and restrict `webViewLink` hostnames to `docs.google.com` / `drive.google.com` in `apps/server/src/export/google-drive.ts`.
-- [ ] Emit neutral `oauth=google` on shared `/auth/google/callback` when `state` is missing/expired (`apps/server/src/shared/oauth-callback.ts`, `apps/server/src/routes/oauth-callback.ts`), preserving `oauth=google-drive` on `/auth/google-drive/callback` and `pending.tokenSource` on valid state.
-- [ ] Compute true per-day **Personal Baseline Range** values inside `apps/server/src/db/fitness-reader/health-readers.ts`, add in-window `muscleBalanceSnapshots` counting in `training-readers.ts` / `index.ts`, include snapshot tables in `fitbodRowsInRange`, and split `apps/server/src/export/rollup-helpers.ts` from `data-loader.ts`.
-- [ ] Apply `sanitizeSpreadsheetText` to `Summary Report` col 3 PR subtitle, wrap `kgToDisplayWeight` / `metersToDisplayDistance` outputs in `finiteOrNull`, extract `apps/server/src/export/summary-sheet.ts` from `workbook-builder.ts`, and extract `buildValidatedExportWorkbook` in `apps/server/src/routes/export.ts`.
-- [ ] Add cache-first offline `.xlsx` `wb2 export` CLI (`apps/server/src/export/cli.ts`), wire in `apps/server/src/cli.ts`, and document in `README.md`.
-- [ ] Add server/CLI tests across `export-workbook.test.ts`, `export-routes.test.ts`, `oauth-parity.test.ts`, and `cli.test.ts`.
+- [x] Update `packages/core/src/types/export.ts` (`'storage_quota_exceeded'`), `packages/core/src/api/transport.ts` (strip leading `[.-]+` + `createWb2ApiErrorFromResponse`), `api/index.ts`, `api/export-client.ts`, and `packages/core/src/__tests__/export.test.ts`.
+- [x] Validate `redirectUri` and `driveRedirectUri` in `apps/server/src/google/config.ts` (and unify config return) plus `redirectUri` in `apps/server/src/fitbod/config.ts` with `allowInsecureLocalEndpoints = true` strictly for redirect URIs.
+- [x] Classify Google Drive v3 `403` `rateLimitExceeded`, `userRateLimitExceeded`, and `storageQuotaExceeded` as `requiresReconnect: false` and restrict `webViewLink` hostnames to `docs.google.com` / `drive.google.com` in `apps/server/src/export/google-drive.ts`.
+- [x] Emit neutral `oauth=google` on shared `/auth/google/callback` when `state` is missing/expired (`apps/server/src/shared/oauth-callback.ts`, `apps/server/src/routes/oauth-callback.ts`), preserving `oauth=google-drive` on `/auth/google-drive/callback` and `pending.tokenSource` on valid state.
+- [x] Compute true per-day **Personal Baseline Range** values inside `apps/server/src/db/fitness-reader/health-readers.ts`, add in-window `muscleBalanceSnapshots` counting in `training-readers.ts` / `index.ts`, include snapshot tables in `fitbodRowsInRange`, and split `apps/server/src/export/rollup-helpers.ts` from `data-loader.ts`.
+- [x] Apply `sanitizeSpreadsheetText` to `Summary Report` col 3 PR subtitle, wrap `kgToDisplayWeight` / `metersToDisplayDistance` outputs in `finiteOrNull`, extract `apps/server/src/export/summary-sheet.ts` from `workbook-builder.ts`, and extract `buildValidatedExportWorkbook` in `apps/server/src/routes/export.ts`.
+- [x] Add cache-first offline `.xlsx` `wb2 export` CLI (`apps/server/src/export/cli.ts`), wire in `apps/server/src/cli.ts`, and document in `README.md`.
+- [x] Add server/CLI tests across `export-workbook.test.ts`, `export-routes.test.ts`, `oauth-parity.test.ts`, and `cli.test.ts`.
 
 #### Verification Plan
 
 - `pnpm --filter @wb2/core test && pnpm --filter @wb2/server test` exits `0` with all new regression tests passing.
+  - **Red first:** Confirmed 6 new regression assertions failed before implementation (`cli.test.ts` `wb2 export --help`, `export-routes.test.ts` `403 rateLimitExceeded` + neutral `oauth=google`, `export-workbook.test.ts` per-day baseline row 5 vs row 6 & day 5 vs day 10, `oauth-parity.test.ts` non-loopback `GOOGLE_REDIRECT_URI`).
+  - **Green (full `pnpm verify` exit `0`):** `@wb2/core` `4/4` files (`41/41` tests); `@wb2/server` `43/43` passed files + `3` skipped opt-in live tests (`281` passed, `3` skipped). `oauth-lifecycle.test.ts` (`9/9`), `google-parsers.test.ts` (`8/8`), `security-contracts.test.ts` (`5/5`), `export-workbook.test.ts` (`6/6`), `export-routes.test.ts` (`5/5`), `oauth-parity.test.ts` (`7/7`), and `cli.test.ts` (`8/8`) all passed.
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 31, 2026 10:37:36 AM PST — Hardened `@wb2/core` filename sanitization and error creation, Google/Fitbod redirect URI validation, Drive `403` rate-limit/quota classification, `webViewLink` hostname allowlisting, neutral missing-state `/auth/google/callback` dispatch (`oauth=google`), per-day **Personal Baseline Range** calculation in `fitness-reader/health-readers.ts`, snapshot counts in `fitbodRowsInRange`, PR subtitle sanitization, `finiteOrNull` display-unit guards, route preamble extraction, file splits (`rollup-helpers.ts`, `summary-sheet.ts`), and added the offline cache-first `wb2 export` CLI (using direct `lstatSync` to eliminate `existsSync` TOCTOU, symlink checks via `assertNoUserSymlinkComponents`, and atomic `0o700`/`0o600` writes). Documented `pnpm wb2 export` in `README.md`.
 
 ### Phase 1B: Web `ExportModal` & `GoogleDriveConnectionCard` Polish, Modularity & Web/E2E Tests
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent (`Engineering`) — pending
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Engineering`) — Dec 31, 2026 10:32:30 AM PST
 
-- [ ] Extend `OAuthFeedbackBanner.tsx` and `useOAuthCallbackFeedback.ts` to support error-only neutral `'google'` feedback (`"Google:"`, no polling/invalidation).
-- [ ] Guard non-compact `Reconnect` in `GoogleDriveConnectionCard.tsx` and error-banner `Reconnect Google Drive` in `ExportModalBanners.tsx` on `isConfigured` / `oauthConfigured`.
-- [ ] Extract `ExportModalBanners.tsx`, group feedback into a discriminated union `ExportFeedbackState`, focus `Full Workbook (6 tabs)` on `showModal()`, guard Safari light-dismiss (`dialog.open`, `event.target === dialog`), ignore late mutation resolutions via `modalSessionRef`, and render `OAuthFeedbackBanner` inline inside `ExportModal` (suppressing duplicate in `AppShell`).
-- [ ] Update `apps/web/src/features/export/__tests__/ExportModal.test.tsx` (disconnect flow, `needs-reconnect`/`expiringSoon`/`!oauthConfigured`, reopen focus, mid-flight close, Safari light-dismiss, top-layer OAuth error banner) and assert Escape dismiss in `apps/web/e2e/app-shell.spec.ts`.
+- [x] Extend `OAuthFeedbackBanner.tsx` and `useOAuthCallbackFeedback.ts` to support error-only neutral `'google'` feedback (`"Google:"`, no polling/invalidation).
+- [x] Guard non-compact `Reconnect` in `GoogleDriveConnectionCard.tsx` and error-banner `Reconnect Google Drive` in `ExportModalBanners.tsx` on `isConfigured` / `oauthConfigured`.
+- [x] Extract `ExportModalBanners.tsx`, group feedback into a discriminated union `ExportFeedbackState`, focus `Full Workbook (6 tabs)` on `showModal()`, guard Safari light-dismiss (`dialog.open`, `event.target === dialog`), ignore late mutation resolutions via `modalSessionRef`, and render `OAuthFeedbackBanner` inline inside `ExportModal` (suppressing duplicate in `AppShell`).
+- [x] Update `apps/web/src/features/export/__tests__/ExportModal.test.tsx` (disconnect flow, `needs-reconnect`/`expiringSoon`/`!oauthConfigured`, reopen focus, mid-flight close, Safari light-dismiss, top-layer OAuth error banner) and assert Escape dismiss in `apps/web/e2e/app-shell.spec.ts`.
 
 #### Verification Plan
 
 - `pnpm verify`, `pnpm audit --prod --audit-level=high`, `pnpm test:e2e`, and `guard.py --check-probes` all exit `0` with zero ESLint warnings.
+  - **`pnpm verify` (`exit 0`):** `eslint .` (`0` errors, `0` warnings — all files under `max-lines: 500`), `pnpm -r typecheck` (`core`, `server`, `web`), `pnpm build` (`core`, `server`, `web` Vite 8.4.4 in `7.47s`), `pnpm -r test` (`@wb2/core`: `41/41`; `@wb2/web`: `9/9` files / `56/56` tests; `@wb2/server`: `43` passed, `3` skipped live / `281` passed, `3` skipped), `node scripts/validate-repo.mjs` (`9/9` checks).
+  - **`pnpm audit --prod --audit-level=high` (`exit 0`):** `No known vulnerabilities found`.
+  - **`python3 .../guard.py --check-probes` (`exit 0`):** `[PASS] Zero [DEBUG-...] probes detected.`
+  - **`pnpm test:e2e` (`exit 0`):** `9 passed (26.4s)` in headless Chromium (including Top Bar Export modal offline `.xlsx` download + `Escape` dismiss).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Dec 31, 2026 10:37:36 AM PST — Applied **Modern Web Guidance** (`light-dismiss-a-dialog`, `dialog`) patterns: added `OAuthFeedbackSource` (`'google'` error-only, no polling), guarded non-compact `Reconnect` and modal error-banner `Reconnect Google Drive` on `isConfigured`/`oauthConfigured`, extracted `ExportModalBanners.tsx` with grouped `ExportFeedbackState`, focused `Full Workbook (6 tabs)` on `showModal()`, guarded Safari light-dismiss on `dialog.open` + `event.target === dialog`, added `modalSessionRef` stale-mutation guard, moved `google-drive` / `google` `OAuthFeedbackBanner` into the open `<dialog>` top layer (`AppShell.tsx`), expanded `ExportModal.test.tsx`, and added `Escape` dismiss assertion to `apps/web/e2e/app-shell.spec.ts`.
 
 ## Wave 2: Review, Acceptance Check & PR Release <!-- serial -->
 
-**Triggered by:** Pending Wave 1 completion
+**Triggered by:** Wave 1 completion (`pnpm verify` + `pnpm test:e2e` green) — Dec 31, 2026 10:37:36 AM PST
 
 ### Phase 2: Two-Axis `Reviewer` (`L2`), `Planner` `Acceptance Check` (`T4`) & `Release` (`T5` `pre-merge`)
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Pending Wave 1 completion
+Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent (`Coordinator`) — Dec 31, 2026 10:37:36 AM PST
 
 - [ ] Run fresh read-only `Reviewer` (`L2`) 2-axis code review at verified `HEAD` SHA until both axes are `clean` (`guard.py --check-clean` exit `0`).
 - [ ] Run fresh read-only `Planner` `Acceptance Check` (`T4`) grading all plan items and all 19 Issue `#96` checkboxes (`met`).
@@ -191,12 +197,16 @@ Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Phase Summary
 
-_(write when phase completes)_
+_(write when Phase 2 completes)_
 
 ## Final Recap
 
-_(write when all phases complete)_
+- Completed all 19 items from Issue `#96` (server & security hardening, Web `ExportModal` & `GoogleDriveConnectionCard` polish, modularity splits under ESLint `max-lines: 500`, expanded unit/RTL/E2E test coverage, and offline cache-first `wb2 export` CLI).
+- Preserved all existing architectural invariants: zero `=== 'google-health'` expressions in `routes/oauth-callback.ts`, provider-agnostic `domain/biometric-baseline.ts`, strict `fitbod/` <-> `google/` isolation, Expo-portable `@wb2/core`, zero SQLite migrations, zero lockfile changes, and untouched `gh-pages` / `oauth-client.json`.
+- Verification passed sequentially with zero errors and zero warnings: `pnpm verify`, `pnpm audit --prod --audit-level=high`, `guard.py --check-probes`, and `pnpm test:e2e` (`9/9`).
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- Two-way door PR against `main` (`chore/export-followup-hardening-and-cli`, zero schema migrations, zero lockfile/dependency changes, zero `gh-pages` changes).
+- Halt at human merge gate (`Auto-Merge: off` on `main`); after squash-merge, GitHub Actions runs CI/security checks and `issue-hygiene.yml` strips `work-started` upon closure of `#96`.
+

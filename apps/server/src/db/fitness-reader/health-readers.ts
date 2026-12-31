@@ -21,6 +21,7 @@ import {
   matchesUpToEnd,
   resolveSqlBounds,
   type BodyMeasurementWindowSlice,
+  type DailyBiometricBaselinePair,
   type DailyMetricsWindowSlice,
   type DatedSleepSessionRow,
   type FitnessReadWindow,
@@ -32,7 +33,8 @@ import {
 /**
  * Reads daily Health Metric rows and optionally hydrates Personal Baseline Ranges.
  * Latest HRV and RHR readings always come strictly from in-window rows (ADR-0004),
- * while trailing samples span `baselineDays` ending on the window end date.
+ * while trailing samples span `baselineDays` ending on the window end date (or per row
+ * date when `includePerDayBaselines` is enabled).
  */
 export function readDailyMetrics(
   db: Wb2Database,
@@ -41,6 +43,7 @@ export function readDailyMetrics(
 ): DailyMetricsWindowSlice {
   const { startDate, endDate } = getWindowDateBounds(window);
   const hasBaseline = options?.baselineDays !== undefined;
+  const includePerDayBaselines = options?.includePerDayBaselines === true;
   const safeBaselineDays = hasBaseline
     ? clampLookbackDays(options.baselineDays, BASELINE_LOOKBACK_DAYS, 1)
     : undefined;
@@ -50,9 +53,16 @@ export function readDailyMetrics(
       : null;
 
   const conds: SQL[] = [lte(dailyHealthMetrics.date, endDate)];
-  if (startDate !== null) {
-    const earliestNeeded =
+  const unboundedStart = window.kind === 'utc-dates' && window.unboundedSqlStart;
+  if (startDate !== null && !unboundedStart) {
+    let earliestNeeded =
       baselineSpan && baselineSpan.startDate < startDate ? baselineSpan.startDate : startDate;
+    if (includePerDayBaselines && safeBaselineDays !== undefined) {
+      const startTrailing = resolveTrailingUtcDateWindow(startDate, safeBaselineDays).startDate;
+      if (startTrailing < earliestNeeded) {
+        earliestNeeded = startTrailing;
+      }
+    }
     conds.push(gte(dailyHealthMetrics.date, earliestNeeded));
   }
 
@@ -90,6 +100,49 @@ export function readDailyMetrics(
     .map((row) => row.restingHeartRateBpm)
     .filter((v): v is number => v !== null && Number.isFinite(v));
 
+  let perDayBaselines: Map<string, DailyBiometricBaselinePair> | undefined;
+  if (includePerDayBaselines) {
+    perDayBaselines = new Map<string, DailyBiometricBaselinePair>();
+    for (const row of inWindow) {
+      const daySpan = resolveTrailingUtcDateWindow(row.date, safeBaselineDays);
+      const dayHrvSamples: number[] = [];
+      const dayRhrSamples: number[] = [];
+      for (const candidate of rows) {
+        if (candidate.date < daySpan.startDate) continue;
+        if (candidate.date > daySpan.endDate) break;
+        if (candidate.hrvMs !== null && Number.isFinite(candidate.hrvMs)) {
+          dayHrvSamples.push(candidate.hrvMs);
+        }
+        if (
+          candidate.restingHeartRateBpm !== null &&
+          Number.isFinite(candidate.restingHeartRateBpm)
+        ) {
+          dayRhrSamples.push(candidate.restingHeartRateBpm);
+        }
+      }
+      perDayBaselines.set(row.date, {
+        hrv: computeBiometricBaseline({
+          latestValue: row.hrvMs,
+          explicitRange: extractGooglePersonalRange(
+            row.rawJson,
+            'daily-heart-rate-variability',
+          ),
+          trailingSamples: dayHrvSamples,
+          lookbackDays: safeBaselineDays,
+        }),
+        rhr: computeBiometricBaseline({
+          latestValue: row.restingHeartRateBpm,
+          explicitRange: extractGooglePersonalRange(
+            row.rawJson,
+            'daily-resting-heart-rate',
+          ),
+          trailingSamples: dayRhrSamples,
+          lookbackDays: safeBaselineDays,
+        }),
+      });
+    }
+  }
+
   return {
     rows,
     inWindow,
@@ -114,6 +167,7 @@ export function readDailyMetrics(
       trailingSamples: trailingRhr,
       lookbackDays: safeBaselineDays,
     }),
+    ...(perDayBaselines ? { perDayBaselines } : {}),
   };
 }
 

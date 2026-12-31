@@ -109,6 +109,9 @@ export function AppShell() {
     );
 
   const { feedback: oauthFeedback, dismiss: dismissOAuthFeedback } = useOAuthCallbackFeedback();
+  const showOAuthInExportModal =
+    isExportModalOpen &&
+    (oauthFeedback?.source === 'google-drive' || oauthFeedback?.source === 'google');
 
   useEffect(() => {
     if (!autoSyncTriggeredRef.current && healthQuery.isSuccess) {
@@ -348,7 +351,10 @@ export function AppShell() {
         </header>
 
         {/* Dismissible Post-Reconnect OAuth Feedback Banner */}
-        <OAuthFeedbackBanner feedback={oauthFeedback} onDismiss={dismissOAuthFeedback} />
+        <OAuthFeedbackBanner
+          feedback={showOAuthInExportModal ? null : oauthFeedback}
+          onDismiss={dismissOAuthFeedback}
+        />
 
         {/* Non-blocking Reconnect, Expiry & Sync Error Banner */}
         <ReconnectBanner
@@ -373,7 +379,10 @@ export function AppShell() {
       </div>
 
       <AskWb2Drawer />
-      <ExportModal />
+      <ExportModal
+        oauthFeedback={showOAuthInExportModal ? oauthFeedback : null}
+        onDismissOAuthFeedback={dismissOAuthFeedback}
+      />
     </div>
   );
 }
