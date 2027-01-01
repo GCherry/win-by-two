@@ -78,6 +78,7 @@ export function createAskWb2StreamController(
 ): AskWb2StreamController {
   const createAbortController = options.createAbortController ?? createDefaultAbortController;
   let activeController: Wb2AbortController | null = null;
+  let currentRunId = 0;
 
   const stop = () => {
     activeController?.abort();
@@ -91,12 +92,14 @@ export function createAskWb2StreamController(
       return;
     }
 
+    const runId = ++currentRunId;
     const controller = createAbortController();
     activeController = controller;
     options.onStateChange(createInitialAskStreamState(trimmed, input.conversationId));
 
     let streamedConvId: string | null = input.conversationId;
     let doneReceived = false;
+    let streamFailed = false;
     const startedWithoutConversation = input.conversationId === null;
 
     const handleEvent = (ev: AskWb2StreamEvent) => {
@@ -126,13 +129,8 @@ export function createAskWb2StreamController(
         },
         { onEvent: handleEvent, signal: controller.signal },
       );
-      if (streamedConvId) {
-        await invalidateConversations(options.queryClient, streamedConvId);
-      }
-      if (doneReceived && activeController === controller) {
-        options.onStateChange(null);
-      }
     } catch (err) {
+      streamFailed = true;
       if (!controller.signal.aborted && activeController === controller) {
         const message =
           err instanceof Error ? err.message : 'Failed to stream response from Ask WB2.';
@@ -143,6 +141,13 @@ export function createAskWb2StreamController(
         activeController = null;
         options.onStateChange((prev) => reduceAskStreamStop(prev));
       }
+    }
+
+    if (streamedConvId) {
+      await invalidateConversations(options.queryClient, streamedConvId);
+    }
+    if (!streamFailed && doneReceived && runId === currentRunId) {
+      options.onStateChange(null);
     }
   };
 

@@ -121,11 +121,11 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 #### Verification Plan
 
 - `pnpm --filter @wb2/core typecheck` — exit `0` (strict `lib: ["ES2022"]`, zero DOM globals).
-- `pnpm --filter @wb2/core test` — exit `0` (`5` files, `49` tests passed; new `ask-session.test.ts` failed before and passed after).
+- `pnpm --filter @wb2/core test` — exit `0` (`5` files, `50` tests passed; new `ask-session.test.ts` includes 9 unit tests covering reducer, `resolveActiveConversationId`, `streamAsk` error details, abort cache sync, and session controller).
 
 #### Phase Summary
 
-Completed Jan 01, 2027 01:23:00 PM PST. Added Expo-portable Ask WB2 stream state types and pure reducer/targeting helpers in `packages/core/src/domain/conversations.ts`, upgraded `Wb2Client.streamAsk` in `packages/core/src/api/index.ts` to preserve `Wb2ApiError.code`/`requiresReconnect` with `expo/fetch` JSDoc, and implemented DOM-free `createAskWb2StreamController` in `packages/core/src/hooks/ask-session.ts` with 8 dedicated unit tests.
+Completed Jan 01, 2027 01:36:00 PM PST. Added Expo-portable Ask WB2 stream state types and pure reducer/targeting helpers in `packages/core/src/domain/conversations.ts`, upgraded `Wb2Client.streamAsk` in `packages/core/src/api/index.ts` to preserve `Wb2ApiError.code`/`requiresReconnect` with `expo/fetch` JSDoc (removing unused `extractApiErrorMessage` in `transport.ts`), and implemented DOM-free `createAskWb2StreamController` in `packages/core/src/hooks/ask-session.ts` with `runId`-guarded cleanup and post-`start` abort invalidation.
 
 ## Wave 2: Split `ShellStateProvider` & Unify OAuth URL / Health Sync Watcher <!-- serial -->
 
@@ -136,22 +136,22 @@ Completed Jan 01, 2027 01:23:00 PM PST. Added Expo-portable Ask WB2 stream state
 Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Agent — Jan 01, 2027 01:19:00 PM PST
 
-- [x] Extract `AskWb2SessionProvider` (`apps/web/src/features/ask-wb2/AskWb2SessionProvider.tsx`) backed by `createAskWb2StreamController` from `@wb2/core/hooks`, exposing `useAskWb2Session` (state + actions) and `useAskWb2SessionActions` (stable actions), resolving active **Conversation** ID from `wb2Keys.conversations()` cache, and enforcing Decision A2 (no focus hijack on `done`) and Decision A3 (consistent `resolvedActiveId` targeting for `AskWb2View`, `AskWb2Drawer`, and `submitQuickAsk`).
+- [x] Extract `AskWb2SessionProvider` (`apps/web/src/features/ask-wb2/AskWb2SessionProvider.tsx`) backed by `createAskWb2StreamController` from `@wb2/core/hooks`, exposing `useAskWb2Session` (state + actions) and `useAskWb2SessionActions` (stable actions), resolving active **Conversation** ID from `wb2Keys.conversations()` cache (passing `streamingConversationId`), guarding single-flight before resetting switch state, and enforcing Decision A2 (no focus hijack on `done`/`start`) and Decision A3 (consistent `resolvedActiveId` targeting for `AskWb2View`, `AskWb2Drawer`, and `submitQuickAsk`).
 - [x] Trim `apps/web/src/app/providers.tsx` to `ShellPreferencesProvider` (nav, `workoutsTab`, `isAskDrawerOpen`, `isExportModalOpen`, `AppSettings` + setters) and wrap `AskWb2SessionProvider` inside `AppProviders` so active streams survive `AskWb2View` ↔ `AskWb2Drawer` toggles.
 - [x] Update Ask WB2 consumers (`AskWb2View.tsx`, `AskWb2Drawer.tsx`, `ConversationHistoryPanel.tsx`, `AskWb2RightRailWidget.tsx`) to consume `useAskWb2Session` / `useAskWb2SessionActions`, and gate `StreamingAssistantBubble` strictly on `isAskStreamForConversation(askStreamState, resolvedActiveId)`.
 - [x] Add failing-before regression tests in `apps/web/src/__tests__/AskWb2.test.tsx` proving:
-  1. Clicking a benchmark chip on initial load (and via Dashboard right-rail `submitQuickAsk`) targets `conversations[0]` instead of sending `conversationId: null`.
-  2. Switching to a second **Conversation** mid-stream hides `StreamingAssistantBubble` in the other **Conversation** and does not yank focus back on `done`, while still invalidating the streamed **Conversation**.
-  3. Non-Ask consumers of `useShellPreferences` do **not** re-render on SSE `delta` events.
+  1. Clicking a benchmark chip on initial load in `AskWb2View`, `AskWb2Drawer`, and Dashboard right-rail `submitQuickAsk` targets `conversations[0]` instead of sending `conversationId: null`.
+  2. Switching to a second **Conversation** mid-stream hides `StreamingAssistantBubble` in the other **Conversation** and does not yank focus back on `done` (or when a blocked concurrent chip click occurs before `start`), while still invalidating the streamed **Conversation** and keeping a stopped newly created **Conversation** targeted on follow-up.
+  3. Non-Ask `useShellPreferences` and action-only `useAskWb2SessionActions` consumers do **not** re-render on SSE `delta` events.
   4. Active streams survive toggling from `AskWb2Drawer` to full `AskWb2View`.
 
 #### Verification Plan
 
-- `pnpm --filter @wb2/web test src/__tests__/AskWb2.test.tsx` — exit `0` (`9` tests passed; regression tests failed before and passed after).
+- `pnpm --filter @wb2/web test src/__tests__/AskWb2.test.tsx` — exit `0` (`10` tests passed; regression tests failed before and passed after).
 
 #### Phase Summary
 
-Completed Jan 01, 2027 01:25:00 PM PST. Split `ShellPreferencesProvider` (`apps/web/src/app/providers.tsx`) from `AskWb2SessionProvider` (`apps/web/src/features/ask-wb2/AskWb2SessionProvider.tsx`) with separate state and stable action contexts, migrated all Ask WB2 consumers, scoped `StreamingAssistantBubble` strictly to `targetConversationId`, and added 4 regression tests in `AskWb2.test.tsx`.
+Completed Jan 01, 2027 01:36:00 PM PST. Split `ShellPreferencesProvider` (`apps/web/src/app/providers.tsx`) from `AskWb2SessionProvider` (`apps/web/src/features/ask-wb2/AskWb2SessionProvider.tsx`) with separate state and stable action contexts, migrated all Ask WB2 consumers, scoped `StreamingAssistantBubble` strictly to `targetConversationId`, hardened single-flight switch protection and post-abort targeting, and added 5 regression tests in `AskWb2.test.tsx`.
 
 ### Phase 3: Unify OAuth Launch/Return URL Parsing & Drive Sync Refresh From Single `2_000ms` Health Poll
 
@@ -160,11 +160,11 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 - [x] Consolidate `?nav=`, `?export=`, `?oauth=`, `?status=`, `?reason=` URL parsing and `history.replaceState` parameter cleanup into `apps/web/src/features/sync/oauth-links.ts` (`parseReturnUrlIntent`, `stripReturnUrlParamsFromLocation`), reused by `ShellPreferencesProvider` initial state and `useOAuthCallbackFeedback`.
 - [x] Remove the duplicate `1_500ms` `setInterval` (`OAUTH_HEALTH_POLL_INTERVAL_MS`) from `apps/web/src/features/sync/useOAuthCallbackFeedback.ts`, driving OAuth banner settlement (including already-settled initial fetch and `20_000ms` background-sync copy timeout) and automatic `invalidateSyncedData(queryClient)` on any `'syncing' → idle` transition across `sources` and `peloton` from `healthQueryOptions`'s single `2_000ms` `refetchInterval`.
-- [x] Update `apps/web/src/__tests__/AppShell.test.tsx` to cover: unified URL parsing/cleanup, OAuth banner settlement via the single `2_000ms` health poll (asserting exact 11 calls over 20.5s with zero duplicate `1.5s` interval), unmount cleanup + `20_000ms` timeout copy transition, and automatic `invalidateSyncedData` when an external sync (`wb2 sync` CLI) transitions `/api/health` from `'syncing'` to `'connected'`.
+- [x] Update `apps/web/src/__tests__/AppShell.test.tsx` to cover: unified URL parsing/cleanup, OAuth banner settlement via the single `2_000ms` health poll (asserting exact 11 calls over 20.5s with zero duplicate `1.5s` interval), already-settled initial `/api/health`, unmount cleanup + `20_000ms` timeout copy transition, and automatic `invalidateSyncedData` when an external sync (`wb2 sync` CLI or Peloton) transitions `/api/health` from `'syncing'` to `'connected'`.
 
 #### Verification Plan
 
-- `pnpm verify` — exit `0` (`eslint .`, `pnpm -r typecheck`, `pnpm build`, `pnpm -r test`: `@wb2/core` 49 passed, `@wb2/web` 61 passed, `@wb2/server` 281 passed / 3 live skipped, `node scripts/validate-repo.mjs` 9/9 PASS).
+- `pnpm verify` — exit `0` (`eslint .`, `pnpm -r typecheck`, `pnpm build`, `pnpm -r test`: `@wb2/core` 50 passed, `@wb2/web` 63 passed, `@wb2/server` 281 passed / 3 live skipped, `node scripts/validate-repo.mjs` 9/9 PASS).
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --root /home/antigravity/GCherry/win-by-two --check-probes` — exit `0` (zero debug probes).
 - `pnpm test:e2e` — CI-deferred (Playwright browsers absent in headless VM; verified in PR GitHub Actions CI).
 

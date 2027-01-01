@@ -875,4 +875,84 @@ describe('AppShell', () => {
       window.history.replaceState({}, '', '/');
     }
   });
+
+  it('settles OAuth feedback immediately when initial /api/health is already connected and invalidates on Peloton syncing -> idle', async () => {
+    vi.useFakeTimers();
+    try {
+      window.history.replaceState({}, '', '/?oauth=fitbod&status=connected');
+      let pelotonSyncing = true;
+      const fetchMock = vi.fn(async (input: string) => {
+        if (input === '/api/settings') {
+          return new Response(
+            JSON.stringify(getDefaultAppSettings(DEFAULT_TEST_NOW_ISO)),
+            { status: 200 },
+          );
+        }
+        if (input === '/api/health') {
+          const pelotonState = pelotonSyncing ? 'syncing' : 'connected';
+          return new Response(
+            JSON.stringify({
+              status: 'ok',
+              service: 'wb2-server',
+              version: '0.1.0',
+              timestamp: DEFAULT_TEST_NOW_ISO,
+              sources: [
+                {
+                  source: 'fitbod',
+                  label: 'Fitbod MCP',
+                  state: 'connected',
+                  lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+                  detail: 'Synced',
+                },
+              ],
+              peloton: {
+                state: pelotonState,
+                lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+                detail: pelotonState === 'connected' ? 'Synced' : 'Syncing…',
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: 'Not mocked' }), { status: 404 });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const queryClient = createTestQueryClient();
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+      const { unmount } = render(
+        <AppProviders queryClient={queryClient}>
+          <AppShell />
+        </AppProviders>,
+      );
+
+      // Initial /api/health already has fitbod connected -> banner settles immediately
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(screen.getByTestId('oauth-feedback-banner')).toHaveTextContent(
+        /Connected and synced/i,
+      );
+
+      invalidateSpy.mockClear();
+      pelotonSyncing = false;
+
+      // Next 2s healthQueryOptions poll sees peloton transition syncing -> connected
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['wb2', 'dashboard'],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['wb2', 'peloton-status'],
+      });
+
+      unmount();
+    } finally {
+      vi.useRealTimers();
+      window.history.replaceState({}, '', '/');
+    }
+  });
 });

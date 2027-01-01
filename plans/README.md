@@ -4,4 +4,4 @@ Durable execution plans produced with `real-work`. Completed and abandoned plans
 
 | Plan | Branch | Issue | Status |
 |---|---|---|---|
-| [ask-wb2-session-shell-split.md](ask-wb2-session-shell-split.md) | `refactor/ask-wb2-session-shell-split` | [#103](https://github.com/GCherry/win-by-two/issues/103) | Wave 0 (awaiting approval) |
+| [ask-wb2-session-shell-split.md](ask-wb2-session-shell-split.md) | `refactor/ask-wb2-session-shell-split` | [#103](https://github.com/GCherry/win-by-two/issues/103) | Wave 3 / Phase 4 (in review) |

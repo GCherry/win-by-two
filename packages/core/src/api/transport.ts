@@ -161,10 +161,6 @@ export async function extractApiErrorDetails(
   return {};
 }
 
-export async function extractApiErrorMessage(response: Wb2FetchResponse): Promise<string | undefined> {
-  return (await extractApiErrorDetails(response)).message;
-}
-
 export async function createWb2ApiErrorFromResponse(
   response: Wb2FetchResponse,
   path: string,

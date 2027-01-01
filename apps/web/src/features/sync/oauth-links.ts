@@ -67,7 +67,7 @@ export function parseReturnUrlIntent(search?: string): ParsedReturnUrlIntent {
   const rawSource = params.get('oauth');
   const rawStatus = params.get('status');
   const rawReason = params.get('reason');
-  const hasAuxParams = params.has('nav') || params.has('export');
+  const hasAnyReturnParams = RETURN_URL_PARAMS.some((key) => params.has(key));
 
   const source: OAuthFeedbackSource | null =
     rawSource === 'google-health' || rawSource === 'fitbod' || rawSource === 'google-drive'
@@ -81,7 +81,7 @@ export function parseReturnUrlIntent(search?: string): ParsedReturnUrlIntent {
       initialNav,
       openExportModal,
       oauthFeedback: null,
-      hasParamsToStrip: hasAuxParams,
+      hasParamsToStrip: hasAnyReturnParams,
     };
   }
 

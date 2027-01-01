@@ -401,4 +401,62 @@ describe('createAskWb2StreamController (@wb2/core/hooks)', () => {
     expect(state?.errorMessage).toBeNull();
     expect(controller.isStreaming()).toBe(false);
   });
+
+  it('invalidates the server-persisted Conversation when aborted after a start event', async () => {
+    let releaseRead: (() => void) | null = null;
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn(async () => {
+      let step = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(ctrl) {
+          if (step === 0) {
+            step += 1;
+            ctrl.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-aborted-new', userMessageId: 'u-abort', provider: 'ollama', model: 'llama3:8b', partialSource: false, warnings: [] })}\n\n`,
+              ),
+            );
+            return;
+          }
+          await new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          });
+          ctrl.error(new Error('Aborted'));
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    });
+
+    const queryClient = new QueryClient();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    let state: AskStreamState | null = null;
+    const controller = createAskWb2StreamController({
+      client: createWb2Client({ baseUrl: '', fetch: fetchMock }),
+      queryClient,
+      onStateChange: (u) => {
+        state = typeof u === 'function' ? u(state) : u;
+      },
+    });
+
+    const runPromise = controller.start({ prompt: 'Brand new prompt', conversationId: null });
+    await vi.waitFor(() => {
+      expect(state?.targetConversationId).toBe('conv-aborted-new');
+    });
+
+    controller.stop();
+    releaseRead?.();
+    await runPromise;
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: wb2Keys.conversations(),
+      exact: true,
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: wb2Keys.conversation('conv-aborted-new'),
+      exact: true,
+    });
+  });
 });

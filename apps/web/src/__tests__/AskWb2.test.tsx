@@ -4,11 +4,44 @@ import { wb2Keys } from '@wb2/core/hooks';
 import type { ConversationDetail, ConversationSummary } from '@wb2/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders, createTestQueryClient, useShellPreferences } from '../app/providers.js';
+import { useAskWb2SessionActions } from '../features/ask-wb2/AskWb2SessionProvider.js';
 import { AskWb2View } from '../features/ask-wb2/AskWb2View.js';
 import { AskWb2Drawer } from '../features/ask-wb2/components/AskWb2Drawer.js';
 import { AskWb2RightRailWidget } from '../features/ask-wb2/components/AskWb2RightRailWidget.js';
 import { NoLlmPanel } from '../features/ask-wb2/components/NoLlmPanel.js';
 import { DEFAULT_TEST_NOW_ISO, DEFAULT_TEST_NOW_MS } from '../test/setup.js';
+
+function createReadyLlmSettingsResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      activeProvider: 'ollama',
+      activeModel: 'llama3:8b',
+      ready: true,
+      notReadyReason: null,
+      allowLanHttp: false,
+      ollama: { baseUrl: 'http://localhost:11434', model: 'llama3:8b' },
+      gemini: {
+        model: 'gemini-2.5-flash',
+        key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false },
+      },
+      anthropic: {
+        model: 'claude-sonnet-4-20250514',
+        key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false },
+      },
+      openai: {
+        model: 'gpt-4o-mini',
+        key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false },
+      },
+      openaiCompatible: {
+        baseUrl: '',
+        model: '',
+        key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false },
+      },
+      updatedAt: '2026-12-20T12:00:00.000Z',
+    }),
+    { status: 200 },
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -337,22 +370,7 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
 
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
       if (input === '/api/llm/settings') {
-        return new Response(
-          JSON.stringify({
-            activeProvider: 'ollama',
-            activeModel: 'llama3:8b',
-            ready: true,
-            notReadyReason: null,
-            allowLanHttp: false,
-            ollama: { baseUrl: 'http://localhost:11434', model: 'llama3:8b' },
-            gemini: { model: 'gemini-2.5-flash', key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            anthropic: { model: 'claude-sonnet-4-20250514', key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openai: { model: 'gpt-4o-mini', key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openaiCompatible: { baseUrl: '', model: '', key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            updatedAt: '2026-12-20T12:00:00.000Z',
-          }),
-          { status: 200 },
-        );
+        return createReadyLlmSettingsResponse();
       }
       if (input === '/api/ask/stream' && init?.method === 'POST') {
         return new Response(streamSseBody(), {
@@ -465,29 +483,14 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
     },
   );
 
-  it('targets visually selected newest Conversation (conv-1) when clicking benchmark chips on initial load in AskWb2View and AskWb2RightRailWidget', async () => {
+  it('targets visually selected newest Conversation (conv-1) when clicking benchmark chips on initial load in AskWb2View, AskWb2Drawer, and AskWb2RightRailWidget', async () => {
     const { fetchMock: baseFetch } = createConversationFixtures();
     const encoder = new TextEncoder();
     const streamRequestBodies: Array<{ conversationId?: string | null; prompt?: string }> = [];
 
     const mockLlmReadyAndStream = vi.fn(async (input: string, init?: RequestInit) => {
       if (input === '/api/llm/settings') {
-        return new Response(
-          JSON.stringify({
-            activeProvider: 'ollama',
-            activeModel: 'llama3:8b',
-            ready: true,
-            notReadyReason: null,
-            allowLanHttp: false,
-            ollama: { baseUrl: 'http://localhost:11434', model: 'llama3:8b' },
-            gemini: { model: 'gemini-2.5-flash', key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            anthropic: { model: 'claude-sonnet-4-20250514', key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openai: { model: 'gpt-4o-mini', key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openaiCompatible: { baseUrl: '', model: '', key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            updatedAt: '2026-12-20T12:00:00.000Z',
-          }),
-          { status: 200 },
-        );
+        return createReadyLlmSettingsResponse();
       }
       if (input === '/api/ask/stream' && init?.method === 'POST') {
         streamRequestBodies.push(
@@ -535,7 +538,28 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
     expect(streamRequestBodies[0]?.conversationId).toBe('conv-1');
     viewRender.unmount();
 
-    // 2. Dashboard right-rail submitQuickAsk on initial load
+    // 2. AskWb2Drawer benchmark chip on initial load (opened via Expand without manual Conversation click)
+    const drawerRender = render(
+      <AppProviders queryClient={createTestQueryClient()}>
+        <AskWb2RightRailWidget />
+        <AskWb2Drawer />
+      </AppProviders>,
+    );
+    expect(await screen.findByText(/2 saved Conversations/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Expand Ask WB2 Conversation drawer/i }));
+    expect(await screen.findByTestId('ask-wb2-drawer')).toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `Ask prompt: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+      }),
+    );
+    await waitFor(() => {
+      expect(streamRequestBodies).toHaveLength(2);
+    });
+    expect(streamRequestBodies[1]?.conversationId).toBe('conv-1');
+    drawerRender.unmount();
+
+    // 3. Dashboard right-rail submitQuickAsk on initial load
     render(
       <AppProviders queryClient={createTestQueryClient()}>
         <AskWb2RightRailWidget />
@@ -549,9 +573,9 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
       }),
     );
     await waitFor(() => {
-      expect(streamRequestBodies).toHaveLength(2);
+      expect(streamRequestBodies).toHaveLength(3);
     });
-    expect(streamRequestBodies[1]?.conversationId).toBe('conv-1');
+    expect(streamRequestBodies[2]?.conversationId).toBe('conv-1');
   });
 
   it('scopes StreamingAssistantBubble to targetConversationId and preserves switched Conversation focus on done', async () => {
@@ -561,22 +585,7 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
 
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
       if (input === '/api/llm/settings') {
-        return new Response(
-          JSON.stringify({
-            activeProvider: 'ollama',
-            activeModel: 'llama3:8b',
-            ready: true,
-            notReadyReason: null,
-            allowLanHttp: false,
-            ollama: { baseUrl: 'http://localhost:11434', model: 'llama3:8b' },
-            gemini: { model: 'gemini-2.5-flash', key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            anthropic: { model: 'claude-sonnet-4-20250514', key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openai: { model: 'gpt-4o-mini', key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openaiCompatible: { baseUrl: '', model: '', key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            updatedAt: '2026-12-20T12:00:00.000Z',
-          }),
-          { status: 200 },
-        );
+        return createReadyLlmSettingsResponse();
       }
       if (input === '/api/ask/stream' && init?.method === 'POST') {
         const body = new ReadableStream<Uint8Array>({
@@ -652,29 +661,14 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
     );
   });
 
-  it('does not re-render non-Ask useShellPreferences consumers on SSE delta chunks', async () => {
+  it('does not re-render non-Ask useShellPreferences or useAskWb2SessionActions consumers on SSE delta chunks', async () => {
     const { fetchMock: baseFetch } = createConversationFixtures();
     const encoder = new TextEncoder();
     let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
 
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
       if (input === '/api/llm/settings') {
-        return new Response(
-          JSON.stringify({
-            activeProvider: 'ollama',
-            activeModel: 'llama3:8b',
-            ready: true,
-            notReadyReason: null,
-            allowLanHttp: false,
-            ollama: { baseUrl: 'http://localhost:11434', model: 'llama3:8b' },
-            gemini: { model: 'gemini-2.5-flash', key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            anthropic: { model: 'claude-sonnet-4-20250514', key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openai: { model: 'gpt-4o-mini', key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openaiCompatible: { baseUrl: '', model: '', key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            updatedAt: '2026-12-20T12:00:00.000Z',
-          }),
-          { status: 200 },
-        );
+        return createReadyLlmSettingsResponse();
       }
       if (input === '/api/ask/stream' && init?.method === 'POST') {
         const body = new ReadableStream<Uint8Array>({
@@ -692,15 +686,22 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     let nonAskRenders = 0;
+    let actionOnlyRenders = 0;
     function NonAskShellConsumer() {
       const { timeRange, units, palette } = useShellPreferences();
       nonAskRenders += 1;
       return <div data-testid="non-ask-spy">{`${timeRange}:${units}:${palette}`}</div>;
     }
+    function ActionOnlyConsumer() {
+      const { submitQuickAsk } = useAskWb2SessionActions();
+      actionOnlyRenders += 1;
+      return <div data-testid="action-only-spy">{typeof submitQuickAsk}</div>;
+    }
 
     render(
       <AppProviders queryClient={createTestQueryClient()}>
         <NonAskShellConsumer />
+        <ActionOnlyConsumer />
         <AskWb2View />
       </AppProviders>,
     );
@@ -711,6 +712,7 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
     });
 
     const rendersBeforeStream = nonAskRenders;
+    const actionRendersBeforeStream = actionOnlyRenders;
     fireEvent.click(askChip);
 
     await waitFor(() => {
@@ -736,6 +738,7 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
       'Chunk 1 Chunk 2 Chunk 3',
     );
     expect(nonAskRenders).toBe(rendersBeforeStream);
+    expect(actionOnlyRenders).toBe(actionRendersBeforeStream);
 
     streamController!.enqueue(
       encoder.encode(
@@ -752,22 +755,7 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
 
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
       if (input === '/api/llm/settings') {
-        return new Response(
-          JSON.stringify({
-            activeProvider: 'ollama',
-            activeModel: 'llama3:8b',
-            ready: true,
-            notReadyReason: null,
-            allowLanHttp: false,
-            ollama: { baseUrl: 'http://localhost:11434', model: 'llama3:8b' },
-            gemini: { model: 'gemini-2.5-flash', key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            anthropic: { model: 'claude-sonnet-4-20250514', key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openai: { model: 'gpt-4o-mini', key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openaiCompatible: { baseUrl: '', model: '', key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            updatedAt: '2026-12-20T12:00:00.000Z',
-          }),
-          { status: 200 },
-        );
+        return createReadyLlmSettingsResponse();
       }
       if (input === '/api/ask/stream' && init?.method === 'POST') {
         const body = new ReadableStream<Uint8Array>({
@@ -844,5 +832,120 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
       ),
     );
     streamController!.close();
+  });
+
+  it('keeps switched Conversation focus when a blocked concurrent chip click happens before a new-Conversation start event, and targets a stopped newly created Conversation on follow-up', async () => {
+    const { fetchMock: baseFetch } = createConversationFixtures();
+    const encoder = new TextEncoder();
+    const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
+    const streamRequests: Array<{ conversationId?: string | null; prompt?: string }> = [];
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/llm/settings') {
+        return createReadyLlmSettingsResponse();
+      }
+      if (input === '/api/ask/stream' && init?.method === 'POST') {
+        streamRequests.push(
+          JSON.parse(String(init.body ?? '{}')) as { conversationId?: string | null; prompt?: string },
+        );
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamControllers.push(controller);
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    function TestHarness() {
+      const { startAskStream } = useAskWb2SessionActions();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => void startAskStream('Start fresh thread', null)}
+          >
+            Start Null Stream
+          </button>
+          <AskWb2View />
+        </>
+      );
+    }
+
+    render(
+      <AppProviders queryClient={createTestQueryClient()}>
+        <TestHarness />
+      </AppProviders>,
+    );
+
+    expect(await screen.findByText('Bench & Sleep Thread')).toBeInTheDocument();
+    const askChip = await screen.findByRole('button', {
+      name: `Ask prompt: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+    });
+
+    // Case 1: Start brand-new Conversation (conversationId: null), switch to conv-2 before `start`,
+    // then click a benchmark chip (blocked by single-flight) -> `start` must NOT hijack focus back.
+    fireEvent.click(screen.getByRole('button', { name: 'Start Null Stream' }));
+    await waitFor(() => {
+      expect(streamControllers).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Cardio Balance/i }));
+    expect(screen.getByRole('button', { name: /^Cardio Balance/i })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+
+    // Blocked concurrent chip click must not clobber userSwitchedDuringStreamRef
+    fireEvent.click(askChip);
+    expect(streamRequests).toHaveLength(1);
+
+    streamControllers[0]!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-created-1', userMessageId: 'u-c1', provider: 'ollama', model: 'llama3:8b', partialSource: false, warnings: [] })}\n\n`,
+      ),
+    );
+    streamControllers[0]!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'done', conversationId: 'conv-created-1', message: { id: 'm-c1', conversationId: 'conv-created-1', role: 'assistant', content: 'Done', metadata: null, createdAt: '2026-12-20T12:38:00.000Z' } })}\n\n`,
+      ),
+    );
+    streamControllers[0]!.close();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Cardio Balance/i })).toHaveAttribute(
+        'aria-current',
+        'true',
+      );
+    });
+
+    // Case 2: Start another brand-new Conversation, receive `start` ('conv-created-2' not yet in list cache),
+    // click Stop, then click a benchmark chip -> must target 'conv-created-2' (matching ConversationHistoryPanel).
+    fireEvent.click(screen.getByRole('button', { name: 'Start Null Stream' }));
+    await waitFor(() => {
+      expect(streamControllers).toHaveLength(2);
+    });
+    streamControllers[1]!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-created-2', userMessageId: 'u-c2', provider: 'ollama', model: 'llama3:8b', partialSource: false, warnings: [] })}\n\n`,
+      ),
+    );
+    expect(await screen.findByTestId('streaming-assistant-message')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    streamControllers[1]!.error(new Error('Aborted'));
+
+    fireEvent.click(askChip);
+    await waitFor(() => {
+      expect(streamRequests).toHaveLength(3);
+    });
+    expect(streamRequests[2]?.conversationId).toBe('conv-created-2');
+
+    streamControllers[2]!.close();
   });
 });

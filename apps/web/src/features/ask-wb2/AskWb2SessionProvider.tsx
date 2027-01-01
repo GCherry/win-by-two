@@ -58,6 +58,7 @@ export function AskWb2SessionProvider({ children }: { children: ReactNode }) {
     timeRange,
     openAskDrawer,
     activeConversationId,
+    streamingConversationId: askStreamState?.targetConversationId ?? null,
     queryClient,
   });
   const userSwitchedDuringStreamRef = useRef(false);
@@ -68,9 +69,10 @@ export function AskWb2SessionProvider({ children }: { children: ReactNode }) {
       timeRange,
       openAskDrawer,
       activeConversationId,
+      streamingConversationId: askStreamState?.targetConversationId ?? null,
       queryClient,
     };
-  }, [timeRange, openAskDrawer, activeConversationId, queryClient]);
+  }, [timeRange, openAskDrawer, activeConversationId, askStreamState, queryClient]);
 
   useEffect(() => {
     return () => {
@@ -90,6 +92,7 @@ export function AskWb2SessionProvider({ children }: { children: ReactNode }) {
           onConversationCreated: (newConversationId) => {
             // Only auto-select a newly created Conversation if the user did not
             // manually switch to another Conversation while waiting for `start`.
+            latestRef.current.streamingConversationId = newConversationId;
             if (!userSwitchedDuringStreamRef.current) {
               latestRef.current.activeConversationId = newConversationId;
               setActiveConversationIdState(newConversationId);
@@ -107,9 +110,18 @@ export function AskWb2SessionProvider({ children }: { children: ReactNode }) {
     };
 
     const startAskStream = async (prompt: string, conversationId?: string | null) => {
+      const controller = getController();
+      if (!prompt.trim() || controller.isStreaming()) {
+        return;
+      }
+
       userSwitchedDuringStreamRef.current = false;
-      const { queryClient: qc, activeConversationId: currentId, timeRange: currentRange } =
-        latestRef.current;
+      const {
+        queryClient: qc,
+        activeConversationId: currentId,
+        streamingConversationId,
+        timeRange: currentRange,
+      } = latestRef.current;
       let targetConversationId: string | null;
       if (conversationId !== undefined) {
         targetConversationId = conversationId;
@@ -119,11 +131,12 @@ export function AskWb2SessionProvider({ children }: { children: ReactNode }) {
           ? resolveActiveConversationId(
               currentId,
               cached.conversations.map((c) => c.id),
+              streamingConversationId,
             )
           : currentId;
       }
 
-      await getController().start({
+      await controller.start({
         prompt,
         conversationId: targetConversationId,
         range: currentRange,
