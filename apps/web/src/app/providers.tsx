@@ -7,14 +7,9 @@ import {
 } from '@tanstack/react-query';
 import { createWb2Client } from '@wb2/core/api';
 import { normalizeAppSettings } from '@wb2/core/domain';
-import {
-  invalidateConversations,
-  settingsQueryOptions,
-  updateSettingsMutationOptions,
-} from '@wb2/core/hooks';
+import { settingsQueryOptions, updateSettingsMutationOptions } from '@wb2/core/hooks';
 import type {
   AppSettings,
-  AskWb2StreamEvent,
   NavDestination,
   ThemeMode,
   ThemePalette,
@@ -22,44 +17,23 @@ import type {
   UnitSystem,
   UpdateAppSettingsInput,
 } from '@wb2/core/types';
-import { createContext, use, useEffect, useRef, useState, type ReactNode } from 'react';
-import { parseNavDestinationParam } from '../features/sync/oauth-links.js';
+import { createContext, use, useEffect, useState, type ReactNode } from 'react';
+import { AskWb2SessionProvider } from '../features/ask-wb2/AskWb2SessionProvider.js';
+import { parseReturnUrlIntent } from '../features/sync/oauth-links.js';
 
 export type WorkoutsTab = 'feed' | 'prs' | 'biometrics';
 
-export interface AskToolStep {
-  callId: string;
-  tool: string;
-  status: 'running' | 'ok' | 'error';
-  summary?: string;
-}
-
-export interface AskStreamState {
-  active: boolean;
-  userPrompt: string;
-  assistantText: string;
-  toolSteps: AskToolStep[];
-  fallbackReason: string | null;
-  errorMessage: string | null;
-}
-
-export interface ShellContextValue {
+export interface ShellPreferencesContextValue {
   activeNav: NavDestination;
   setActiveNav: (dest: NavDestination) => void;
   workoutsTab: WorkoutsTab;
   setWorkoutsTab: (tab: WorkoutsTab) => void;
   isAskDrawerOpen: boolean;
   isExportModalOpen: boolean;
-  activeConversationId: string | null;
-  askStreamState: AskStreamState | null;
-  openAskDrawer: (conversationId?: string | null) => void;
+  openAskDrawer: () => void;
   closeAskDrawer: () => void;
   openExportModal: () => void;
   closeExportModal: () => void;
-  startAskStream: (prompt: string, conversationId?: string | null) => Promise<void>;
-  stopAskStream: () => void;
-  submitQuickAsk: (prompt: string) => void;
-  setActiveConversationId: (id: string | null) => void;
   palette: ThemePalette;
   setPalette: (palette: ThemePalette) => void;
   mode: ThemeMode;
@@ -75,12 +49,12 @@ export interface ShellContextValue {
   saveSettings: (input: UpdateAppSettingsInput) => Promise<AppSettings>;
 }
 
-const ShellContext = createContext<ShellContextValue | null>(null);
+const ShellPreferencesContext = createContext<ShellPreferencesContextValue | null>(null);
 
 export const wb2Client = createWb2Client({ baseUrl: '' });
 
-export function useShellPreferences(): ShellContextValue {
-  const ctx = use(ShellContext);
+export function useShellPreferences(): ShellPreferencesContextValue {
+  const ctx = use(ShellPreferencesContext);
   if (!ctx) {
     throw new Error('useShellPreferences must be used within AppProviders');
   }
@@ -97,27 +71,15 @@ export function createTestQueryClient(): QueryClient {
   });
 }
 
-function ShellStateProvider({ children }: { children: ReactNode }) {
+function ShellPreferencesProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [activeNav, setActiveNavState] = useState<NavDestination>(() => {
-    if (typeof window === 'undefined') {
-      return 'dashboard';
-    }
-    const parsed = parseNavDestinationParam(new URLSearchParams(window.location.search).get('nav'));
-    return parsed === 'export-excel' ? 'dashboard' : (parsed ?? 'dashboard');
-  });
+  const [initialUrlIntent] = useState(() => parseReturnUrlIntent());
+  const [activeNav, setActiveNavState] = useState<NavDestination>(initialUrlIntent.initialNav);
   const [workoutsTab, setWorkoutsTab] = useState<WorkoutsTab>('feed');
   const [isAskDrawerOpen, setIsAskDrawerOpen] = useState(false);
-  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    const params = new URLSearchParams(window.location.search);
-    return params.get('export') === 'open' || params.get('nav') === 'export-excel';
-  });
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
-  const [askStreamState, setAskStreamState] = useState<AskStreamState | null>(null);
-  const streamAbortRef = useRef<AbortController | null>(null);
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(
+    initialUrlIntent.openExportModal,
+  );
 
   const settingsQuery = useQuery(settingsQueryOptions(wb2Client));
   const settings = normalizeAppSettings(settingsQuery.data);
@@ -126,12 +88,6 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
   const mode = settings.themeMode;
   const units = settings.unitSystem;
   const timeRange = settings.timeRange;
-
-  useEffect(() => {
-    return () => {
-      streamAbortRef.current?.abort();
-    };
-  }, []);
 
   const setActiveNav = (dest: NavDestination) => {
     if (dest === 'export-excel') {
@@ -152,143 +108,12 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
     setIsExportModalOpen(false);
   };
 
-  const openAskDrawer = (conversationId?: string | null) => {
-    if (conversationId !== undefined) {
-      setActiveConversationId(conversationId);
-    }
+  const openAskDrawer = () => {
     setIsAskDrawerOpen(true);
   };
 
   const closeAskDrawer = () => {
     setIsAskDrawerOpen(false);
-  };
-
-  const stopAskStream = () => {
-    streamAbortRef.current?.abort();
-    streamAbortRef.current = null;
-    setAskStreamState((prev) => (prev ? { ...prev, active: false } : null));
-  };
-
-  const startAskStream = async (prompt: string, conversationId?: string | null) => {
-    const trimmed = prompt.trim();
-    if (!trimmed || streamAbortRef.current) {
-      return;
-    }
-
-    const targetConversationId =
-      conversationId !== undefined ? conversationId : activeConversationId;
-    const controller = new AbortController();
-    streamAbortRef.current = controller;
-    setAskStreamState({
-      active: true,
-      userPrompt: trimmed,
-      assistantText: '',
-      toolSteps: [],
-      fallbackReason: null,
-      errorMessage: null,
-    });
-
-    let streamedConvId: string | null = targetConversationId;
-    let doneReceived = false;
-
-    const handleEvent = (ev: AskWb2StreamEvent) => {
-      if (ev.type === 'start') {
-        streamedConvId = ev.conversationId;
-        setActiveConversationId(ev.conversationId);
-        return;
-      }
-      if (ev.type === 'tool_start') {
-        setAskStreamState((prev) =>
-          prev
-            ? {
-                ...prev,
-                toolSteps: [
-                  ...prev.toolSteps,
-                  { callId: ev.callId, tool: ev.tool, status: 'running' },
-                ],
-              }
-            : null,
-        );
-        return;
-      }
-      if (ev.type === 'tool_result') {
-        setAskStreamState((prev) =>
-          prev
-            ? {
-                ...prev,
-                toolSteps: prev.toolSteps.map((step) =>
-                  step.callId === ev.callId
-                    ? { ...step, status: ev.ok ? 'ok' : 'error', summary: ev.summary }
-                    : step,
-                ),
-              }
-            : null,
-        );
-        return;
-      }
-      if (ev.type === 'fallback') {
-        setAskStreamState((prev) => (prev ? { ...prev, fallbackReason: ev.reason } : null));
-        return;
-      }
-      if (ev.type === 'delta') {
-        setAskStreamState((prev) =>
-          prev ? { ...prev, assistantText: prev.assistantText + ev.text } : null,
-        );
-        return;
-      }
-      if (ev.type === 'done') {
-        doneReceived = true;
-        streamedConvId = ev.conversationId;
-        setActiveConversationId(ev.conversationId);
-        setAskStreamState((prev) => (prev ? { ...prev, active: false } : prev));
-        return;
-      }
-      if (ev.type === 'error') {
-        setAskStreamState((prev) =>
-          prev ? { ...prev, active: false, errorMessage: ev.message } : null,
-        );
-      }
-    };
-
-    try {
-      await wb2Client.streamAsk(
-        {
-          conversationId: targetConversationId,
-          prompt: trimmed,
-          range: timeRange,
-        },
-        { onEvent: handleEvent, signal: controller.signal },
-      );
-      if (streamedConvId) {
-        await invalidateConversations(queryClient, streamedConvId);
-      }
-      if (doneReceived && streamAbortRef.current === controller) {
-        setAskStreamState(null);
-      }
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        setAskStreamState((prev) =>
-          prev
-            ? {
-                ...prev,
-                active: false,
-                errorMessage:
-                  err instanceof Error ? err.message : 'Failed to stream response from Ask WB2.',
-              }
-            : null,
-        );
-      }
-    } finally {
-      if (streamAbortRef.current === controller) {
-        streamAbortRef.current = null;
-        setAskStreamState((prev) => (prev?.active ? { ...prev, active: false } : prev));
-      }
-    }
-  };
-
-  const submitQuickAsk = (prompt: string) => {
-    setIsAskDrawerOpen(true);
-    void startAskStream(prompt, activeConversationId);
   };
 
   const mutation = useMutation(updateSettingsMutationOptions(wb2Client, queryClient));
@@ -313,7 +138,7 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <ShellContext
+    <ShellPreferencesContext
       value={{
         activeNav,
         setActiveNav,
@@ -321,16 +146,10 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
         setWorkoutsTab,
         isAskDrawerOpen,
         isExportModalOpen,
-        activeConversationId,
-        askStreamState,
         openAskDrawer,
         closeAskDrawer,
         openExportModal,
         closeExportModal,
-        startAskStream,
-        stopAskStream,
-        submitQuickAsk,
-        setActiveConversationId,
         palette,
         setPalette: (next) => applyPatch({ themePalette: next }),
         mode,
@@ -347,7 +166,7 @@ function ShellStateProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
-    </ShellContext>
+    </ShellPreferencesContext>
   );
 }
 
@@ -362,7 +181,9 @@ export function AppProviders({
 
   return (
     <QueryClientProvider client={client}>
-      <ShellStateProvider>{children}</ShellStateProvider>
+      <ShellPreferencesProvider>
+        <AskWb2SessionProvider>{children}</AskWb2SessionProvider>
+      </ShellPreferencesProvider>
     </QueryClientProvider>
   );
 }

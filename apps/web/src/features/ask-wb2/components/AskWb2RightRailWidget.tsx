@@ -15,6 +15,7 @@ import type { BenchmarkQuestionChip } from '@wb2/core/types';
 import { Check, Copy, Maximize2, MessageSquare, RefreshCw, Send } from 'lucide-react';
 import { useState } from 'react';
 import { useShellPreferences, wb2Client } from '../../../app/providers.js';
+import { useAskWb2SessionActions } from '../AskWb2SessionProvider.js';
 
 async function copyPrompt(prompt: string): Promise<void> {
   try {
@@ -27,7 +28,8 @@ async function copyPrompt(prompt: string): Promise<void> {
 }
 
 export function AskWb2RightRailWidget() {
-  const { openAskDrawer, setActiveNav, submitQuickAsk } = useShellPreferences();
+  const { openAskDrawer, setActiveNav } = useShellPreferences();
+  const { submitQuickAsk } = useAskWb2SessionActions();
   const queryClient = useQueryClient();
   const healthQuery = useQuery(healthQueryOptions(wb2Client));
   const conversationsQuery = useQuery(conversationsQueryOptions(wb2Client));

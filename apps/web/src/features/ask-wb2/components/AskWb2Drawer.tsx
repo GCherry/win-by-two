@@ -3,11 +3,13 @@ import { llmSettingsQueryOptions } from '@wb2/core/hooks';
 import { ArrowUpRight, X } from 'lucide-react';
 import { useEffect } from 'react';
 import { useShellPreferences, wb2Client } from '../../../app/providers.js';
+import { useAskWb2SessionActions } from '../AskWb2SessionProvider.js';
 import { ConversationHistoryPanel } from './ConversationHistoryPanel.js';
 import { NoLlmPanel } from './NoLlmPanel.js';
 
 export function AskWb2Drawer() {
-  const { isAskDrawerOpen, closeAskDrawer, setActiveNav, startAskStream } = useShellPreferences();
+  const { isAskDrawerOpen, closeAskDrawer, setActiveNav } = useShellPreferences();
+  const { startAskStream } = useAskWb2SessionActions();
   const llmQuery = useQuery(llmSettingsQueryOptions(wb2Client));
   const isLlmReady = Boolean(llmQuery.data?.ready && llmQuery.data.activeProvider !== 'none');
 

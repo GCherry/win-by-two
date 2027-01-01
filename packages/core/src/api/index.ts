@@ -51,8 +51,6 @@ import { createPelotonClientMethods, type PelotonClientMethods } from './peloton
 import {
   createUtf8Decoder,
   createWb2ApiErrorFromResponse,
-  extractApiErrorMessage,
-  Wb2ApiError,
   type Wb2AbortSignal,
   type Wb2ClientConfig,
   type Wb2Fetch,
@@ -168,6 +166,13 @@ export interface Wb2Client extends ExportClientMethods, BackupClientMethods, Pel
     input?: { provider?: LlmProviderId },
     options?: { signal?: Wb2AbortSignal },
   ): Promise<LlmConnectionTestResponse>;
+  /**
+   * Streams SSE events from `/api/ask/stream`.
+   *
+   * On React Native / Expo, inject `fetch` from `expo/fetch` into `createWb2Client`
+   * so `response.body.getReader()` streams incrementally (RN's built-in `fetch` buffers
+   * the full body before resolving).
+   */
   streamAsk(
     input: AskWb2StreamRequest,
     handlers: {
@@ -399,8 +404,7 @@ export function createWb2Client(config: Wb2ClientConfig): Wb2Client {
       });
 
       if (!response.ok) {
-        const message = await extractApiErrorMessage(response);
-        throw new Wb2ApiError(response.status, '/api/ask/stream', message);
+        throw await createWb2ApiErrorFromResponse(response, '/api/ask/stream');
       }
 
       const emitFrame = (data: string) => {

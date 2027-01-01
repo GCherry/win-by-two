@@ -1,12 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createConversationMutationOptions } from '@wb2/core/hooks';
 import type { BenchmarkQuestionChip } from '@wb2/core/types';
-import { useShellPreferences, wb2Client } from '../../app/providers.js';
+import { wb2Client } from '../../app/providers.js';
+import { useAskWb2SessionActions } from './AskWb2SessionProvider.js';
 import { ConversationHistoryPanel } from './components/ConversationHistoryPanel.js';
 import { NoLlmPanel } from './components/NoLlmPanel.js';
 
 export function AskWb2View() {
-  const { setActiveConversationId, startAskStream } = useShellPreferences();
+  const { setActiveConversationId, startAskStream } = useAskWb2SessionActions();
   const queryClient = useQueryClient();
 
   const createFromChipMutation = useMutation(
