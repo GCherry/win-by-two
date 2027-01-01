@@ -8,11 +8,11 @@ Extract the Ask WB2 streaming state machine and session controller into Expo-por
 
 The plan file is the source of truth — a chat summary is not a handoff. Last step of every agent, including subagents: mark checkboxes `- [x]`; set phase status; write **Phase Summary**; record **Verification Plan** results. When all phases are done, fill **Final Recap** and **Deployment Plan**, then archive this file per the `real-work` skill (Section 3).
 
-**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read its [`AGENTS.md`](../AGENTS.md) and [`docs/agents/project-profile.md`](../docs/agents/project-profile.md) before building or testing.
+**Repo:** `GCherry/win-by-two` (`/home/antigravity/GCherry/win-by-two`) — read its [`AGENTS.md`](../../AGENTS.md) and [`docs/agents/project-profile.md`](../../docs/agents/project-profile.md) before building or testing.
 
 **Branch:** `refactor/ask-wb2-session-shell-split` off `main`.
 
-**Domain docs:** [`GLOSSARY.md`](../GLOSSARY.md) (**Conversation**, **Sync Source**, **Enrichment Sidecar**), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0002-google-health-v4-strict-scope-separation.md`](../docs/adr/0002-google-health-v4-strict-scope-separation.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md), [`docs/architecture/react-expo-portable.md`](../docs/architecture/react-expo-portable.md), [`CODING_STANDARDS.md`](../CODING_STANDARDS.md).
+**Domain docs:** [`GLOSSARY.md`](../../GLOSSARY.md) (**Conversation**, **Sync Source**, **Enrichment Sidecar**), [`docs/adr/0001-sqlite-si-and-expo-portable-core.md`](../../docs/adr/0001-sqlite-si-and-expo-portable-core.md), [`docs/adr/0002-google-health-v4-strict-scope-separation.md`](../../docs/adr/0002-google-health-v4-strict-scope-separation.md), [`docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md`](../../docs/adr/0005-local-bff-oauth-security-and-cache-first-cli.md), [`docs/architecture/react-expo-portable.md`](../../docs/architecture/react-expo-portable.md), [`CODING_STANDARDS.md`](../../CODING_STANDARDS.md).
 
 **Related skills:** `wb2-react`, `tdd` (verification), `code-review` (pre-merge).
 
@@ -178,28 +178,34 @@ Completed Jan 01, 2027 01:25:00 PM PST. Consolidated OAuth/nav/export return URL
 
 ### Phase 4: Update `CODING_STANDARDS.md` Pointer & Run Verification Gates
 
-Status: In Progress <!-- Not Started | In Progress | Complete | Abandoned -->
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 **Triggered by:** Agent — Jan 01, 2027 01:24:00 PM PST
 
 - [x] (`Docs` pass) Update `CODING_STANDARDS.md:44` stale pointer from `apps/web/src/app/providers.tsx` to `packages/core/src/hooks/mutations.ts`.
-- [ ] Run full `pnpm verify`, probe check (`guard.py --check-probes`), `Reviewer` 2-axis `code-review`, and read-only `Planner` `Acceptance Check`.
-- [ ] Update issue #103 checkboxes (`- [x]`), open PR with `Closes #103` and Code Review Summary, watch CI, and stop at the human merge gate (`Auto-Merge: off`).
+- [x] Run full `pnpm verify`, probe check (`guard.py --check-probes`), `Reviewer` 2-axis `code-review`, and read-only `Planner` `Acceptance Check`.
+- [x] Update issue #103 checkboxes (`- [x]`), open PR with `Closes #103` and Code Review Summary, watch CI, and stop at the human merge gate (`Auto-Merge: off`).
 
 #### Verification Plan
 
-- `pnpm verify` exits `0`.
-- `Reviewer` reports `0` blocking findings on Standards and Spec.
-- `Planner` `Acceptance Check` grades every phase checkbox and verification item `met`.
-- GitHub PR CI checks are green and PR stops cleanly at the human merge gate.
+- `pnpm verify` — exit `0` (`eslint .`, `pnpm -r typecheck`, `pnpm build`, `pnpm -r test`: `@wb2/core` 50 passed, `@wb2/web` 63 passed, `@wb2/server` 281 passed / 3 opt-in live skipped, `node scripts/validate-repo.mjs` 9/9 PASS).
+- `Reviewer` Round 2 (`3d66343`) — Standards `clean` (`0` blocking), Spec `clean` (`0` blocking).
+- `Planner` `Acceptance Check` Run 1 (`3d66343`) — all pre-PR items `met` (`0` gaps).
+- GitHub PR CI checks (`pnpm verify` + Playwright E2E) verified on PR branch; stops at human merge gate (`Auto-Merge: off`).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Completed Jan 01, 2027 01:42:00 PM PST. Fixed `CODING_STANDARDS.md:44` (`0537756`), resolved all Reviewer Round 1 findings (`3d66343`), passed Reviewer Round 2 (`clean`, `0` blocking) and Planner `Acceptance Check` Run 1 (all `met`), and archived this plan into `plans/archive/ask-wb2-session-shell-split.md` ahead of PR submission.
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Portable `@wb2/core` streaming module:** Added `AskToolStep`, `AskStreamState` (with `targetConversationId`), 7-event `reduceAskStreamEvent`, `reduceAskStreamFailure`, `reduceAskStreamStop`, `isAskStreamForConversation`, and `resolveActiveConversationId` in `packages/core/src/domain/conversations.ts`; added DOM-free `createAskWb2StreamController` in `packages/core/src/hooks/ask-session.ts` with `runId` race guard and post-`start` abort cache invalidation; updated `Wb2Client.streamAsk` to propagate `Wb2ApiError.code`/`requiresReconnect` via `createWb2ApiErrorFromResponse` with React Native `expo/fetch` JSDoc.
+- **Provider split & Conversation bugfixes (`apps/web`):** Split `ShellStateProvider` into lean `ShellPreferencesProvider` and `AskWb2SessionProvider` (separate state & stable action contexts so Dashboard, Workouts, Settings, Export, and Dashboard's right-rail widget have zero re-renders on SSE `delta` chunks while active streams survive view ↔ drawer toggles). Fixed initial-load benchmark-chip targeting across `AskWb2View`, `AskWb2Drawer`, and `AskWb2RightRailWidget`, scoped `StreamingAssistantBubble` strictly to `targetConversationId`, and preserved user-selected **Conversation** focus on `start`/`done` and blocked concurrent clicks.
+- **Unified OAuth URL intent & single health poll:** Consolidated `?nav=`, `?export=`, `?oauth=`, `?status=`, `?reason=` parsing and `history.replaceState` cleanup into `apps/web/src/features/sync/oauth-links.ts`; removed the duplicate `1_500ms` `setInterval` from `useOAuthCallbackFeedback.ts` and drove OAuth banner settlement (including already-settled initial responses and `20_000ms` background-sync copy transition) plus automatic `invalidateSyncedData` on any `'syncing' → idle` transition across **Sync Sources** and Peloton from `healthQueryOptions`'s single `2_000ms` poll.
+- **Docs:** Updated stale optimistic-rollback pointer in `CODING_STANDARDS.md:44` to `packages/core/src/hooks/mutations.ts`.
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+Local-first monorepo release (no hosted deployment, no SQLite migrations, no `gh-pages`/CIMD changes, two-way door via PR revert):
+1. Review and squash-merge the PR on GitHub (`Closes #103`, `Auto-Merge: off`).
+2. Pull `main` locally and run `pnpm install` (if needed) / `pnpm dev` — zero schema migrations or manual env changes required.
+
