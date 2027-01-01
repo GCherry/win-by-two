@@ -77,7 +77,16 @@ describe('@wb2/core export domain, format, api, and hooks', () => {
       'wb2-test.xlsx',
     );
     expect(parseContentDispositionFilename('attachment; filename="../bad name?.xlsx"', 'fallback.xlsx')).toBe(
-      '..-bad-name-.xlsx',
+      'bad-name-.xlsx',
+    );
+    expect(parseContentDispositionFilename('attachment; filename="...hidden.xlsx"', 'fallback.xlsx')).toBe(
+      'hidden.xlsx',
+    );
+    expect(parseContentDispositionFilename('attachment; filename=".xlsx"', 'fallback.xlsx')).toBe(
+      'fallback.xlsx',
+    );
+    expect(parseContentDispositionFilename('attachment; filename="..---"', 'fallback.xlsx')).toBe(
+      'fallback.xlsx',
     );
     expect(parseContentDispositionFilename(null, 'fallback.xlsx')).toBe('fallback.xlsx');
   });

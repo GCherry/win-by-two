@@ -20,6 +20,7 @@ import {
   type PaddedDateWindowBounds,
 } from './probes.js';
 import {
+  countMuscleBalanceSnapshotsInWindow,
   readActivities,
   readDistinctExerciseNames,
   readLatestStrengthScoreSnapshot,
@@ -35,6 +36,7 @@ import type {
   ActivityRow,
   BodyMeasurementRow,
   BodyMeasurementWindowSlice,
+  DailyBiometricBaselinePair,
   DailyMetricRow,
   DailyMetricsWindowSlice,
   DatedActivityRow,
@@ -63,6 +65,7 @@ import type {
 
 export {
   buildDisjointDateWindowSql,
+  countMuscleBalanceSnapshotsInWindow,
   DEFAULT_EARLIEST_DATE_TABLES,
   findEarliestCachedDate,
   hasAnyCacheRowsBySource,
@@ -87,6 +90,7 @@ export {
   type BodyMeasurementRow,
   type BodyMeasurementWindowSlice,
   type CacheRowProbeOptions,
+  type DailyBiometricBaselinePair,
   type DailyMetricRow,
   type DailyMetricsWindowSlice,
   type DatedActivityRow,
@@ -153,6 +157,7 @@ export interface CachedFitnessReader {
   ) => StrengthScoreWindowSlice;
   readLatestStrengthScoreSnapshot: () => StrengthScoreSnapshotRow | null;
   readMuscleBalanceSnapshots: () => MuscleBalanceSnapshotRow[];
+  countMuscleBalanceSnapshotsInWindow: (window: FitnessReadWindow) => number;
 }
 
 /**
@@ -183,5 +188,7 @@ export function createCachedFitnessReader(db: Wb2Database): CachedFitnessReader 
       readStrengthScoreSnapshots(db, window, options),
     readLatestStrengthScoreSnapshot: () => readLatestStrengthScoreSnapshot(db),
     readMuscleBalanceSnapshots: () => readMuscleBalanceSnapshots(db),
+    countMuscleBalanceSnapshotsInWindow: (window) =>
+      countMuscleBalanceSnapshotsInWindow(db, window),
   };
 }

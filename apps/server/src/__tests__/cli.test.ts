@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import ExcelJS from 'exceljs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ExerciseProgressQueryData,
@@ -13,6 +17,7 @@ const NOW = new Date('2026-12-21T12:00:00.000Z');
 
 describe('wb2 CLI', () => {
   const handles: Wb2DbHandle[] = [];
+  const tempDirs: string[] = [];
 
   function openMemDb(): Wb2DbHandle {
     const h = createDb(':memory:');
@@ -20,9 +25,18 @@ describe('wb2 CLI', () => {
     return h;
   }
 
+  function makeTempDir(prefix: string): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  }
+
   afterEach(() => {
     while (handles.length > 0) {
       handles.pop()?.close();
+    }
+    while (tempDirs.length > 0) {
+      fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
     }
   });
 
@@ -418,5 +432,151 @@ describe('wb2 CLI', () => {
     expect(tooHighBaseline.exitCode).toBe(1);
     expect(tooHighBaseline.stderr).toContain('--baseline-days');
     expect(tooHighBaseline.stderr).toContain('365');
+  });
+
+  it('supports offline cache-first wb2 export with round-trip xlsx, flags, and symlink rejection', async () => {
+    const dbHandle = openMemDb();
+    const repoRoot = makeTempDir('wb2-export-cli-');
+    const nowIso = NOW.toISOString();
+
+    dbHandle.db
+      .insert(workouts)
+      .values({
+        id: 'exp-cli-w1',
+        externalId: 'exp-cli-w1',
+        startedAt: '2026-12-20T14:00:00.000Z',
+        endedAt: '2026-12-20T14:45:00.000Z',
+        durationSec: 2700,
+        totalVolumeKg: 1000,
+        muscleGroupsJson: JSON.stringify(['Chest']),
+        rawJson: '{}',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run();
+
+    const throwingFetch = vi.fn(async () => {
+      throw new Error('Network must never be called by wb2 export');
+    });
+
+    // Help
+    const helpRes = await runCli(['export', '--help'], { dbHandle });
+    expect(helpRes.exitCode).toBe(0);
+    expect(helpRes.stdout).toContain('Usage: wb2 export [options]');
+
+    // Default --out writes to <repoRoot>/data/exports/<filename>
+    const defaultRes = await runCli(['export'], {
+      dbHandle,
+      fetchFn: throwingFetch,
+      now: () => NOW,
+      repoRoot,
+    });
+    expect(defaultRes.exitCode).toBe(0);
+    const defaultJson = JSON.parse(defaultRes.stdout) as {
+      outputPath: string;
+      filename: string;
+      tabs: string[];
+    };
+    expect(defaultJson.outputPath).toBe(
+      path.join(repoRoot, 'data', 'exports', 'wb2-full-workbook-7d-2026-12-21.xlsx'),
+    );
+    expect(fs.existsSync(defaultJson.outputPath)).toBe(true);
+    expect(defaultJson.tabs).toHaveLength(6);
+    expect(throwingFetch).not.toHaveBeenCalled();
+
+    const loaded = new ExcelJS.Workbook();
+    await loaded.xlsx.load(fs.readFileSync(defaultJson.outputPath) as unknown as ExcelJS.Buffer);
+    expect(loaded.worksheets).toHaveLength(6);
+
+    // Shareable + metric + markdown + explicit file path
+    const shareableOut = path.join(repoRoot, 'custom-out', 'report.xlsx');
+    const mdRes = await runCli(
+      ['export', '--preset', 'shareable', '--units', 'metric', '--out', shareableOut, '--markdown'],
+      { dbHandle, fetchFn: throwingFetch, now: () => NOW, repoRoot },
+    );
+    expect(mdRes.exitCode).toBe(0);
+    expect(mdRes.stdout).toContain('## WB2 Export Created');
+    expect(mdRes.stdout).toContain(shareableOut);
+    expect(fs.existsSync(shareableOut)).toBe(true);
+
+    // Custom tabs & custom date range
+    const customRes = await runCli(
+      [
+        'export',
+        '--tabs',
+        'workouts,prs',
+        '--from',
+        '2026-12-15',
+        '--to',
+        '2026-12-21',
+        '--out',
+        path.join(repoRoot, 'custom-dir') + path.sep,
+      ],
+      { dbHandle, now: () => NOW, repoRoot },
+    );
+    expect(customRes.exitCode).toBe(0);
+    const customJson = JSON.parse(customRes.stdout) as { outputPath: string; tabs: string[] };
+    expect(customJson.tabs).toEqual(['workouts', 'prs']);
+    expect(customJson.outputPath).toContain('2026-12-15-to-2026-12-21');
+
+    // Partial custom date (--from without --to) fails closed with exit 1
+    const partialDateRes = await runCli(['export', '--from', '2026-12-15'], {
+      dbHandle,
+      now: () => NOW,
+      repoRoot,
+    });
+    expect(partialDateRes.exitCode).toBe(1);
+
+    // Unknown flag fails closed with exit 1
+    const unknownFlagRes = await runCli(['export', '--google-sheets'], {
+      dbHandle,
+      now: () => NOW,
+      repoRoot,
+    });
+    expect(unknownFlagRes.exitCode).toBe(1);
+    expect(unknownFlagRes.stderr).toContain('Unknown flag');
+
+    // Symlink --out path rejected fail-closed
+    const realTargetDir = path.join(repoRoot, 'real-dir');
+    const symlinkDir = path.join(repoRoot, 'sym-dir');
+    fs.mkdirSync(realTargetDir, { recursive: true });
+    fs.symlinkSync(realTargetDir, symlinkDir);
+    const symRes = await runCli(['export', '--out', path.join(symlinkDir, 'out.xlsx')], {
+      dbHandle,
+      now: () => NOW,
+      repoRoot,
+    });
+    expect(symRes.exitCode).toBe(1);
+    expect(symRes.stderr.toLowerCase()).toContain('symlink');
+
+    // Live SQLite DB, sidecar files (-wal/-shm/-journal), and symlinked --db target rejected
+    const realDbDir = path.join(repoRoot, 'db-dir');
+    fs.mkdirSync(realDbDir, { recursive: true });
+    const realDbPath = path.join(realDbDir, 'wb2.sqlite');
+    const symDbPath = path.join(repoRoot, 'wb2-link.sqlite');
+    const fileDbHandle = createDb(realDbPath);
+    fileDbHandle.close();
+    fs.symlinkSync(realDbPath, symDbPath);
+
+    for (const badOut of [
+      realDbPath,
+      `${realDbPath}-wal`,
+      `${realDbPath}-shm`,
+      `${realDbPath}-journal`,
+    ]) {
+      const dbGuardRes = await runCli(
+        ['export', '--db', realDbPath, '--out', badOut],
+        { now: () => NOW, repoRoot },
+      );
+      expect(dbGuardRes.exitCode).toBe(1);
+      expect(dbGuardRes.stderr).toContain('live SQLite database');
+    }
+
+    const symDbRes = await runCli(
+      ['export', '--db', symDbPath, '--out', path.join(repoRoot, 'after-sym.xlsx')],
+      { now: () => NOW, repoRoot },
+    );
+    expect(symDbRes.exitCode).toBe(1);
+    expect(symDbRes.stderr).toContain('ELOOP');
   });
 });

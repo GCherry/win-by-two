@@ -165,6 +165,20 @@ export async function extractApiErrorMessage(response: Wb2FetchResponse): Promis
   return (await extractApiErrorDetails(response)).message;
 }
 
+export async function createWb2ApiErrorFromResponse(
+  response: Wb2FetchResponse,
+  path: string,
+): Promise<Wb2ApiError> {
+  const details = await extractApiErrorDetails(response);
+  const message = details.message
+    ? `WB2 API request failed (${response.status}) for ${path}: ${details.message}`
+    : undefined;
+  return new Wb2ApiError(response.status, path, message, {
+    code: details.code,
+    requiresReconnect: details.requiresReconnect,
+  });
+}
+
 export function parseContentDispositionFilename(
   header: string | null | undefined,
   fallback: string,
@@ -177,6 +191,9 @@ export function parseContentDispositionFilename(
   const candidate = (quoted?.[1] ?? unquoted?.[1] ?? '').trim();
   const sanitized = candidate
     .replace(/[^A-Za-z0-9._-]/g, '-')
-    .replace(/^-+/, '');
-  return sanitized.length > 0 ? sanitized : fallback;
+    .replace(/^[.-]+/, '');
+  if (sanitized.length === 0 || sanitized.toLowerCase() === 'xlsx') {
+    return fallback;
+  }
+  return sanitized;
 }

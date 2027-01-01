@@ -32,8 +32,10 @@ export type OAuthCallbackPendingValidation =
   | { ok: true }
   | { ok: false; reason: string; errorCode: SyncErrorCode; errorMessage: string };
 
+export type OAuthCallbackParam = OAuthTokenSource | 'google';
+
 export interface OAuthCallbackTarget {
-  readonly oauthParam: OAuthTokenSource;
+  readonly oauthParam: OAuthCallbackParam;
   readonly displayName: string;
   readonly syncStateSource: DataSourceId | null;
   validatePending?(
@@ -53,8 +55,8 @@ export interface ExecuteOAuthCallbackParams {
   stateStore: PendingOAuthStateStore;
   webAppUrl: string;
   request: OAuthCallbackRequest;
-  fallbackOAuthParam: OAuthTokenSource;
-  resolveTarget(pending: PendingAuthEntry | null): OAuthCallbackTarget;
+  fallbackOAuthParam: OAuthCallbackParam;
+  resolveTarget(pending: PendingAuthEntry): OAuthCallbackTarget;
   getNow: () => Date;
   onAutoSyncScheduled?: (promise: Promise<unknown>) => void;
 }
@@ -78,8 +80,18 @@ export async function executeOAuthCallback(
     const validPending = request.state
       ? stateStore.consume(request.state, getNow().getTime())
       : null;
+    if (!validPending) {
+      return {
+        kind: 'redirect',
+        location: buildWebRedirectUrl(webAppUrl, '/', {
+          oauth: fallbackOAuthParam,
+          status: 'error',
+          reason: request.oauthError,
+        }),
+      };
+    }
     const target = resolveTarget(validPending);
-    if (validPending && target.syncStateSource !== null) {
+    if (target.syncStateSource !== null) {
       const nowIso = getNow().toISOString();
       recordSyncState(db, target.syncStateSource, {
         status: 'needs-reconnect',
@@ -91,7 +103,7 @@ export async function executeOAuthCallback(
     }
     return {
       kind: 'redirect',
-      location: buildWebRedirectUrl(webAppUrl, validPending?.returnPath ?? '/', {
+      location: buildWebRedirectUrl(webAppUrl, validPending.returnPath, {
         oauth: target.oauthParam,
         status: 'error',
         reason: request.oauthError,

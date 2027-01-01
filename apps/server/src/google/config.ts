@@ -117,90 +117,92 @@ export function loadGoogleOAuthConfig(
 
   const repoRoot = options?.repoRoot ?? DEFAULT_REPO_ROOT;
   const mergedEnv = loadMergedEnv({ repoRoot, env: options?.env });
+
+  const explicit = options?.explicitConfig;
+  let clientId: string | undefined;
+  let clientSecret: string | undefined;
+  let isExplicitCreds = false;
+
+  if (explicit?.clientId && explicit?.clientSecret) {
+    clientId = explicit.clientId;
+    clientSecret = explicit.clientSecret;
+    isExplicitCreds = true;
+  } else {
+    const envClientId = mergedEnv.GOOGLE_CLIENT_ID?.trim();
+    const envClientSecret = mergedEnv.GOOGLE_CLIENT_SECRET?.trim();
+    if (envClientId && envClientSecret) {
+      clientId = envClientId;
+      clientSecret = envClientSecret;
+    } else {
+      const secretPathCandidate = mergedEnv.GOOGLE_CLIENT_SECRET_PATH?.trim()
+        ? path.resolve(repoRoot, mergedEnv.GOOGLE_CLIENT_SECRET_PATH.trim())
+        : path.join(repoRoot, 'client_secret.json');
+      const fromFile = readClientSecretFile(secretPathCandidate);
+      if (fromFile) {
+        clientId = fromFile.clientId;
+        clientSecret = fromFile.clientSecret;
+      }
+    }
+  }
+
+  if (!clientId || !clientSecret) {
+    return null;
+  }
+
   const port = resolveServerPort(mergedEnv);
   const defaultRedirectUri = `http://127.0.0.1:${port}/auth/google/callback`;
-  const redirectUri =
-    options?.explicitConfig?.redirectUri?.trim() ||
+  const rawRedirectUri =
+    explicit?.redirectUri?.trim() ||
     mergedEnv.GOOGLE_REDIRECT_URI?.trim() ||
     defaultRedirectUri;
-  const driveRedirectUri =
-    options?.explicitConfig?.driveRedirectUri?.trim() ||
+  const rawDriveRedirectUri =
+    explicit?.driveRedirectUri?.trim() ||
     mergedEnv.GOOGLE_DRIVE_REDIRECT_URI?.trim() ||
-    redirectUri;
-  const webAppUrl = resolveWebAppUrl(
-    options?.explicitConfig?.webAppUrl,
-    mergedEnv,
-    DEFAULT_WEB_APP_URL,
-  );
-  const allowInsecureLocalEndpoints = options?.explicitConfig?.allowInsecureLocalEndpoints ?? false;
+    undefined;
+
+  // RFC 8252 desktop loopback callbacks use http://127.0.0.1 / http://[::1]; allow loopback HTTP
+  // strictly for redirect URIs while rejecting non-loopback HTTP and embedded credentials.
+  const redirectUri = assertSafeGoogleEndpoint(rawRedirectUri, 'redirect', true);
+  const driveRedirectUri = rawDriveRedirectUri
+    ? assertSafeGoogleEndpoint(rawDriveRedirectUri, 'Drive redirect', true)
+    : redirectUri;
+
+  const webAppUrl = resolveWebAppUrl(explicit?.webAppUrl, mergedEnv, DEFAULT_WEB_APP_URL);
+  const allowInsecureLocalEndpoints = explicit?.allowInsecureLocalEndpoints ?? false;
   const driveUploadUri = assertSafeGoogleEndpoint(
-    options?.explicitConfig?.driveUploadUri ?? DEFAULT_GOOGLE_DRIVE_UPLOAD_URI,
+    explicit?.driveUploadUri ?? DEFAULT_GOOGLE_DRIVE_UPLOAD_URI,
     'Drive upload',
     allowInsecureLocalEndpoints,
   );
 
-  if (options?.explicitConfig?.clientId && options?.explicitConfig?.clientSecret) {
-    return {
-      clientId: options.explicitConfig.clientId,
-      clientSecret: options.explicitConfig.clientSecret,
-      authUri: assertSafeGoogleEndpoint(
-        options.explicitConfig.authUri ?? DEFAULT_GOOGLE_AUTH_URI,
-        'authorization',
-        allowInsecureLocalEndpoints,
-      ),
-      tokenUri: assertSafeGoogleEndpoint(
-        options.explicitConfig.tokenUri ?? DEFAULT_GOOGLE_TOKEN_URI,
-        'token',
-        allowInsecureLocalEndpoints,
-      ),
-      revokeUri: assertSafeGoogleEndpoint(
-        options.explicitConfig.revokeUri ?? DEFAULT_GOOGLE_REVOKE_URI,
-        'revocation',
-        allowInsecureLocalEndpoints,
-      ),
-      redirectUri,
-      driveRedirectUri,
-      driveUploadUri,
-      webAppUrl,
-      allowInsecureLocalEndpoints,
-    };
-  }
-
-  const envClientId = mergedEnv.GOOGLE_CLIENT_ID?.trim();
-  const envClientSecret = mergedEnv.GOOGLE_CLIENT_SECRET?.trim();
-  if (envClientId && envClientSecret) {
-    return {
-      clientId: envClientId,
-      clientSecret: envClientSecret,
-      authUri: DEFAULT_GOOGLE_AUTH_URI,
-      tokenUri: DEFAULT_GOOGLE_TOKEN_URI,
-      revokeUri: DEFAULT_GOOGLE_REVOKE_URI,
-      redirectUri,
-      driveRedirectUri,
-      driveUploadUri,
-      webAppUrl,
-      allowInsecureLocalEndpoints,
-    };
-  }
-
-  const secretPathCandidate = mergedEnv.GOOGLE_CLIENT_SECRET_PATH?.trim()
-    ? path.resolve(repoRoot, mergedEnv.GOOGLE_CLIENT_SECRET_PATH.trim())
-    : path.join(repoRoot, 'client_secret.json');
-  const fromFile = readClientSecretFile(secretPathCandidate);
-  if (fromFile) {
-    return {
-      clientId: fromFile.clientId,
-      clientSecret: fromFile.clientSecret,
-      authUri: DEFAULT_GOOGLE_AUTH_URI,
-      tokenUri: DEFAULT_GOOGLE_TOKEN_URI,
-      revokeUri: DEFAULT_GOOGLE_REVOKE_URI,
-      redirectUri,
-      driveRedirectUri,
-      driveUploadUri,
-      webAppUrl,
-      allowInsecureLocalEndpoints,
-    };
-  }
-
-  return null;
+  return {
+    clientId,
+    clientSecret,
+    authUri: isExplicitCreds
+      ? assertSafeGoogleEndpoint(
+          explicit?.authUri ?? DEFAULT_GOOGLE_AUTH_URI,
+          'authorization',
+          allowInsecureLocalEndpoints,
+        )
+      : DEFAULT_GOOGLE_AUTH_URI,
+    tokenUri: isExplicitCreds
+      ? assertSafeGoogleEndpoint(
+          explicit?.tokenUri ?? DEFAULT_GOOGLE_TOKEN_URI,
+          'token',
+          allowInsecureLocalEndpoints,
+        )
+      : DEFAULT_GOOGLE_TOKEN_URI,
+    revokeUri: isExplicitCreds
+      ? assertSafeGoogleEndpoint(
+          explicit?.revokeUri ?? DEFAULT_GOOGLE_REVOKE_URI,
+          'revocation',
+          allowInsecureLocalEndpoints,
+        )
+      : DEFAULT_GOOGLE_REVOKE_URI,
+    redirectUri,
+    driveRedirectUri,
+    driveUploadUri,
+    webAppUrl,
+    allowInsecureLocalEndpoints,
+  };
 }

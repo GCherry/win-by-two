@@ -19,21 +19,29 @@ import type {
   ExportDateMode,
   ExportTabId,
   ExportWorkbookRequest,
-  GoogleSheetsExportResponse,
   TimeRange,
 } from '@wb2/core/types';
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileSpreadsheet, X } from 'lucide-react';
+import { Download, FileSpreadsheet, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useShellPreferences, wb2Client } from '../../app/providers.js';
 import { buildGoogleDriveOAuthStartHref } from '../sync/oauth-links.js';
+import type { OAuthCallbackFeedback } from '../sync/OAuthFeedbackBanner.js';
 import { triggerBrowserXlsxDownload } from './export-helpers.js';
+import { ExportModalBanners, type ExportFeedbackState } from './ExportModalBanners.js';
 import { GoogleDriveConnectionCard } from './GoogleDriveConnectionCard.js';
 
-export function ExportModal() {
+export interface ExportModalProps {
+  oauthFeedback?: OAuthCallbackFeedback | null;
+  onDismissOAuthFeedback?: () => void;
+}
+
+export function ExportModal({ oauthFeedback, onDismissOAuthFeedback }: ExportModalProps) {
   const { isExportModalOpen, closeExportModal, timeRange, units, activeNav } = useShellPreferences();
   const queryClient = useQueryClient();
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const fullPresetButtonRef = useRef<HTMLButtonElement | null>(null);
+  const modalSessionRef = useRef(0);
 
   const [selectedTabs, setSelectedTabs] = useState<ExportTabId[]>([...FULL_WORKBOOK_TABS]);
   const [dateMode, setDateMode] = useState<ExportDateMode>('preset');
@@ -41,14 +49,7 @@ export function ExportModal() {
   const selectedRange = rangeOverride ?? timeRange;
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
-  const [xlsxSuccess, setXlsxSuccess] = useState<string | null>(null);
-  const [xlsxError, setXlsxError] = useState<string | null>(null);
-  const [sheetsSuccess, setSheetsSuccess] = useState<GoogleSheetsExportResponse | null>(null);
-  const [sheetsError, setSheetsError] = useState<{
-    message: string;
-    code?: string;
-    requiresReconnect?: boolean;
-  } | null>(null);
+  const [feedback, setFeedback] = useState<ExportFeedbackState>(null);
 
   const healthQuery = useQuery({
     ...healthQueryOptions(wb2Client),
@@ -70,8 +71,12 @@ export function ExportModal() {
       return;
     }
     if (isExportModalOpen && !dialog.open) {
+      modalSessionRef.current += 1;
       dialog.showModal();
+      // Re-focus the primary control on every reopen of the already-mounted <dialog>.
+      fullPresetButtonRef.current?.focus();
     } else if (!isExportModalOpen && dialog.open) {
+      modalSessionRef.current += 1;
       dialog.close();
     }
   }, [isExportModalOpen]);
@@ -93,10 +98,19 @@ export function ExportModal() {
     };
     let pressedOutside = false;
     const onPointerDown = (event: PointerEvent) => {
-      pressedOutside = isOutside(event);
+      if (!dialog.open) {
+        pressedOutside = false;
+        return;
+      }
+      // Require event.target === dialog so native <input type="date"> popovers outside the rect do not dismiss.
+      pressedOutside = event.target === dialog && isOutside(event);
     };
     const onPointerUp = (event: PointerEvent) => {
-      if (pressedOutside && isOutside(event)) {
+      if (!dialog.open) {
+        pressedOutside = false;
+        return;
+      }
+      if (pressedOutside && event.target === dialog && isOutside(event)) {
         dialog.close();
       }
       pressedOutside = false;
@@ -134,32 +148,49 @@ export function ExportModal() {
   };
 
   const handleDownloadXlsx = async () => {
-    setXlsxSuccess(null);
-    setXlsxError(null);
+    const sessionId = modalSessionRef.current;
+    setFeedback(null);
     try {
       const result = await xlsxMutation.mutateAsync(buildPayload());
+      if (sessionId !== modalSessionRef.current || !dialogRef.current?.open) {
+        return;
+      }
       triggerBrowserXlsxDownload(result);
-      setXlsxSuccess(`Downloaded ${result.filename}`);
+      setFeedback({ kind: 'xlsx-success', message: `Downloaded ${result.filename}` });
     } catch (err) {
-      setXlsxError(err instanceof Error ? err.message : 'Failed to build .xlsx workbook.');
+      if (sessionId !== modalSessionRef.current || !dialogRef.current?.open) {
+        return;
+      }
+      setFeedback({
+        kind: 'xlsx-error',
+        message: err instanceof Error ? err.message : 'Failed to build .xlsx workbook.',
+      });
     }
   };
 
   const handleExportSheets = async () => {
-    setSheetsSuccess(null);
-    setSheetsError(null);
+    const sessionId = modalSessionRef.current;
+    setFeedback(null);
     try {
       const result = await sheetsMutation.mutateAsync(buildPayload());
-      setSheetsSuccess(result);
+      if (sessionId !== modalSessionRef.current || !dialogRef.current?.open) {
+        return;
+      }
+      setFeedback({ kind: 'sheets-success', result });
     } catch (err) {
+      if (sessionId !== modalSessionRef.current || !dialogRef.current?.open) {
+        return;
+      }
       if (err instanceof Wb2ApiError) {
-        setSheetsError({
+        setFeedback({
+          kind: 'sheets-error',
           message: err.message,
           code: err.code,
           requiresReconnect: err.requiresReconnect,
         });
       } else {
-        setSheetsError({
+        setFeedback({
+          kind: 'sheets-error',
           message: err instanceof Error ? err.message : 'Failed to export to Google Sheets.',
         });
       }
@@ -168,6 +199,7 @@ export function ExportModal() {
 
   const driveConnectHref = buildGoogleDriveOAuthStartHref(activeNav, true);
   const isDriveConnected = driveStatus?.state === 'connected';
+  const isDriveOAuthConfigured = driveStatus?.oauthConfigured !== false;
 
   return (
     <dialog
@@ -176,14 +208,12 @@ export function ExportModal() {
       aria-labelledby={titleId}
       data-testid="export-modal"
       onClose={() => {
+        modalSessionRef.current += 1;
         if (dialogRef.current) {
           dialogRef.current.returnValue = '';
         }
         setRangeOverride(null);
-        setXlsxSuccess(null);
-        setXlsxError(null);
-        setSheetsSuccess(null);
-        setSheetsError(null);
+        setFeedback(null);
         closeExportModal();
       }}
       className="m-auto w-[min(94vw,46rem)] max-h-[90vh] overflow-y-auto rounded-[18px] border border-line bg-surface p-0 text-ink shadow-2xl open:flex open:flex-col"
@@ -215,11 +245,20 @@ export function ExportModal() {
       </header>
 
       <div className="p-6 space-y-5 overflow-y-auto">
+        <ExportModalBanners
+          oauthFeedback={oauthFeedback}
+          onDismissOAuthFeedback={onDismissOAuthFeedback}
+          feedback={feedback}
+          isDriveOAuthConfigured={isDriveOAuthConfigured}
+          driveConnectHref={driveConnectHref}
+        />
+
         {/* Quick Presets */}
         <div className="space-y-2">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted">Preset</div>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Export presets">
             <button
+              ref={fullPresetButtonRef}
               type="button"
               autoFocus
               aria-pressed={activePreset === 'full'}
@@ -394,67 +433,6 @@ export function ExportModal() {
           reopenExportModalOnReturn
           enabled={isExportModalOpen}
         />
-
-        {/* Feedback banners */}
-        {xlsxSuccess && (
-          <div
-            role="status"
-            className="rounded-xl border border-line bg-ok-soft text-ok px-3.5 py-2.5 text-xs flex items-center gap-2"
-          >
-            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="font-semibold text-ink">{xlsxSuccess}</span>
-          </div>
-        )}
-        {xlsxError && (
-          <div
-            role="alert"
-            className="rounded-xl border border-line bg-danger-soft text-danger px-3.5 py-2.5 text-xs flex items-center gap-2"
-          >
-            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="font-semibold text-ink">{xlsxError}</span>
-          </div>
-        )}
-        {sheetsSuccess && (
-          <div
-            role="status"
-            data-testid="google-sheets-success"
-            className="rounded-xl border border-line bg-ok-soft px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
-          >
-            <span className="inline-flex items-center gap-2 text-ink font-semibold">
-              <CheckCircle2 className="w-4 h-4 text-ok shrink-0" aria-hidden="true" />
-              Created {sheetsSuccess.fileName}
-            </span>
-            <a
-              href={sheetsSuccess.webViewLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-8 px-3 py-1 rounded-lg bg-accent text-accent-ink font-bold inline-flex items-center gap-1 hover:opacity-90"
-            >
-              <span>Open in Google Sheets</span>
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-            </a>
-          </div>
-        )}
-        {sheetsError && (
-          <div
-            role="alert"
-            data-testid="google-sheets-error"
-            className="rounded-xl border border-line bg-danger-soft px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
-          >
-            <span className="inline-flex items-center gap-2 text-ink font-medium">
-              <AlertTriangle className="w-4 h-4 text-danger shrink-0" aria-hidden="true" />
-              <span>{sheetsError.message}</span>
-            </span>
-            {sheetsError.requiresReconnect && (
-              <a
-                href={driveConnectHref}
-                className="min-h-8 px-3 py-1 rounded-lg bg-accent-2 text-accent-2-ink font-bold inline-flex items-center gap-1 hover:opacity-90"
-              >
-                Reconnect Google Drive
-              </a>
-            )}
-          </div>
-        )}
       </div>
 
       <footer className="px-6 py-4 border-t border-line bg-surface flex flex-wrap items-center justify-between gap-3">

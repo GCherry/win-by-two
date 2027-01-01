@@ -54,6 +54,11 @@ export type DatedSleepSessionRow = SleepSessionRow & { date: string };
 export type DatedBodyMeasurementRow = BodyMeasurementRow & { date: string };
 export type DatedStrengthScoreSnapshotRow = StrengthScoreSnapshotRow & { date: string };
 
+export interface DailyBiometricBaselinePair {
+  rhr: BiometricBaselineRange;
+  hrv: BiometricBaselineRange;
+}
+
 export interface DailyMetricsWindowSlice {
   rows: DailyMetricRow[];
   inWindow: DailyMetricRow[];
@@ -62,6 +67,7 @@ export interface DailyMetricsWindowSlice {
   latestRhrRow: DailyMetricRow | null;
   hrvBaseline: BiometricBaselineRange | null;
   rhrBaseline: BiometricBaselineRange | null;
+  perDayBaselines?: Map<string, DailyBiometricBaselinePair>;
 }
 
 export interface SleepWindowSlice {
@@ -101,6 +107,7 @@ export interface ReadPersonalRecordsOptions {
 
 export interface ReadDailyMetricsOptions {
   baselineDays?: number;
+  includePerDayBaselines?: boolean;
 }
 
 export interface ReadUpToEndOptions {

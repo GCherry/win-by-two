@@ -55,6 +55,7 @@ export type ExportErrorCode =
   | 'token_expired'
   | 'auth_revoked'
   | 'drive_api_disabled'
+  | 'storage_quota_exceeded'
   | 'rate_limited'
   | 'upstream_error'
   | 'network_error';

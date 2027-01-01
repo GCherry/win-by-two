@@ -150,6 +150,16 @@ pnpm wb2 restore ./data/backups/wb2-backup-2026-12-30T12-00-00-000Z.sqlite --yes
 
 `wb2 backup` and `wb2 restore` support `--backup-dir <dir>`, `--db <path>`, and `--format json|markdown` (`--markdown`). `wb2 restore` runs a read-only verification preview by default and requires stopping `wb2-server` and passing `--yes` to replace the target database.
 
+Export a deterministic offline `.xlsx` workbook directly from the local SQLite cache (zero network calls or Google Drive uploads):
+
+```bash
+pnpm wb2 export --markdown
+pnpm wb2 export --preset shareable --range 30D --units metric --out ./exports/report.xlsx
+pnpm wb2 export --tabs summary,workouts,prs --from 2026-12-01 --to 2026-12-31
+```
+
+`wb2 export` supports `--preset full|shareable|custom`, `--tabs <a,b,...>`, `--range 7D|30D|90D|YTD|All`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, `--units imperial|metric`, `--out <file-or-dir>` (defaults to `./data/exports/<filename>`), `--db <path>`, and `--format json|markdown` (`--markdown`).
+
 ## CI/CD & Quality Gates
 
 GitHub Actions workflows live in `.github/workflows/` and run on Node.js `22` with `pnpm` (`--frozen-lockfile`):

@@ -171,8 +171,12 @@ export function GoogleDriveConnectionCard({
             <>
               {(status.state === 'needs-reconnect' || status.expiringSoon) && (
                 <a
-                  href={connectHref}
-                  className="min-h-9 px-3 py-1.5 rounded-xl bg-accent-2 text-accent-2-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90"
+                  href={isConfigured ? connectHref : undefined}
+                  aria-disabled={!isConfigured}
+                  tabIndex={isConfigured ? undefined : -1}
+                  className={`min-h-9 px-3 py-1.5 rounded-xl bg-accent-2 text-accent-2-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90 ${
+                    !isConfigured ? 'opacity-50 pointer-events-none' : ''
+                  }`}
                 >
                   <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Reconnect</span>

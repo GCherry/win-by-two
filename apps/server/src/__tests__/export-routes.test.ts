@@ -254,5 +254,196 @@ describe('isolated google-drive OAuth and export HTTP routes', () => {
     });
     expect(rateRes.status).toBe(429);
     expect(fetchMock.mock.calls.length).toBe(callsBefore429 + 1);
+
+    // 403 rateLimitExceeded & userRateLimitExceeded -> rate_limited (429, requiresReconnect: false)
+    for (const reason of ['rateLimitExceeded', 'userRateLimitExceeded']) {
+      nextUploadResponse = new Response(
+        JSON.stringify({ error: { errors: [{ reason }] } }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+      const rlRes = await app.request('/api/export/google-sheets', {
+        method: 'POST',
+        headers: { Origin: ALLOWED_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preset: 'full', range: '7D' }),
+      });
+      expect(rlRes.status).toBe(429);
+      const rlJson = (await rlRes.json()) as { code: string; requiresReconnect: boolean };
+      expect(rlJson.code).toBe('rate_limited');
+      expect(rlJson.requiresReconnect).toBe(false);
+    }
+
+    // 403 storageQuotaExceeded -> storage_quota_exceeded (403, requiresReconnect: false)
+    nextUploadResponse = new Response(
+      JSON.stringify({ error: { errors: [{ reason: 'storageQuotaExceeded' }] } }),
+      { status: 403, headers: { 'Content-Type': 'application/json' } },
+    );
+    const quotaRes = await app.request('/api/export/google-sheets', {
+      method: 'POST',
+      headers: { Origin: ALLOWED_ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preset: 'full', range: '7D' }),
+    });
+    expect(quotaRes.status).toBe(403);
+    const quotaJson = (await quotaRes.json()) as { code: string; requiresReconnect: boolean };
+    expect(quotaJson.code).toBe('storage_quota_exceeded');
+    expect(quotaJson.requiresReconnect).toBe(false);
+
+    // webViewLink host allowlist allows docs.google.com / drive.google.com and rejects untrusted HTTPS hosts & credentials
+    const allowedLinks = [
+      'https://docs.google.com/spreadsheets/d/sheet-123/edit?usp=drivesdk',
+      'https://drive.google.com/file/d/sheet-123/view',
+    ];
+    for (const allowedLink of allowedLinks) {
+      nextUploadResponse = new Response(
+        JSON.stringify({ id: 'sheet-123', name: 'Report', webViewLink: allowedLink }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+      const res = await app.request('/api/export/google-sheets', {
+        method: 'POST',
+        headers: { Origin: ALLOWED_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preset: 'shareable', range: '7D' }),
+      });
+      expect(((await res.json()) as GoogleSheetsExportResponse).webViewLink).toBe(allowedLink);
+    }
+
+    const rejectedLinks = [
+      'https://evil.example/spreadsheets/d/sheet-123/edit',
+      'https://docs.google.com.evil.example/edit',
+      'https://user:pass@docs.google.com/spreadsheets/d/sheet-123/edit',
+      'https://docs.google.com:8443/spreadsheets/d/sheet-123/edit',
+    ];
+    for (const rejectedLink of rejectedLinks) {
+      nextUploadResponse = new Response(
+        JSON.stringify({ id: 'sheet-123', name: 'Report', webViewLink: rejectedLink }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+      const res = await app.request('/api/export/google-sheets', {
+        method: 'POST',
+        headers: { Origin: ALLOWED_ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preset: 'shareable', range: '7D' }),
+      });
+      expect(((await res.json()) as GoogleSheetsExportResponse).webViewLink).toBe(
+        'https://docs.google.com/spreadsheets/d/sheet-123/edit',
+      );
+    }
+  });
+
+  it('supports /auth/google-drive/callback alias, leaves sync_state untouched on error=access_denied, and uses neutral oauth=google when state is missing/expired', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === GOOGLE_CONFIG.tokenUri) {
+        return new Response(
+          JSON.stringify({
+            access_token: 'drive-alias-access',
+            refresh_token: 'drive-alias-refresh',
+            expires_in: 3600,
+            refresh_token_expires_in: 604800,
+            scope: GOOGLE_DRIVE_SCOPES.join(' '),
+            token_type: 'Bearer',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+
+    const { app, handle, onAutoSyncScheduled } = createTestServer(fetchMock as typeof fetch);
+
+    // 1. Route alias exchanges code cleanly
+    const start1 = await app.request('/auth/google-drive/start?returnTo=%2F%3Fexport%3Dopen');
+    const state1 = new URL(start1.headers.get('location')!).searchParams.get('state')!;
+    const cb1 = await app.request(`/auth/google-drive/callback?code=c1&state=${encodeURIComponent(state1)}`);
+    expect(cb1.status).toBe(302);
+    expect(cb1.headers.get('location')).toContain('oauth=google-drive');
+    expect(cb1.headers.get('location')).toContain('status=connected');
+    expect(getOAuthToken(handle.db, 'google-drive')?.accessToken).toBe('drive-alias-access');
+    expect(handle.db.select().from(syncState).all()).toHaveLength(0);
+    expect(onAutoSyncScheduled).not.toHaveBeenCalled();
+
+    // 2. Route alias error=access_denied with valid state leaves sync_state untouched
+    const start2 = await app.request('/auth/google-drive/start?returnTo=%2F%3Fexport%3Dopen');
+    const state2 = new URL(start2.headers.get('location')!).searchParams.get('state')!;
+    const cb2 = await app.request(
+      `/auth/google-drive/callback?error=access_denied&state=${encodeURIComponent(state2)}`,
+    );
+    expect(cb2.status).toBe(302);
+    expect(cb2.headers.get('location')).toBe(
+      'http://127.0.0.1:5173/?export=open&oauth=google-drive&status=error&reason=access_denied',
+    );
+    expect(handle.db.select().from(syncState).all()).toHaveLength(0);
+
+    // 3. Shared /auth/google/callback with missing or expired state emits neutral oauth=google
+    const missingStateErr = await app.request('/auth/google/callback?error=access_denied');
+    expect(missingStateErr.status).toBe(302);
+    expect(missingStateErr.headers.get('location')).toBe(
+      'http://127.0.0.1:5173/?oauth=google&status=error&reason=access_denied',
+    );
+
+    const expiredStateErr = await app.request(
+      '/auth/google/callback?code=unused&state=missing-or-expired',
+    );
+    expect(expiredStateErr.status).toBe(302);
+    expect(expiredStateErr.headers.get('location')).toBe(
+      'http://127.0.0.1:5173/?oauth=google&status=error&reason=invalid_state',
+    );
+
+    // 4. Drive alias with missing state preserves oauth=google-drive
+    const driveMissingStateErr = await app.request('/auth/google-drive/callback?error=access_denied');
+    expect(driveMissingStateErr.status).toBe(302);
+    expect(driveMissingStateErr.headers.get('location')).toBe(
+      'http://127.0.0.1:5173/?oauth=google-drive&status=error&reason=access_denied',
+    );
+    expect(handle.db.select().from(syncState).all()).toHaveLength(0);
+  });
+
+  it('aborts hung Google Drive uploads on timeout with network_error (502) and zero retries', async () => {
+    const { uploadWorkbookToGoogleSheets, GoogleDriveExportError } = await import(
+      '../export/google-drive.js'
+    );
+    const handle = createDb(':memory:');
+    handles.push(handle);
+    seedConnectedDriveToken(handle, 'drive-timeout-token');
+
+    const abortAwareFetch = vi.fn(
+      (_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) {
+            reject(new Error('Expected AbortSignal'));
+            return;
+          }
+          if (signal.aborted) {
+            reject(signal.reason ?? new Error('aborted'));
+            return;
+          }
+          signal.addEventListener(
+            'abort',
+            () => {
+              reject(signal.reason ?? new Error('aborted'));
+            },
+            { once: true },
+          );
+        }),
+    );
+
+    await expect(
+      uploadWorkbookToGoogleSheets(
+        handle.db,
+        GOOGLE_CONFIG,
+        { buffer: Buffer.from([0x50, 0x4b, 0x03, 0x04]), title: 'Timeout Test' },
+        {
+          fetchFn: abortAwareFetch as typeof fetch,
+          now: () => NOW,
+          uploadTimeoutMs: 15,
+        },
+      ),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof GoogleDriveExportError &&
+        err.code === 'network_error' &&
+        err.status === 502 &&
+        err.requiresReconnect === false
+      );
+    });
+    expect(abortAwareFetch).toHaveBeenCalledTimes(1);
   });
 });

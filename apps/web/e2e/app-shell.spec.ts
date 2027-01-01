@@ -346,6 +346,9 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe('wb2-shareable-report-7d-2026-12-25.xlsx');
     await expect(modal.getByText('Downloaded wb2-shareable-report-7d-2026-12-25.xlsx')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
   });
 
   test('renders embedded Dashboard feed, lazy Workout drill-down, dedup drawer, and Workouts & Biometrics tabs', async ({

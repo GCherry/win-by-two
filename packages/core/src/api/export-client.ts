@@ -12,9 +12,8 @@ import {
   XLSX_MIME_TYPE,
 } from './paths.js';
 import {
-  extractApiErrorDetails,
+  createWb2ApiErrorFromResponse,
   parseContentDispositionFilename,
-  Wb2ApiError,
   type Wb2AbortSignal,
   type Wb2Fetch,
 } from './transport.js';
@@ -69,14 +68,7 @@ export function createExportClientMethods(deps: {
       });
 
       if (!response.ok) {
-        const details = await extractApiErrorDetails(response);
-        const message = details.message
-          ? `WB2 API request failed (${response.status}) for ${EXPORT_XLSX_PATH}: ${details.message}`
-          : undefined;
-        throw new Wb2ApiError(response.status, EXPORT_XLSX_PATH, message, {
-          code: details.code,
-          requiresReconnect: details.requiresReconnect,
-        });
+        throw await createWb2ApiErrorFromResponse(response, EXPORT_XLSX_PATH);
       }
 
       if (typeof response.arrayBuffer !== 'function') {

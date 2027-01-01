@@ -82,8 +82,13 @@ export function loadFitbodOAuthConfig(options?: LoadFitbodConfigOptions): Fitbod
     'CIMD client_id',
     allowInsecureLocalEndpoints,
   );
-  const redirectUri =
-    explicit?.redirectUri?.trim() || env.FITBOD_REDIRECT_URI?.trim() || defaultRedirectUri;
+  // RFC 8252 loopback callbacks use http://127.0.0.1 / http://[::1]; allow loopback HTTP
+  // strictly for redirectUri while rejecting non-loopback HTTP and embedded credentials.
+  const redirectUri = assertSafeOAuthEndpoint(
+    explicit?.redirectUri?.trim() || env.FITBOD_REDIRECT_URI?.trim() || defaultRedirectUri,
+    'redirect',
+    true,
+  );
   const webAppUrl = resolveWebAppUrl(explicit?.webAppUrl, env, DEFAULT_FITBOD_WEB_APP_URL);
   const scope = explicit?.scope?.trim() || env.FITBOD_OAUTH_SCOPE?.trim() || DEFAULT_FITBOD_SCOPE;
 
