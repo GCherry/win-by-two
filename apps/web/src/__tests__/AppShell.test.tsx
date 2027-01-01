@@ -772,11 +772,10 @@ describe('AppShell', () => {
       });
       expect(unmountFetch.getCalls()).toBe(callsBeforeUnmount);
 
-      // Case 2: reaching 20s cap stops polling and updates copy honestly
+      // Case 2: reaching 20s cap updates copy honestly while only the single 2s healthQueryOptions poll runs
       window.history.replaceState({}, '', '/?oauth=google-health&status=connected');
       const timeoutFetch = makeSyncingFetch();
       vi.stubGlobal('fetch', timeoutFetch.fn);
-      const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
       const timeoutRender = render(
         <AppProviders queryClient={createTestQueryClient()}>
           <AppShell />
@@ -788,15 +787,169 @@ describe('AppShell', () => {
       expect(screen.getByTestId('oauth-feedback-banner')).toHaveTextContent(
         'Connected — initial sync is continuing in the background.',
       );
-      expect(clearIntervalSpy).toHaveBeenCalled();
+      // Over 20.5s with only the single 2s healthQueryOptions poll: 1 initial + 10 polls = 11 calls
+      // (a duplicate 1.5s interval would have added ~13 extra calls).
       const callsAtTimeout = timeoutFetch.getCalls();
+      expect(callsAtTimeout).toBe(11);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(6_000);
       });
       // healthQueryOptions keeps its own 2s refetchInterval while any source is syncing (3 calls/6s);
-      // verifying delta === 3 confirms the 1.5s OAuth callback interval stopped at the 20s cap.
+      // verifying delta === 3 confirms no duplicate polling interval is active at or after the 20s cap.
       expect(timeoutFetch.getCalls() - callsAtTimeout).toBe(3);
       timeoutRender.unmount();
+    } finally {
+      vi.useRealTimers();
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
+  it('invalidates synced caches automatically when an external sync transitions /api/health from syncing to connected', async () => {
+    vi.useFakeTimers();
+    try {
+      window.history.replaceState({}, '', '/');
+      let healthCalls = 0;
+      const fetchMock = vi.fn(async (input: string) => {
+        if (input === '/api/settings') {
+          return new Response(
+            JSON.stringify(getDefaultAppSettings(DEFAULT_TEST_NOW_ISO)),
+            { status: 200 },
+          );
+        }
+        if (input === '/api/health') {
+          healthCalls += 1;
+          const state = healthCalls >= 2 ? 'connected' : 'syncing';
+          return new Response(
+            JSON.stringify({
+              status: 'ok',
+              service: 'wb2-server',
+              version: '0.1.0',
+              timestamp: DEFAULT_TEST_NOW_ISO,
+              sources: [
+                {
+                  source: 'fitbod',
+                  label: 'Fitbod MCP',
+                  state,
+                  lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+                  detail: state === 'connected' ? 'Synced' : 'Syncing…',
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: 'Not mocked' }), { status: 404 });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const queryClient = createTestQueryClient();
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+      const { unmount } = render(
+        <AppProviders queryClient={queryClient}>
+          <AppShell />
+        </AppProviders>,
+      );
+
+      // First /api/health returns syncing -> healthQueryOptions schedules 2s poll
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(healthCalls).toBe(1);
+
+      // Second /api/health at +2s transitions syncing -> connected -> invalidates synced data
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(healthCalls).toBeGreaterThanOrEqual(2);
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['wb2', 'dashboard'],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['wb2', 'feed'],
+      });
+
+      unmount();
+    } finally {
+      vi.useRealTimers();
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
+  it('settles OAuth feedback immediately when initial /api/health is already connected and invalidates on Peloton syncing -> idle', async () => {
+    vi.useFakeTimers();
+    try {
+      window.history.replaceState({}, '', '/?oauth=fitbod&status=connected');
+      let pelotonSyncing = true;
+      const fetchMock = vi.fn(async (input: string) => {
+        if (input === '/api/settings') {
+          return new Response(
+            JSON.stringify(getDefaultAppSettings(DEFAULT_TEST_NOW_ISO)),
+            { status: 200 },
+          );
+        }
+        if (input === '/api/health') {
+          const pelotonState = pelotonSyncing ? 'syncing' : 'connected';
+          return new Response(
+            JSON.stringify({
+              status: 'ok',
+              service: 'wb2-server',
+              version: '0.1.0',
+              timestamp: DEFAULT_TEST_NOW_ISO,
+              sources: [
+                {
+                  source: 'fitbod',
+                  label: 'Fitbod MCP',
+                  state: 'connected',
+                  lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+                  detail: 'Synced',
+                },
+              ],
+              peloton: {
+                state: pelotonState,
+                lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+                detail: pelotonState === 'connected' ? 'Synced' : 'Syncing…',
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: 'Not mocked' }), { status: 404 });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const queryClient = createTestQueryClient();
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+      const { unmount } = render(
+        <AppProviders queryClient={queryClient}>
+          <AppShell />
+        </AppProviders>,
+      );
+
+      // Initial /api/health already has fitbod connected -> banner settles immediately
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(screen.getByTestId('oauth-feedback-banner')).toHaveTextContent(
+        /Connected and synced/i,
+      );
+
+      invalidateSpy.mockClear();
+      pelotonSyncing = false;
+
+      // Next 2s healthQueryOptions poll sees peloton transition syncing -> connected
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['wb2', 'dashboard'],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['wb2', 'peloton-status'],
+      });
+
+      unmount();
     } finally {
       vi.useRealTimers();
       window.history.replaceState({}, '', '/');

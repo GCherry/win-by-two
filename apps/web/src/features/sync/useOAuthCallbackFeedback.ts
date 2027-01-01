@@ -1,103 +1,76 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   healthQueryOptions,
   invalidateGoogleDriveExportStatus,
   invalidateSyncedData,
+  wb2Keys,
 } from '@wb2/core/hooks';
+import type { HealthResponse } from '@wb2/core/types';
 import { useEffect, useRef, useState } from 'react';
 import { wb2Client } from '../../app/providers.js';
-import type { OAuthCallbackFeedback, OAuthFeedbackSource } from './OAuthFeedbackBanner.js';
+import type { OAuthCallbackFeedback } from './OAuthFeedbackBanner.js';
+import {
+  parseReturnUrlIntent,
+  stripReturnUrlParamsFromLocation,
+  type ParsedReturnUrlIntent,
+} from './oauth-links.js';
 
-export const OAUTH_HEALTH_POLL_INTERVAL_MS = 1_500;
 export const OAUTH_HEALTH_POLL_MAX_MS = 20_000;
 
-// Map callback error codes through a Map allowlist so untrusted query strings
-// (including __proto__, constructor, toString) never resolve or render.
-const OAUTH_ERROR_REASON_MESSAGES: ReadonlyMap<string, string> = new Map([
-  ['access_denied', 'Authorization was cancelled — reconnect when ready.'],
-  ['invalid_state', 'OAuth session expired or invalid — please try reconnecting.'],
-  ['invalid_issuer', 'OAuth issuer verification failed — please try reconnecting.'],
-]);
+function isHealthQueryKey(queryKey: readonly unknown[]): boolean {
+  const expected = wb2Keys.health();
+  return queryKey.length === expected.length && queryKey.every((part, i) => part === expected[i]);
+}
 
-function sanitizeOAuthErrorReason(reason: string | null): string {
-  if (!reason) {
-    return 'Connection failed — please try reconnecting.';
+function getSyncingSourceKeys(health: HealthResponse | undefined): Set<string> {
+  const syncing = new Set<string>();
+  if (!health) {
+    return syncing;
   }
-  return (
-    OAUTH_ERROR_REASON_MESSAGES.get(reason) ?? 'Connection failed — please try reconnecting.'
+  for (const source of health.sources) {
+    if (source.state === 'syncing') {
+      syncing.add(source.source);
+    }
+  }
+  if (health.peloton?.state === 'syncing') {
+    syncing.add('peloton');
+  }
+  return syncing;
+}
+
+function isSyncingOAuthTarget(feedback: OAuthCallbackFeedback | null): boolean {
+  return Boolean(
+    feedback &&
+      feedback.status === 'connected' &&
+      feedback.phase === 'syncing' &&
+      feedback.source !== 'google-drive' &&
+      feedback.source !== 'google',
   );
 }
 
-interface ParsedOAuthUrl {
-  feedback: OAuthCallbackFeedback | null;
-  hasParamsToStrip: boolean;
-}
-
-function parseOAuthCallbackFromUrl(): ParsedOAuthUrl {
-  if (typeof window === 'undefined') {
-    return { feedback: null, hasParamsToStrip: false };
-  }
-  const params = new URLSearchParams(window.location.search);
-  const rawSource = params.get('oauth');
-  const rawStatus = params.get('status');
-  const rawReason = params.get('reason');
-  const hasAuxParams = params.has('nav') || params.has('export');
-
-  const source: OAuthFeedbackSource | null =
-    rawSource === 'google-health' || rawSource === 'fitbod' || rawSource === 'google-drive'
-      ? rawSource
-      : rawSource === 'google' && rawStatus !== 'connected'
-        ? 'google'
-        : null;
-
-  if (!source) {
-    return { feedback: null, hasParamsToStrip: hasAuxParams };
-  }
-
-  if (rawStatus === 'connected' && source !== 'google') {
-    if (source === 'google-drive') {
-      return {
-        feedback: {
-          source,
-          status: 'connected',
-          phase: 'synced',
-          message: 'Connected — ready to export to Google Sheets.',
-        },
-        hasParamsToStrip: true,
-      };
-    }
-    return {
-      feedback: {
-        source,
-        status: 'connected',
-        phase: 'syncing',
-        message: 'Connected — syncing latest data…',
-      },
-      hasParamsToStrip: true,
-    };
-  }
-
-  return {
-    feedback: {
-      source,
-      status: 'error',
-      phase: 'error',
-      message: sanitizeOAuthErrorReason(rawReason),
-    },
-    hasParamsToStrip: true,
-  };
-}
-
+/**
+ * Handles post-OAuth URL intent cleanup, dismissible connection feedback, and
+ * automatic synced-cache invalidation driven by `healthQueryOptions`'s single
+ * 2,000ms `'syncing' -> idle` transition (covering OAuth, UI, and CLI syncs).
+ */
 export function useOAuthCallbackFeedback(): {
   feedback: OAuthCallbackFeedback | null;
   dismiss: () => void;
 } {
   const queryClient = useQueryClient();
-  const [initial] = useState<ParsedOAuthUrl>(() => parseOAuthCallbackFromUrl());
-  const [feedback, setFeedback] = useState<OAuthCallbackFeedback | null>(initial.feedback);
+  // Subscribe to the canonical healthQuery so its 2,000ms refetchInterval drives
+  // both OAuth settlement and background `wb2 sync` CLI completion detection.
+  useQuery(healthQueryOptions(wb2Client));
+
+  const [initial] = useState<ParsedReturnUrlIntent>(() => parseReturnUrlIntent());
+  const [feedback, setFeedback] = useState<OAuthCallbackFeedback | null>(initial.oauthFeedback);
   const handledUrlRef = useRef(false);
   const dismissedRef = useRef(false);
-  const stopPollingRef = useRef<(() => void) | null>(null);
+  const activeOAuthTargetRef = useRef<OAuthCallbackFeedback | null>(
+    isSyncingOAuthTarget(initial.oauthFeedback) ? initial.oauthFeedback : null,
+  );
+  const prevSyncingKeysRef = useRef<Set<string>>(new Set());
+  const clearTimeoutRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (handledUrlRef.current) {
@@ -109,123 +82,115 @@ export function useOAuthCallbackFeedback(): {
       return;
     }
 
-    const params = new URLSearchParams(window.location.search);
-    params.delete('oauth');
-    params.delete('status');
-    params.delete('reason');
-    params.delete('nav');
-    params.delete('export');
-    const nextSearch = params.toString();
-    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-    window.history.replaceState({}, '', nextUrl);
+    stripReturnUrlParamsFromLocation();
 
-    if (initial.feedback) {
-      if (initial.feedback.source === 'google-drive') {
+    if (initial.oauthFeedback) {
+      if (initial.oauthFeedback.source === 'google-drive') {
         void invalidateGoogleDriveExportStatus(queryClient);
-      } else if (initial.feedback.source !== 'google') {
+      } else if (initial.oauthFeedback.source !== 'google') {
         void invalidateSyncedData(queryClient);
       }
     }
   }, [initial, queryClient]);
 
   useEffect(() => {
-    const target = initial.feedback;
-    if (
-      !target ||
-      target.status !== 'connected' ||
-      target.source === 'google-drive' ||
-      target.source === 'google' ||
-      dismissedRef.current
-    ) {
-      return;
-    }
+    // Seed syncing keys from any pre-populated health cache so an immediate
+    // syncing -> connected response still triggers synced-data invalidation.
+    prevSyncingKeysRef.current = getSyncingSourceKeys(
+      queryClient.getQueryData<HealthResponse>(wb2Keys.health()),
+    );
 
-    let cancelled = false;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
-    let inFlight = false;
-
-    const stopPolling = () => {
-      if (pollTimer !== null) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
+    const clearPendingTimeout = () => {
       if (timeoutTimer !== null) {
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
       }
     };
-    stopPollingRef.current = stopPolling;
+    clearTimeoutRef.current = clearPendingTimeout;
 
-    const checkSyncState = async () => {
-      if (cancelled || dismissedRef.current || inFlight) {
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type !== 'updated' ||
+        event.action.type !== 'success' ||
+        !isHealthQueryKey(event.query.queryKey)
+      ) {
         return;
       }
-      inFlight = true;
-      try {
-        const fresh = await queryClient.fetchQuery({
-          ...healthQueryOptions(wb2Client),
-          staleTime: 0,
-        });
-        if (cancelled || dismissedRef.current) {
-          return;
+
+      const health = event.query.state.data as HealthResponse | undefined;
+      const nextSyncing = getSyncingSourceKeys(health);
+
+      let anySourceFinishedSyncing = false;
+      for (const prevKey of prevSyncingKeysRef.current) {
+        if (!nextSyncing.has(prevKey)) {
+          anySourceFinishedSyncing = true;
+          break;
         }
-        const sourceStatus = fresh.sources.find((s) => s.source === target.source);
-        if (!sourceStatus || sourceStatus.state === 'syncing') {
-          return;
+      }
+      prevSyncingKeysRef.current = nextSyncing;
+
+      let shouldInvalidateSynced = anySourceFinishedSyncing;
+
+      const target = activeOAuthTargetRef.current;
+      if (target && !dismissedRef.current && health) {
+        const sourceStatus = health.sources.find((s) => s.source === target.source);
+        if (sourceStatus && sourceStatus.state !== 'syncing') {
+          activeOAuthTargetRef.current = null;
+          clearPendingTimeout();
+          shouldInvalidateSynced = true;
+          if (sourceStatus.state === 'connected') {
+            setFeedback({
+              source: target.source,
+              status: 'connected',
+              phase: 'synced',
+              message: 'Connected and synced.',
+            });
+          } else {
+            setFeedback({
+              source: target.source,
+              status: 'connected',
+              phase: 'error',
+              message: sourceStatus.detail ?? 'Connected, but initial sync reported an issue.',
+            });
+          }
         }
-        stopPolling();
+      }
+
+      if (shouldInvalidateSynced) {
         void invalidateSyncedData(queryClient);
-        if (sourceStatus.state === 'connected') {
+      }
+    });
+
+    const initialTarget = activeOAuthTargetRef.current;
+    if (initialTarget && !dismissedRef.current) {
+      timeoutTimer = setTimeout(() => {
+        clearPendingTimeout();
+        if (activeOAuthTargetRef.current && !dismissedRef.current) {
+          activeOAuthTargetRef.current = null;
           setFeedback({
-            source: target.source,
+            source: initialTarget.source,
             status: 'connected',
             phase: 'synced',
-            message: 'Connected and synced.',
-          });
-        } else {
-          setFeedback({
-            source: target.source,
-            status: 'connected',
-            phase: 'error',
-            message: sourceStatus.detail ?? 'Connected, but initial sync reported an issue.',
+            message: 'Connected — initial sync is continuing in the background.',
           });
         }
-      } catch {
-        // Keep polling within the bounded window on transient network errors.
-      } finally {
-        inFlight = false;
-      }
-    };
-
-    pollTimer = setInterval(() => {
-      void checkSyncState();
-    }, OAUTH_HEALTH_POLL_INTERVAL_MS);
-
-    timeoutTimer = setTimeout(() => {
-      stopPolling();
-      if (!cancelled && !dismissedRef.current) {
-        setFeedback({
-          source: target.source,
-          status: 'connected',
-          phase: 'synced',
-          message: 'Connected — initial sync is continuing in the background.',
-        });
-      }
-    }, OAUTH_HEALTH_POLL_MAX_MS);
+      }, OAUTH_HEALTH_POLL_MAX_MS);
+    }
 
     return () => {
-      cancelled = true;
-      stopPolling();
-      if (stopPollingRef.current === stopPolling) {
-        stopPollingRef.current = null;
+      unsubscribe();
+      clearPendingTimeout();
+      if (clearTimeoutRef.current === clearPendingTimeout) {
+        clearTimeoutRef.current = null;
       }
     };
-  }, [initial.feedback, queryClient]);
+  }, [queryClient]);
 
   const dismiss = () => {
     dismissedRef.current = true;
-    stopPollingRef.current?.();
+    activeOAuthTargetRef.current = null;
+    clearTimeoutRef.current?.();
     setFeedback(null);
   };
 

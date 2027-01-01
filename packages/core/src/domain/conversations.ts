@@ -1,4 +1,5 @@
 import type {
+  AskWb2StreamEvent,
   BenchmarkQuestionChip,
   ConversationContextMessage,
   ConversationContextWindow,
@@ -278,4 +279,144 @@ export function parseSseChunk(
 
   return { events, buffer };
 }
+
+export interface AskToolStep {
+  callId: string;
+  tool: string;
+  status: 'running' | 'ok' | 'error';
+  summary?: string;
+}
+
+export interface AskStreamState {
+  active: boolean;
+  targetConversationId: string | null;
+  userPrompt: string;
+  assistantText: string;
+  toolSteps: AskToolStep[];
+  fallbackReason: string | null;
+  errorMessage: string | null;
+}
+
+export function createInitialAskStreamState(
+  userPrompt: string,
+  targetConversationId: string | null,
+): AskStreamState {
+  return {
+    active: true,
+    targetConversationId,
+    userPrompt,
+    assistantText: '',
+    toolSteps: [],
+    fallbackReason: null,
+    errorMessage: null,
+  };
+}
+
+export function reduceAskStreamEvent(
+  state: AskStreamState | null,
+  event: AskWb2StreamEvent,
+): AskStreamState | null {
+  if (!state) {
+    return null;
+  }
+
+  switch (event.type) {
+    case 'start':
+      return {
+        ...state,
+        targetConversationId: event.conversationId,
+      };
+    case 'tool_start':
+      return {
+        ...state,
+        toolSteps: [
+          ...state.toolSteps,
+          { callId: event.callId, tool: event.tool, status: 'running' },
+        ],
+      };
+    case 'tool_result':
+      return {
+        ...state,
+        toolSteps: state.toolSteps.map((step) =>
+          step.callId === event.callId
+            ? { ...step, status: event.ok ? 'ok' : 'error', summary: event.summary }
+            : step,
+        ),
+      };
+    case 'fallback':
+      return {
+        ...state,
+        fallbackReason: event.reason,
+      };
+    case 'delta':
+      return {
+        ...state,
+        assistantText: state.assistantText + event.text,
+      };
+    case 'done':
+      return {
+        ...state,
+        active: false,
+        targetConversationId: event.conversationId,
+      };
+    case 'error':
+      return {
+        ...state,
+        active: false,
+        errorMessage: event.message,
+      };
+  }
+}
+
+export function reduceAskStreamFailure(
+  state: AskStreamState | null,
+  errorMessage: string,
+): AskStreamState | null {
+  if (!state) {
+    return null;
+  }
+  return {
+    ...state,
+    active: false,
+    errorMessage,
+  };
+}
+
+export function reduceAskStreamStop(state: AskStreamState | null): AskStreamState | null {
+  if (!state || !state.active) {
+    return state;
+  }
+  return {
+    ...state,
+    active: false,
+  };
+}
+
+export function isAskStreamForConversation(
+  state: AskStreamState | null,
+  conversationId: string | null,
+): boolean {
+  return state !== null && state.targetConversationId === conversationId;
+}
+
+/**
+ * Resolves the visually active Conversation ID from explicit user selection,
+ * the cached Conversation ID list, and any newly created streaming Conversation
+ * that has not yet appeared in the list cache.
+ */
+export function resolveActiveConversationId(
+  activeConversationId: string | null,
+  conversationIds: readonly string[],
+  streamingConversationId: string | null = null,
+): string | null {
+  if (
+    activeConversationId &&
+    (conversationIds.includes(activeConversationId) ||
+      (streamingConversationId !== null && streamingConversationId === activeConversationId))
+  ) {
+    return activeConversationId;
+  }
+  return conversationIds[0] ?? null;
+}
+
 

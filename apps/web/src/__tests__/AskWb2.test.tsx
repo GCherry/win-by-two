@@ -3,12 +3,45 @@ import { ASK_WB2_BENCHMARK_QUESTIONS } from '@wb2/core/domain';
 import { wb2Keys } from '@wb2/core/hooks';
 import type { ConversationDetail, ConversationSummary } from '@wb2/core/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppProviders, createTestQueryClient } from '../app/providers.js';
+import { AppProviders, createTestQueryClient, useShellPreferences } from '../app/providers.js';
+import { useAskWb2SessionActions } from '../features/ask-wb2/AskWb2SessionProvider.js';
 import { AskWb2View } from '../features/ask-wb2/AskWb2View.js';
 import { AskWb2Drawer } from '../features/ask-wb2/components/AskWb2Drawer.js';
 import { AskWb2RightRailWidget } from '../features/ask-wb2/components/AskWb2RightRailWidget.js';
 import { NoLlmPanel } from '../features/ask-wb2/components/NoLlmPanel.js';
 import { DEFAULT_TEST_NOW_ISO, DEFAULT_TEST_NOW_MS } from '../test/setup.js';
+
+function createReadyLlmSettingsResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      activeProvider: 'ollama',
+      activeModel: 'llama3:8b',
+      ready: true,
+      notReadyReason: null,
+      allowLanHttp: false,
+      ollama: { baseUrl: 'http://localhost:11434', model: 'llama3:8b' },
+      gemini: {
+        model: 'gemini-2.5-flash',
+        key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false },
+      },
+      anthropic: {
+        model: 'claude-sonnet-4-20250514',
+        key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false },
+      },
+      openai: {
+        model: 'gpt-4o-mini',
+        key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false },
+      },
+      openaiCompatible: {
+        baseUrl: '',
+        model: '',
+        key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false },
+      },
+      updatedAt: '2026-12-20T12:00:00.000Z',
+    }),
+    { status: 200 },
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -337,22 +370,7 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
 
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
       if (input === '/api/llm/settings') {
-        return new Response(
-          JSON.stringify({
-            activeProvider: 'ollama',
-            activeModel: 'llama3:8b',
-            ready: true,
-            notReadyReason: null,
-            allowLanHttp: false,
-            ollama: { baseUrl: 'http://localhost:11434', model: 'llama3:8b' },
-            gemini: { model: 'gemini-2.5-flash', key: { provider: 'gemini', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            anthropic: { model: 'claude-sonnet-4-20250514', key: { provider: 'anthropic', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openai: { model: 'gpt-4o-mini', key: { provider: 'openai', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            openaiCompatible: { baseUrl: '', model: '', key: { provider: 'openai-compatible', configured: false, source: 'none', hasEnvKey: false, hasSavedKey: false } },
-            updatedAt: '2026-12-20T12:00:00.000Z',
-          }),
-          { status: 200 },
-        );
+        return createReadyLlmSettingsResponse();
       }
       if (input === '/api/ask/stream' && init?.method === 'POST') {
         return new Response(streamSseBody(), {
@@ -464,4 +482,470 @@ describe('Ask WB2 No-LLM, Right-Rail Drawer & Conversation History', () => {
       }
     },
   );
+
+  it('targets visually selected newest Conversation (conv-1) when clicking benchmark chips on initial load in AskWb2View, AskWb2Drawer, and AskWb2RightRailWidget', async () => {
+    const { fetchMock: baseFetch } = createConversationFixtures();
+    const encoder = new TextEncoder();
+    const streamRequestBodies: Array<{ conversationId?: string | null; prompt?: string }> = [];
+
+    const mockLlmReadyAndStream = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/llm/settings') {
+        return createReadyLlmSettingsResponse();
+      }
+      if (input === '/api/ask/stream' && init?.method === 'POST') {
+        streamRequestBodies.push(
+          JSON.parse(String(init.body ?? '{}')) as { conversationId?: string | null; prompt?: string },
+        );
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-1', userMessageId: 'u-chip', provider: 'ollama', model: 'llama3:8b', partialSource: false, warnings: [] })}\n\n`,
+              ),
+            );
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'done', conversationId: 'conv-1', message: { id: 'm-chip', conversationId: 'conv-1', role: 'assistant', content: 'Done', metadata: null, createdAt: '2026-12-20T12:31:00.000Z' } })}\n\n`,
+              ),
+            );
+            controller.close();
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', mockLlmReadyAndStream);
+
+    // 1. AskWb2View initial load (no manual Conversation click)
+    const viewRender = render(
+      <AppProviders queryClient={createTestQueryClient()}>
+        <AskWb2View />
+      </AppProviders>,
+    );
+    expect(await screen.findByText('Bench & Sleep Thread')).toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `Ask prompt: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+      }),
+    );
+    await waitFor(() => {
+      expect(streamRequestBodies).toHaveLength(1);
+    });
+    expect(streamRequestBodies[0]?.conversationId).toBe('conv-1');
+    viewRender.unmount();
+
+    // 2. AskWb2Drawer benchmark chip on initial load (opened via Expand without manual Conversation click)
+    const drawerRender = render(
+      <AppProviders queryClient={createTestQueryClient()}>
+        <AskWb2RightRailWidget />
+        <AskWb2Drawer />
+      </AppProviders>,
+    );
+    expect(await screen.findByText(/2 saved Conversations/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Expand Ask WB2 Conversation drawer/i }));
+    expect(await screen.findByTestId('ask-wb2-drawer')).toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `Ask prompt: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+      }),
+    );
+    await waitFor(() => {
+      expect(streamRequestBodies).toHaveLength(2);
+    });
+    expect(streamRequestBodies[1]?.conversationId).toBe('conv-1');
+    drawerRender.unmount();
+
+    // 3. Dashboard right-rail submitQuickAsk on initial load
+    render(
+      <AppProviders queryClient={createTestQueryClient()}>
+        <AskWb2RightRailWidget />
+        <AskWb2Drawer />
+      </AppProviders>,
+    );
+    expect(await screen.findByText(/2 saved Conversations/i)).toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `Ask benchmark question: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+      }),
+    );
+    await waitFor(() => {
+      expect(streamRequestBodies).toHaveLength(3);
+    });
+    expect(streamRequestBodies[2]?.conversationId).toBe('conv-1');
+  });
+
+  it('scopes StreamingAssistantBubble to targetConversationId and preserves switched Conversation focus on done', async () => {
+    const { fetchMock: baseFetch } = createConversationFixtures();
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/llm/settings') {
+        return createReadyLlmSettingsResponse();
+      }
+      if (input === '/api/ask/stream' && init?.method === 'POST') {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-1', userMessageId: 'u-sw', provider: 'ollama', model: 'llama3:8b', partialSource: false, warnings: [] })}\n\n`,
+              ),
+            );
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: 'Streaming into conv-1...' })}\n\n`),
+            );
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const queryClient = createTestQueryClient();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    render(
+      <AppProviders queryClient={queryClient}>
+        <AskWb2View />
+      </AppProviders>,
+    );
+
+    expect(await screen.findByText('Bench & Sleep Thread')).toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `Ask prompt: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+      }),
+    );
+
+    // Bubble appears inside conv-1
+    expect(await screen.findByTestId('streaming-assistant-message')).toHaveTextContent(
+      'Streaming into conv-1...',
+    );
+
+    // Switch to conv-2 mid-stream -> bubble must NOT bleed into conv-2
+    fireEvent.click(screen.getByRole('button', { name: /^Cardio Balance/i }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('streaming-assistant-message')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /^Cardio Balance/i })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+
+    // Complete stream for conv-1 -> user stays on conv-2 while conv-1 invalidates in background
+    streamController!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'done', conversationId: 'conv-1', message: { id: 'm-sw', conversationId: 'conv-1', role: 'assistant', content: 'Streaming into conv-1... done.', metadata: null, createdAt: '2026-12-20T12:35:00.000Z' } })}\n\n`,
+      ),
+    );
+    streamController!.close();
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: wb2Keys.conversation('conv-1'),
+        exact: true,
+      });
+    });
+    expect(screen.getByRole('button', { name: /^Cardio Balance/i })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
+
+  it('does not re-render non-Ask useShellPreferences or useAskWb2SessionActions consumers on SSE delta chunks', async () => {
+    const { fetchMock: baseFetch } = createConversationFixtures();
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/llm/settings') {
+        return createReadyLlmSettingsResponse();
+      }
+      if (input === '/api/ask/stream' && init?.method === 'POST') {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let nonAskRenders = 0;
+    let actionOnlyRenders = 0;
+    function NonAskShellConsumer() {
+      const { timeRange, units, palette } = useShellPreferences();
+      nonAskRenders += 1;
+      return <div data-testid="non-ask-spy">{`${timeRange}:${units}:${palette}`}</div>;
+    }
+    function ActionOnlyConsumer() {
+      const { submitQuickAsk } = useAskWb2SessionActions();
+      actionOnlyRenders += 1;
+      return <div data-testid="action-only-spy">{typeof submitQuickAsk}</div>;
+    }
+
+    render(
+      <AppProviders queryClient={createTestQueryClient()}>
+        <NonAskShellConsumer />
+        <ActionOnlyConsumer />
+        <AskWb2View />
+      </AppProviders>,
+    );
+
+    expect(await screen.findByText('Bench & Sleep Thread')).toBeInTheDocument();
+    const askChip = await screen.findByRole('button', {
+      name: `Ask prompt: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+    });
+
+    const rendersBeforeStream = nonAskRenders;
+    const actionRendersBeforeStream = actionOnlyRenders;
+    fireEvent.click(askChip);
+
+    await waitFor(() => {
+      expect(streamController).not.toBeNull();
+    });
+
+    streamController!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-1', userMessageId: 'u-rr', provider: 'ollama', model: 'llama3:8b', partialSource: false, warnings: [] })}\n\n`,
+      ),
+    );
+    streamController!.enqueue(
+      encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: 'Chunk 1 ' })}\n\n`),
+    );
+    streamController!.enqueue(
+      encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: 'Chunk 2 ' })}\n\n`),
+    );
+    streamController!.enqueue(
+      encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: 'Chunk 3' })}\n\n`),
+    );
+
+    expect(await screen.findByTestId('streaming-assistant-message')).toHaveTextContent(
+      'Chunk 1 Chunk 2 Chunk 3',
+    );
+    expect(nonAskRenders).toBe(rendersBeforeStream);
+    expect(actionOnlyRenders).toBe(actionRendersBeforeStream);
+
+    streamController!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'done', conversationId: 'conv-1', message: { id: 'm-rr', conversationId: 'conv-1', role: 'assistant', content: 'Chunk 1 Chunk 2 Chunk 3', metadata: null, createdAt: '2026-12-20T12:36:00.000Z' } })}\n\n`,
+      ),
+    );
+    streamController!.close();
+  });
+
+  it('preserves an active Ask WB2 stream when toggling from AskWb2Drawer to full AskWb2View', async () => {
+    const { fetchMock: baseFetch } = createConversationFixtures();
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/llm/settings') {
+        return createReadyLlmSettingsResponse();
+      }
+      if (input === '/api/ask/stream' && init?.method === 'POST') {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-1', userMessageId: 'u-tog', provider: 'ollama', model: 'llama3:8b', partialSource: false, warnings: [] })}\n\n`,
+              ),
+            );
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: 'Drawer stream ' })}\n\n`),
+            );
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    function DrawerAndViewHarness() {
+      const { activeNav } = useShellPreferences();
+      return (
+        <>
+          {activeNav === 'ask-wb2' ? <AskWb2View /> : <AskWb2RightRailWidget />}
+          <AskWb2Drawer />
+        </>
+      );
+    }
+
+    render(
+      <AppProviders queryClient={createTestQueryClient()}>
+        <DrawerAndViewHarness />
+      </AppProviders>,
+    );
+
+    expect(await screen.findByText(/2 saved Conversations/i)).toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `Ask benchmark question: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+      }),
+    );
+
+    // Drawer opens and displays active stream
+    const drawer = await screen.findByTestId('ask-wb2-drawer');
+    expect(drawer).toBeInTheDocument();
+    expect(await screen.findByTestId('streaming-assistant-message')).toHaveTextContent(
+      'Drawer stream',
+    );
+
+    // Switch to full Ask WB2 view -> drawer closes and full view continues the same live stream
+    fireEvent.click(screen.getByRole('button', { name: 'Full View' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('ask-wb2-drawer')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('heading', { level: 1, name: 'Ask WB2' })).toBeInTheDocument();
+
+    streamController!.enqueue(
+      encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: 'survived toggle!' })}\n\n`),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('streaming-assistant-message')).toHaveTextContent(
+        'Drawer stream survived toggle!',
+      );
+    });
+
+    streamController!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'done', conversationId: 'conv-1', message: { id: 'm-tog', conversationId: 'conv-1', role: 'assistant', content: 'Drawer stream survived toggle!', metadata: null, createdAt: '2026-12-20T12:37:00.000Z' } })}\n\n`,
+      ),
+    );
+    streamController!.close();
+  });
+
+  it('keeps switched Conversation focus when a blocked concurrent chip click happens before a new-Conversation start event, and targets a stopped newly created Conversation on follow-up', async () => {
+    const { fetchMock: baseFetch } = createConversationFixtures();
+    const encoder = new TextEncoder();
+    const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
+    const streamRequests: Array<{ conversationId?: string | null; prompt?: string }> = [];
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/llm/settings') {
+        return createReadyLlmSettingsResponse();
+      }
+      if (input === '/api/ask/stream' && init?.method === 'POST') {
+        streamRequests.push(
+          JSON.parse(String(init.body ?? '{}')) as { conversationId?: string | null; prompt?: string },
+        );
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamControllers.push(controller);
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return baseFetch(input, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    function TestHarness() {
+      const { startAskStream } = useAskWb2SessionActions();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => void startAskStream('Start fresh thread', null)}
+          >
+            Start Null Stream
+          </button>
+          <AskWb2View />
+        </>
+      );
+    }
+
+    render(
+      <AppProviders queryClient={createTestQueryClient()}>
+        <TestHarness />
+      </AppProviders>,
+    );
+
+    expect(await screen.findByText('Bench & Sleep Thread')).toBeInTheDocument();
+    const askChip = await screen.findByRole('button', {
+      name: `Ask prompt: ${ASK_WB2_BENCHMARK_QUESTIONS[0]!.label}`,
+    });
+
+    // Case 1: Start brand-new Conversation (conversationId: null), switch to conv-2 before `start`,
+    // then click a benchmark chip (blocked by single-flight) -> `start` must NOT hijack focus back.
+    fireEvent.click(screen.getByRole('button', { name: 'Start Null Stream' }));
+    await waitFor(() => {
+      expect(streamControllers).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Cardio Balance/i }));
+    expect(screen.getByRole('button', { name: /^Cardio Balance/i })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+
+    // Blocked concurrent chip click must not clobber userSwitchedDuringStreamRef
+    fireEvent.click(askChip);
+    expect(streamRequests).toHaveLength(1);
+
+    streamControllers[0]!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-created-1', userMessageId: 'u-c1', provider: 'ollama', model: 'llama3:8b', partialSource: false, warnings: [] })}\n\n`,
+      ),
+    );
+    streamControllers[0]!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'done', conversationId: 'conv-created-1', message: { id: 'm-c1', conversationId: 'conv-created-1', role: 'assistant', content: 'Done', metadata: null, createdAt: '2026-12-20T12:38:00.000Z' } })}\n\n`,
+      ),
+    );
+    streamControllers[0]!.close();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Cardio Balance/i })).toHaveAttribute(
+        'aria-current',
+        'true',
+      );
+    });
+
+    // Case 2: Start another brand-new Conversation, receive `start` ('conv-created-2' not yet in list cache),
+    // click Stop, then click a benchmark chip -> must target 'conv-created-2' (matching ConversationHistoryPanel).
+    fireEvent.click(screen.getByRole('button', { name: 'Start Null Stream' }));
+    await waitFor(() => {
+      expect(streamControllers).toHaveLength(2);
+    });
+    streamControllers[1]!.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({ type: 'start', conversationId: 'conv-created-2', userMessageId: 'u-c2', provider: 'ollama', model: 'llama3:8b', partialSource: false, warnings: [] })}\n\n`,
+      ),
+    );
+    expect(await screen.findByTestId('streaming-assistant-message')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    streamControllers[1]!.error(new Error('Aborted'));
+
+    fireEvent.click(askChip);
+    await waitFor(() => {
+      expect(streamRequests).toHaveLength(3);
+    });
+    expect(streamRequests[2]?.conversationId).toBe('conv-created-2');
+
+    streamControllers[2]!.close();
+  });
 });

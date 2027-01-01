@@ -4,6 +4,9 @@ import {
   CONVERSATION_CONTEXT_WINDOW_SIZE,
   formatConversationAsMarkdown,
   formatSyncFreshness,
+  isAskStreamForConversation,
+  resolveActiveConversationId,
+  type AskStreamState,
 } from '@wb2/core/domain';
 import {
   appendConversationMessageMutationOptions,
@@ -26,7 +29,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { useShellPreferences, wb2Client, type AskStreamState } from '../../../app/providers.js';
+import { wb2Client } from '../../../app/providers.js';
+import { useAskWb2Session } from '../AskWb2SessionProvider.js';
 import { ProvenanceDisclosure } from './ProvenanceDisclosure.js';
 
 function StreamingAssistantBubble({ state }: { state: AskStreamState }) {
@@ -96,7 +100,7 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
     askStreamState,
     startAskStream,
     stopAskStream,
-  } = useShellPreferences();
+  } = useAskWb2Session();
   const queryClient = useQueryClient();
 
   const [draftText, setDraftText] = useState('');
@@ -121,10 +125,12 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
 
   const conversations = listQuery.data?.conversations ?? [];
 
-  const resolvedActiveId =
-    activeConversationId && conversations.some((c) => c.id === activeConversationId)
-      ? activeConversationId
-      : (conversations[0]?.id ?? null);
+  const resolvedActiveId = resolveActiveConversationId(
+    activeConversationId,
+    conversations.map((c) => c.id),
+    askStreamState?.targetConversationId ?? null,
+  );
+  const showStreamingBubble = isAskStreamForConversation(askStreamState, resolvedActiveId);
 
   const detailQuery = useQuery(conversationQueryOptions(wb2Client, resolvedActiveId));
   const activeDetail = detailQuery.data ?? null;
@@ -384,7 +390,7 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
               </div>
 
               <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                {activeDetail.messages.length === 0 && !askStreamState ? (
+                {activeDetail.messages.length === 0 && !showStreamingBubble ? (
                   <p className="text-xs text-muted py-4 text-center">
                     No messages in this Conversation yet.
                   </p>
@@ -412,12 +418,14 @@ export function ConversationHistoryPanel({ compact = false }: ConversationHistor
                   ))
                 )}
 
-                {askStreamState && <StreamingAssistantBubble state={askStreamState} />}
+                {showStreamingBubble && askStreamState && (
+                  <StreamingAssistantBubble state={askStreamState} />
+                )}
               </div>
             </>
           ) : (
             <div className="space-y-3 py-4">
-              {askStreamState ? (
+              {showStreamingBubble && askStreamState ? (
                 <StreamingAssistantBubble state={askStreamState} />
               ) : (
                 <p className="text-xs text-muted text-center">
