@@ -3,6 +3,7 @@ import { createWb2Client } from '../api/index.js';
 import { buildPersonalRecordsPath } from '../api/paths.js';
 import {
   classifyPersonalRecordQueryMatch,
+  getPersonalRecordHighlightSegments,
   matchesPersonalRecordQuery,
   matchesPersonalRecordText,
   tokenizePersonalRecordQuery,
@@ -223,5 +224,30 @@ describe('@wb2/core personal records path, keys, and LIKE search matcher', () =>
         'quad',
       ),
     ).toBeNull();
+  });
+
+  it('produces merged plural-tolerant highlight segments honoring short-stem word boundaries', () => {
+    expect(getPersonalRecordHighlightSegments('Biceps', 'bicep')).toEqual([
+      { text: 'Bicep', matched: true },
+      { text: 's', matched: false },
+    ]);
+    expect(getPersonalRecordHighlightSegments('Dumbbell Bicep Curl', 'biceps')).toEqual([
+      { text: 'Dumbbell ', matched: false },
+      { text: 'Bicep', matched: true },
+      { text: ' Curl', matched: false },
+    ]);
+    expect(getPersonalRecordHighlightSegments('Standing Calf Raise', 'calves')).toEqual([
+      { text: 'Standing ', matched: false },
+      { text: 'Calf', matched: true },
+      { text: ' Raise', matched: false },
+    ]);
+    // Short-stem boundary protection: "abs" highlights "Ab" in "Ab Wheel" but never "ab" in "Cable Row"
+    expect(getPersonalRecordHighlightSegments('Ab Wheel Rollout', 'abs')).toEqual([
+      { text: 'Ab', matched: true },
+      { text: ' Wheel Rollout', matched: false },
+    ]);
+    expect(getPersonalRecordHighlightSegments('Cable Row', 'abs')).toEqual([
+      { text: 'Cable Row', matched: false },
+    ]);
   });
 });

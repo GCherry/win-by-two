@@ -1,7 +1,6 @@
 import {
   classifyPersonalRecordQueryMatch,
   matchesPersonalRecordText,
-  tokenizePersonalRecordQuery,
   type PersonalRecordQueryMatchKind,
 } from '@wb2/core/domain';
 import type {
@@ -32,11 +31,6 @@ export interface PersonalRecordAutocompleteGroups {
   muscleGroupOptions: MuscleGroupAutocompleteItem[];
   exerciseOptions: RankedExerciseAutocompleteItem[];
   flatOptions: PersonalRecordAutocompleteOption[];
-}
-
-export interface HighlightSegment {
-  text: string;
-  matched: boolean;
 }
 
 function compareUtf16Insensitive(a: string, b: string): number {
@@ -144,117 +138,6 @@ export function buildPersonalRecordAutocomplete(params: {
     exerciseOptions,
     flatOptions: [...muscleGroupOptions, ...exerciseOptions],
   };
-}
-
-function isAsciiAlphaNumeric(code: number): boolean {
-  return (
-    (code >= 48 && code <= 57) ||
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122)
-  );
-}
-
-interface HighlightVariant {
-  text: string;
-  wordBounded: boolean;
-}
-
-function buildHighlightVariants(tokenLower: string): HighlightVariant[] {
-  const variants: HighlightVariant[] = [{ text: tokenLower, wordBounded: false }];
-  const add = (text: string, wordBounded = false) => {
-    if (!text) return;
-    if (!variants.some((v) => v.text === text && v.wordBounded === wordBounded)) {
-      variants.push({ text, wordBounded });
-    }
-  };
-  if (tokenLower.length >= 4 && tokenLower.endsWith('ves')) {
-    const stem = `${tokenLower.slice(0, -3)}f`;
-    add(stem, stem.length <= 2);
-  }
-  if (tokenLower.length >= 3 && tokenLower.endsWith('f')) {
-    add(`${tokenLower.slice(0, -1)}ves`);
-  }
-  if (tokenLower.length >= 4 && tokenLower.endsWith('ies')) {
-    const stem = `${tokenLower.slice(0, -3)}y`;
-    add(stem, stem.length <= 2);
-  }
-  if (tokenLower.length >= 3 && tokenLower.endsWith('y')) {
-    add(`${tokenLower.slice(0, -1)}ies`);
-  }
-  if (tokenLower.length >= 4 && /(?:sh|ch|x|z|ss)es$/.test(tokenLower)) {
-    const stem = tokenLower.slice(0, -2);
-    add(stem, stem.length <= 2);
-  }
-  if (tokenLower.length >= 3 && tokenLower.endsWith('s') && !tokenLower.endsWith('ss')) {
-    const stem = tokenLower.slice(0, -1);
-    add(stem, stem.length <= 2);
-  }
-  return variants;
-}
-
-export function getHighlightSegments(text: string, query: string): HighlightSegment[] {
-  const tokens = tokenizePersonalRecordQuery(query);
-  if (tokens.length === 0 || text.length === 0) {
-    return [{ text, matched: false }];
-  }
-
-  const lower = text.toLowerCase();
-  const ranges: Array<[number, number]> = [];
-
-  for (const token of tokens) {
-    for (const variant of buildHighlightVariants(token)) {
-      let startIndex = 0;
-      let matchedVariant = false;
-      while (startIndex <= lower.length - variant.text.length) {
-        const idx = lower.indexOf(variant.text, startIndex);
-        if (idx === -1) break;
-        const end = idx + variant.text.length;
-        if (variant.wordBounded) {
-          const beforeOk = idx === 0 || !isAsciiAlphaNumeric(lower.charCodeAt(idx - 1));
-          const afterOk = end === lower.length || !isAsciiAlphaNumeric(lower.charCodeAt(end));
-          if (!beforeOk || !afterOk) {
-            startIndex = idx + 1;
-            continue;
-          }
-        }
-        ranges.push([idx, end]);
-        matchedVariant = true;
-        startIndex = end;
-      }
-      if (matchedVariant) {
-        break;
-      }
-    }
-  }
-
-  if (ranges.length === 0) {
-    return [{ text, matched: false }];
-  }
-
-  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-  const merged: Array<[number, number]> = [];
-  for (const range of ranges) {
-    const prev = merged[merged.length - 1];
-    if (!prev || range[0] > prev[1]) {
-      merged.push([range[0], range[1]]);
-    } else if (range[1] > prev[1]) {
-      prev[1] = range[1];
-    }
-  }
-
-  const segments: HighlightSegment[] = [];
-  let cursor = 0;
-  for (const [start, end] of merged) {
-    if (start > cursor) {
-      segments.push({ text: text.slice(cursor, start), matched: false });
-    }
-    segments.push({ text: text.slice(start, end), matched: true });
-    cursor = end;
-  }
-  if (cursor < text.length) {
-    segments.push({ text: text.slice(cursor), matched: false });
-  }
-  return segments;
 }
 
 export function formatPrEmptyStateMessage(params: {

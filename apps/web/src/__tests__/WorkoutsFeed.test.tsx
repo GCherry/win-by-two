@@ -954,14 +954,17 @@ describe('Workouts & Biometrics Feed', () => {
     // Highlighted substring marks appear inside matching options
     expect(options[1]!.querySelector('mark')).toHaveTextContent(/Bicep/i);
 
-    // Keyboard ArrowDown x2 -> Dumbbell Bicep Curl -> Enter pins exercise
+    // Keyboard ArrowDown wraps forward and ArrowUp steps back cleanly
     fireEvent.keyDown(combobox, { key: 'ArrowDown' }); // index 0 (Biceps)
     fireEvent.keyDown(combobox, { key: 'ArrowDown' }); // index 1 (Dumbbell Bicep Curl)
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' }); // index 2 (Dumbbell Hammer Pause Curl)
+    fireEvent.keyDown(combobox, { key: 'ArrowUp' }); // back to index 1 (Dumbbell Bicep Curl)
     expect(combobox).toHaveAttribute('aria-activedescendant', options[1]!.id);
     fireEvent.keyDown(combobox, { key: 'Enter' });
 
     await waitFor(() => {
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(combobox).not.toHaveAttribute('aria-controls');
       expect(within(table).queryByText('Dumbbell Hammer Pause Curl')).not.toBeInTheDocument();
       expect(within(table).getAllByText('Dumbbell Bicep Curl').length).toBeGreaterThan(0);
     });
@@ -977,10 +980,39 @@ describe('Workouts & Biometrics Feed', () => {
       expect(within(table).getByText('Barbell Bench Press')).toBeInTheDocument();
     });
 
-    // Escape closes open popover
+    // Clicking a Filter by Body Part popover option pins muscleGroup and clears query
+    fireEvent.focus(combobox);
+    fireEvent.change(combobox, { target: { value: 'ham' } });
+    const hamListbox = await screen.findByRole('listbox');
+    const bodyPartGroup = within(hamListbox).getByRole('group', { name: 'Filter by Body Part' });
+    fireEvent.click(within(bodyPartGroup).getByRole('option', { name: /Hamstrings/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/personal-records?range=7D&muscleGroup=Hamstrings',
+        expect.anything(),
+      );
+      expect((combobox as HTMLInputElement).value).toBe('');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+
+    // Unmatched query shows role="status" notice without invalid empty role="listbox"
+    fireEvent.focus(combobox);
+    fireEvent.change(combobox, { target: { value: 'zzzzz' } });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(combobox).not.toHaveAttribute('aria-controls');
+    expect(screen.getByRole('status')).toHaveTextContent(/No matching body parts or exercises/i);
+
+    // Escape closes open popover, and Name-only badge renders for exercise-name-only matches
+    fireEvent.change(combobox, { target: { value: 'bench' } });
+    const benchListbox = await screen.findByRole('listbox');
+    expect(within(benchListbox).getByText('Name')).toBeInTheDocument();
+    fireEvent.keyDown(combobox, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    // Blur outside combobox closes the popover
     fireEvent.focus(combobox);
     expect(screen.getByRole('listbox')).toBeInTheDocument();
-    fireEvent.keyDown(combobox, { key: 'Escape' });
+    fireEvent.blur(combobox, { relatedTarget: document.body });
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 

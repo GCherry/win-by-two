@@ -1,4 +1,7 @@
-import type { PersonalRecordQueryMatchKind } from '@wb2/core/domain';
+import {
+  getPersonalRecordHighlightSegments,
+  type PersonalRecordQueryMatchKind,
+} from '@wb2/core/domain';
 import type {
   PersonalRecordExerciseDirectoryItem,
   PersonalRecordMuscleGroupSummary,
@@ -8,7 +11,6 @@ import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from
 import {
   buildPersonalRecordAutocomplete,
   formatMatchKindLabel,
-  getHighlightSegments,
   type PersonalRecordAutocompleteOption,
 } from './personal-records-search-ui.js';
 
@@ -26,7 +28,7 @@ export interface PersonalRecordsComboboxProps {
 }
 
 function HighlightedText({ text, query }: { text: string; query: string }) {
-  const segments = getHighlightSegments(text, query);
+  const segments = getPersonalRecordHighlightSegments(text, query);
   return (
     <>
       {segments.map((segment, index) =>
@@ -75,6 +77,7 @@ export function PersonalRecordsCombobox({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   const [isOpen, setIsOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
@@ -94,16 +97,28 @@ export function PersonalRecordsCombobox({
     activeIndex >= 0 && activeIndex < flatOptions.length ? activeIndex : -1;
   const hasSuggestions = flatOptions.length > 0;
   const trimmedValue = value.trim();
-  const showPopover = isOpen && (hasSuggestions || trimmedValue.length > 0);
+  const showListbox = isOpen && hasSuggestions;
+  const showEmptyNotice = isOpen && !hasSuggestions && trimmedValue.length > 0;
 
   const getOptionId = (index: number) => `${listboxId}-opt-${index}`;
   const activeOptionId =
-    showPopover && effectiveActiveIndex >= 0 ? getOptionId(effectiveActiveIndex) : undefined;
+    showListbox && effectiveActiveIndex >= 0 ? getOptionId(effectiveActiveIndex) : undefined;
 
-  // Global "/" shortcut to focus the PR History combobox from anywhere outside form fields.
+  const setOptionRef = (index: number, node: HTMLDivElement | null) => {
+    if (node) {
+      optionRefs.current.set(index, node);
+    } else {
+      optionRefs.current.delete(index);
+    }
+  };
+
+  // Global "/" shortcut to focus the PR History combobox from anywhere outside form fields or open dialogs.
   useEffect(() => {
     const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      if (document.querySelector('dialog[open], [role="dialog"]')) {
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -139,6 +154,14 @@ export function PersonalRecordsCombobox({
     document.addEventListener('pointerdown', handlePointerDown);
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [isOpen]);
+
+  // Keep the keyboard-highlighted option visible inside the scrollable listbox.
+  useEffect(() => {
+    if (!showListbox || effectiveActiveIndex < 0) {
+      return;
+    }
+    optionRefs.current.get(effectiveActiveIndex)?.scrollIntoView?.({ block: 'nearest' });
+  }, [showListbox, effectiveActiveIndex]);
 
   const commitOption = (option: PersonalRecordAutocompleteOption) => {
     if (option.kind === 'muscle-group') {
@@ -178,7 +201,7 @@ export function PersonalRecordsCombobox({
     }
 
     if (event.key === 'Enter') {
-      if (showPopover && effectiveActiveIndex >= 0) {
+      if (showListbox && effectiveActiveIndex >= 0) {
         event.preventDefault();
         commitOption(flatOptions[effectiveActiveIndex]!);
       } else if (isOpen) {
@@ -219,8 +242,8 @@ export function PersonalRecordsCombobox({
           type="text"
           role="combobox"
           aria-autocomplete="list"
-          aria-expanded={showPopover}
-          aria-controls={listboxId}
+          aria-expanded={showListbox}
+          aria-controls={showListbox ? listboxId : undefined}
           aria-activedescendant={activeOptionId}
           autoComplete="off"
           spellCheck={false}
@@ -230,8 +253,12 @@ export function PersonalRecordsCombobox({
             setIsFocused(true);
             setIsOpen(true);
           }}
-          onBlur={() => {
+          onBlur={(event) => {
             setIsFocused(false);
+            if (!containerRef.current?.contains(event.relatedTarget as Node | null)) {
+              setIsOpen(false);
+              setActiveIndex(-1);
+            }
           }}
           onChange={(event) => {
             onInputChange(event.target.value);
@@ -267,24 +294,28 @@ export function PersonalRecordsCombobox({
         )}
       </div>
 
-      {showPopover && (
+      {showEmptyNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute right-0 top-full z-30 mt-1.5 w-full sm:w-96 rounded-2xl border border-line-strong bg-surface px-3 py-4 text-center shadow-2xl space-y-1"
+        >
+          <p className="text-xs font-semibold text-ink">
+            No matching body parts or exercises for &ldquo;{trimmedValue}&rdquo;
+          </p>
+          <p className="text-[11px] text-muted">
+            Try a body part like Biceps or Hamstrings, or an exercise keyword like curl or press.
+          </p>
+        </div>
+      )}
+
+      {showListbox && (
         <div
           id={listboxId}
           role="listbox"
           aria-label="Exercise and body part suggestions"
           className="absolute right-0 top-full z-30 mt-1.5 max-h-80 w-full sm:w-96 overflow-y-auto rounded-2xl border border-line-strong bg-surface p-1.5 shadow-2xl space-y-2"
         >
-          {!hasSuggestions && (
-            <div className="px-3 py-4 text-center space-y-1">
-              <p className="text-xs font-semibold text-ink">
-                No matching body parts or exercises for &ldquo;{trimmedValue}&rdquo;
-              </p>
-              <p className="text-[11px] text-muted">
-                Try a body part like Biceps or Hamstrings, or an exercise keyword like curl or press.
-              </p>
-            </div>
-          )}
-
           {muscleGroupOptions.length > 0 && (
             <div role="group" aria-labelledby={bodyPartGroupId} className="space-y-1">
               <div
@@ -302,6 +333,7 @@ export function PersonalRecordsCombobox({
                 return (
                   <div
                     key={`mg-${option.muscleGroup}`}
+                    ref={(node) => setOptionRef(idx, node)}
                     id={getOptionId(idx)}
                     role="option"
                     aria-selected={isHighlighted}
@@ -357,6 +389,7 @@ export function PersonalRecordsCombobox({
                 return (
                   <div
                     key={`ex-${option.exerciseName}`}
+                    ref={(node) => setOptionRef(flatIdx, node)}
                     id={getOptionId(flatIdx)}
                     role="option"
                     aria-selected={isHighlighted}

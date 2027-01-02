@@ -36,12 +36,24 @@ export function PersonalRecordsPanel() {
   const exerciseDirectory = data?.exerciseDirectory ?? [];
   const exercises = data?.exercises ?? [];
 
-  // Apply idempotent client-side refinement while previous-data placeholder is shown so live typing
-  // updates the table immediately without flashing a loading skeleton, then defer to server truth.
+  // Only apply instant client-side narrowing when placeholder `data` is a strict superset of
+  // the requested filter (same range, no conflicting prior exercise/q, and either unfiltered or
+  // matching the same muscleGroup). Disjoint switches keep previous rows softly dimmed until
+  // the authoritative response arrives, avoiding false "No personal records" flashes.
+  const canClientFilterPlaceholder =
+    data !== undefined &&
+    prQuery.isPlaceholderData &&
+    data.range === timeRange &&
+    data.exercise === null &&
+    data.q === null &&
+    (data.muscleGroup === null ||
+      (selectedMuscleGroup !== null &&
+        data.muscleGroup.toLowerCase() === selectedMuscleGroup.toLowerCase()));
+
   const visibleRecords =
     data === undefined
       ? []
-      : prQuery.isPlaceholderData
+      : canClientFilterPlaceholder
         ? data.records.filter((record) => {
             if (
               selectedMuscleGroup &&
@@ -62,7 +74,7 @@ export function PersonalRecordsPanel() {
           })
         : data.records;
 
-  const visibleCount = prQuery.isPlaceholderData
+  const visibleCount = canClientFilterPlaceholder
     ? visibleRecords.length
     : (data?.totalCount ?? 0);
 
@@ -216,7 +228,7 @@ export function PersonalRecordsPanel() {
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-semibold text-muted" aria-live="polite">
               {rangeTotalPrCount !== null && rangeTotalPrCount > 0
-                ? `Showing ${visibleCount} of ${rangeTotalPrCount} PRs`
+                ? `Showing ${visibleCount} of ${rangeTotalPrCount} ${rangeTotalPrCount === 1 ? 'PR' : 'PRs'}`
                 : `Showing ${visibleCount} ${visibleCount === 1 ? 'PR' : 'PRs'}`}
             </span>
 
@@ -298,7 +310,7 @@ export function PersonalRecordsPanel() {
         </div>
       )}
 
-      {data && visibleRecords.length === 0 && (
+      {data && !prQuery.isPlaceholderData && visibleRecords.length === 0 && (
         <div className="rounded-xl border border-line bg-surface-2 p-6 text-center space-y-2.5">
           <p className="text-xs font-semibold text-ink">
             {formatPrEmptyStateMessage({
@@ -321,7 +333,11 @@ export function PersonalRecordsPanel() {
       )}
 
       {data && visibleRecords.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-line bg-bg">
+        <div
+          className={`overflow-x-auto rounded-xl border border-line bg-bg transition-opacity ${
+            prQuery.isPlaceholderData ? 'opacity-60' : 'opacity-100'
+          }`}
+        >
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-line text-[10px] font-semibold uppercase tracking-wider text-muted">

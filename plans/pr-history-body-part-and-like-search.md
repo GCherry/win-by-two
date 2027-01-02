@@ -166,25 +166,25 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Verification Plan
 
-- `pnpm verify` — **Passed** (`exit 0`, Jan 1, 2027 05:18:15 PM PST):
+- `pnpm verify` — **Passed** (`exit 0`, Jan 1, 2027 05:24:10 PM PST):
   - `pnpm lint` (`eslint .`): `exit 0`, 0 errors / 0 warnings.
   - `pnpm typecheck`: `exit 0` (`@wb2/core`, `@wb2/server`, `@wb2/web`).
   - `pnpm build`: `exit 0`.
-  - `pnpm test`: `@wb2/core` `6 passed (6)` / `54 passed (54)`; `@wb2/web` `9 passed (9)` / `65 passed (65)`; `@wb2/server` `44 passed | 3 skipped (47)` / `285 passed | 3 skipped (288)` (3 skipped = opt-in `*.live.test.ts`).
+  - `pnpm test`: `@wb2/core` `6 passed (6)` / `55 passed (55)`; `@wb2/web` `9 passed (9)` / `65 passed (65)`; `@wb2/server` `44 passed | 3 skipped (47)` / `285 passed | 3 skipped (288)` (3 skipped = opt-in `*.live.test.ts`).
   - `pnpm validate:repo` (`node scripts/validate-repo.mjs`): 9/9 checks `[PASS]`.
-- `pnpm test:e2e` — **Passed** (`exit 0`, Jan 1, 2027 05:18:27 PM PST): Playwright `9 passed (11.7s)` including PR History Option C Body-Part Summary Strip, live `LIKE` search `"bicep"`, grouped autocomplete popover, and `Reset filters` assertions in `apps/web/e2e/app-shell.spec.ts`.
+- `pnpm test:e2e` — **Passed** (`exit 0`, Jan 1, 2027 05:24:22 PM PST): Playwright `9 passed (11.7s)` including PR History Option C Body-Part Summary Strip, live `LIKE` search `"bicep"`, grouped autocomplete popover, and `Reset filters` assertions in `apps/web/e2e/app-shell.spec.ts`.
 - `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --root /home/antigravity/GCherry/win-by-two --check-probes` — **Passed** (`exit 0`, zero `[DEBUG-...]` probes).
 - Skipped / deferred scope: `pnpm test:live` (opt-in live provider smoke tests per `docs/agents/project-profile.md`).
 
 #### Phase Summary
 
-Implemented Option C PR History filtering and search in `apps/web/src/features/workouts/components/` across three cohesive modules: pure autocomplete ranking, plural-tolerant highlight segmentation, and empty-state formatting in `personal-records-search-ui.ts`; the accessible WAI-ARIA `combobox`/`listbox` with `/` focus shortcut, clear button, keyboard navigation, and grouped `Filter by Body Part` / `Matching Exercises` sections in `PersonalRecordsCombobox.tsx`; and the responsive Body-Part Summary Strip, Active Filter Bar, clickable table `muscleGroup` pills, and `keepPreviousData` live refinement in `PersonalRecordsPanel.tsx`. Verified with TDD unit tests in `WorkoutsFeed.test.tsx`, Playwright E2E coverage in `app-shell.spec.ts`, and before/after visual screenshots.
+Implemented Option C PR History filtering and search across `@wb2/core/domain` (canonical `getPersonalRecordHighlightSegments` sharing the single `buildTokenVariants` / short-stem boundary implementation) and `apps/web/src/features/workouts/components/` (`personal-records-search-ui.ts` autocomplete ranking & empty-state copy, `PersonalRecordsCombobox.tsx` WAI-ARIA `combobox`/`listbox` with `/` shortcut guarded against open dialogs, clear button, keyboard navigation with `scrollIntoView`, outside-blur dismiss, and sibling `role="status"` empty-notice, and `PersonalRecordsPanel.tsx` responsive Body-Part Summary Strip, Active Filter Bar, clickable table `muscleGroup` pills, and superset-guarded `keepPreviousData` live refinement). Verified with TDD unit tests in `packages/core/src/__tests__/personal-records.test.ts` and `apps/web/src/__tests__/WorkoutsFeed.test.tsx`, Playwright E2E coverage in `apps/web/e2e/app-shell.spec.ts`, and before/after visual screenshots.
 
 ## Final Recap
 
 - **Wave 1 (`#126`, PR `#130`, merged to `main` at `768808f`):** Exposed resolved `muscleGroup` metadata on `PersonalRecordItem`, range-scoped `muscleGroups` and `exerciseDirectory` summaries on `PersonalRecordsResponse`, bounded `CachedFitnessReader.readExerciseMuscleGroups` lookup without schema migrations, and the canonical Expo-portable `LIKE` + multi-token + plural-tolerant matcher in `@wb2/core/domain`.
-- **Wave 2 (`#127`, PR 2 on `feature/pr-history-option-c-ui`):** Upgraded `PersonalRecordsPanel` to the Option C Body-Part Summary Strip, accessible Live `LIKE` Search + Grouped Autocomplete Combobox (`Name + Body Part` > `Name` > `Body Part` ranking, highlighted substrings, `/` shortcut, full keyboard navigation), compact Active Filter Bar, clickable table body-part pills, and filter-aware empty states across both palettes and themes.
-- **Verification:** `pnpm verify` (`exit 0`, 0 lint errors/warnings, 404 unit tests passing across `@wb2/core`, `@wb2/web`, and `@wb2/server`, 9/9 `validate:repo` checks) and `pnpm test:e2e` (`exit 0`, 9/9 Playwright E2E tests passing).
+- **Wave 2 (`#127`, PR 2 on `feature/pr-history-option-c-ui`):** Upgraded `PersonalRecordsPanel` to the Option C Body-Part Summary Strip, accessible Live `LIKE` Search + Grouped Autocomplete Combobox (`Name + Body Part` > `Name` > `Body Part` ranking, canonical `@wb2/core/domain` highlighted substrings, `/` shortcut, full keyboard navigation), compact Active Filter Bar, clickable table body-part pills, and filter-aware empty states across both palettes and themes.
+- **Verification:** `pnpm verify` (`exit 0`, 0 lint errors/warnings, 405 unit tests passing across `@wb2/core`, `@wb2/web`, and `@wb2/server`, 9/9 `validate:repo` checks) and `pnpm test:e2e` (`exit 0`, 9/9 Playwright E2E tests passing).
 
 ## Deployment Plan
 
