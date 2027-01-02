@@ -97,6 +97,7 @@ export interface UnifiedFeedResponse {
 export interface PersonalRecordItem {
   id: string;
   exerciseName: string;
+  muscleGroup: string | null;
   metricType: string;
   value: number;
   unit: string;
@@ -104,11 +105,27 @@ export interface PersonalRecordItem {
   workoutId: string | null;
 }
 
+export interface PersonalRecordMuscleGroupSummary {
+  muscleGroup: string;
+  prCount: number;
+  exerciseCount: number;
+}
+
+export interface PersonalRecordExerciseDirectoryItem {
+  exerciseName: string;
+  muscleGroup: string | null;
+  prCount: number;
+}
+
 export interface PersonalRecordsResponse {
   range: TimeRange;
   exercise: string | null;
+  muscleGroup: string | null;
+  q: string | null;
   totalCount: number;
   exercises: string[];
+  muscleGroups: PersonalRecordMuscleGroupSummary[];
+  exerciseDirectory: PersonalRecordExerciseDirectoryItem[];
   records: PersonalRecordItem[];
 }
 

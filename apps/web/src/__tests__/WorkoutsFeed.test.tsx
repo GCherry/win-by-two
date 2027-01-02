@@ -147,6 +147,7 @@ function buildWorkoutDetail(item: UnifiedFeedItem): WorkoutDetailResponse {
           {
             id: 'pr-1',
             exerciseName: 'Barbell Bench Press',
+            muscleGroup: 'Chest',
             metricType: 'max_weight',
             value: 100,
             unit: 'kg',
@@ -160,6 +161,7 @@ function buildWorkoutDetail(item: UnifiedFeedItem): WorkoutDetailResponse {
       {
         id: 'pr-1',
         exerciseName: 'Barbell Bench Press',
+        muscleGroup: 'Chest',
         metricType: 'max_weight',
         value: 100,
         unit: 'kg',
@@ -189,6 +191,7 @@ function buildPrResponse(exercise: string | null): PersonalRecordsResponse {
     {
       id: 'pr-1',
       exerciseName: 'Barbell Bench Press',
+      muscleGroup: 'Chest',
       metricType: 'max_weight',
       value: 100,
       unit: 'kg',
@@ -198,6 +201,7 @@ function buildPrResponse(exercise: string | null): PersonalRecordsResponse {
     {
       id: 'pr-2',
       exerciseName: 'Barbell Squat',
+      muscleGroup: 'Quads',
       metricType: 'max_weight',
       value: 140,
       unit: 'kg',
@@ -211,8 +215,18 @@ function buildPrResponse(exercise: string | null): PersonalRecordsResponse {
   return {
     range: '7D',
     exercise,
+    muscleGroup: null,
+    q: null,
     totalCount: filtered.length,
     exercises: ['Barbell Bench Press', 'Barbell Squat'],
+    muscleGroups: [
+      { muscleGroup: 'Chest', prCount: 1, exerciseCount: 1 },
+      { muscleGroup: 'Quads', prCount: 1, exerciseCount: 1 },
+    ],
+    exerciseDirectory: [
+      { exerciseName: 'Barbell Bench Press', muscleGroup: 'Chest', prCount: 1 },
+      { exerciseName: 'Barbell Squat', muscleGroup: 'Quads', prCount: 1 },
+    ],
     records: filtered,
   };
 }

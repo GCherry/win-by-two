@@ -236,6 +236,8 @@ export function registerDataRoutes(app: Hono, ctx: AppRouteContext): void {
         c.req.query('range'),
         c.req.query('exercise'),
         c.req.query('limit'),
+        c.req.query('muscleGroup'),
+        c.req.query('q'),
       );
       return c.json(queryPersonalRecords(dbHandle.db, { ...validated, now: getNow() }));
     } catch (err) {

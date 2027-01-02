@@ -17,6 +17,8 @@ export interface UnifiedFeedParams {
 export interface PersonalRecordsParams {
   range?: TimeRange;
   exercise?: string;
+  muscleGroup?: string;
+  q?: string;
   limit?: number;
 }
 
@@ -69,8 +71,17 @@ export function buildPersonalRecordsPath(params?: PersonalRecordsParams): string
   if (params?.range) {
     parts.push(`range=${encodeURIComponent(params.range)}`);
   }
-  if (params?.exercise) {
-    parts.push(`exercise=${encodeURIComponent(params.exercise)}`);
+  const exercise = params?.exercise?.trim();
+  if (exercise) {
+    parts.push(`exercise=${encodeURIComponent(exercise)}`);
+  }
+  const muscleGroup = params?.muscleGroup?.trim();
+  if (muscleGroup) {
+    parts.push(`muscleGroup=${encodeURIComponent(muscleGroup)}`);
+  }
+  const q = params?.q?.trim();
+  if (q) {
+    parts.push(`q=${encodeURIComponent(q)}`);
   }
   if (params?.limit !== undefined) {
     parts.push(`limit=${encodeURIComponent(String(params.limit))}`);

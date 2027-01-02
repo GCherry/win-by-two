@@ -444,6 +444,7 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
                 {
                   id: 'pr-1',
                   exerciseName: 'Barbell Bench Press',
+                  muscleGroup: 'Chest',
                   metricType: 'max_weight',
                   value: 100,
                   unit: 'kg',
@@ -457,6 +458,7 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
             {
               id: 'pr-1',
               exerciseName: 'Barbell Bench Press',
+              muscleGroup: 'Chest',
               metricType: 'max_weight',
               value: 100,
               unit: 'kg',
@@ -475,12 +477,19 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
         body: JSON.stringify({
           range: '7D',
           exercise: null,
+          muscleGroup: null,
+          q: null,
           totalCount: 1,
           exercises: ['Barbell Bench Press'],
+          muscleGroups: [{ muscleGroup: 'Chest', prCount: 1, exerciseCount: 1 }],
+          exerciseDirectory: [
+            { exerciseName: 'Barbell Bench Press', muscleGroup: 'Chest', prCount: 1 },
+          ],
           records: [
             {
               id: 'pr-1',
               exerciseName: 'Barbell Bench Press',
+              muscleGroup: 'Chest',
               metricType: 'max_weight',
               value: 100,
               unit: 'kg',

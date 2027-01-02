@@ -16,6 +16,7 @@ export {
   type FitbodWorkoutSummary,
 } from './workout-parsers.js';
 export {
+  extractMuscleGroupFromPersonalRecordRawJson,
   parseFitbodMuscleBalance,
   parseFitbodPersonalRecords,
   parseFitbodStrengthScore,

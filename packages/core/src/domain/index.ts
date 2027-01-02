@@ -410,3 +410,4 @@ export function shiftMonthIso(monthIso: string, deltaMonths: number): string {
 export * from './conversations.js';
 export * from './export.js';
 export * from './peloton.js';
+export * from './personal-records-search.js';

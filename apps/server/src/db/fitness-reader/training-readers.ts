@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, gte, inArray, lt, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { VALID_MUSCLE_WINDOW_KEYS } from '../../domain/muscle-load.js';
 import {
   compareTimestampsAsc,
   getSqlPaddedIsoWindowBounds,
   toUtcDateFromTimestamp,
 } from '../../domain/window.js';
+import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../../fitbod/parsers.js';
 import { compareUtf16 } from '../../shared/sort.js';
 import { DUAL_SQL_IN_CHUNK_SIZE, queryInChunks, queryInDualChunks } from '../chunks.js';
 import type { Wb2Database } from '../client.js';
@@ -320,4 +321,129 @@ export function countMuscleBalanceSnapshotsInWindow(
       const date = toUtcDateFromTimestamp(row.capturedAt);
       return date !== null && matchesTimestampWindow(row.capturedAt, date, window);
     }).length;
+}
+
+export interface ExerciseMuscleGroupLookupOptions {
+  exerciseNamesLower: readonly string[];
+  explicitWorkoutIds?: readonly string[];
+}
+
+export interface ExerciseMuscleGroupLookupResult {
+  byWorkoutId: Map<string, Map<string, string>>;
+  byExerciseLower: Map<string, string>;
+}
+
+const RAW_JSON_LIKE_CHUNK_SIZE = 25;
+
+function escapeSqlLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * Resolves exercise-to-muscle-group metadata from cached Fitbod workouts using bounded SQLite
+ * `WHERE` queries: explicit `workoutId` lookup, `workout_sets` exercise lookup, and a targeted
+ * `LIKE`-filtered `workouts.raw_json` fallback only for exercises still unresolved.
+ */
+export function readExerciseMuscleGroups(
+  db: Wb2Database,
+  options: ExerciseMuscleGroupLookupOptions,
+): ExerciseMuscleGroupLookupResult {
+  const byWorkoutId = new Map<string, Map<string, string>>();
+  const byExerciseLower = new Map<string, string>();
+
+  const uniqueExercisesLower = [
+    ...new Set(options.exerciseNamesLower.map((n) => n.trim().toLowerCase()).filter(Boolean)),
+  ];
+  const explicitIds = [
+    ...new Set((options.explicitWorkoutIds ?? []).map((id) => id.trim()).filter(Boolean)),
+  ];
+
+  if (uniqueExercisesLower.length === 0 && explicitIds.length === 0) {
+    return { byWorkoutId, byExerciseLower };
+  }
+
+  const fetchedById = new Map<string, { id: string; startedAt: string; rawJson: string }>();
+  const fetchWorkoutsByIds = (ids: readonly string[]) => {
+    const missing = ids.filter((id) => !fetchedById.has(id));
+    if (missing.length === 0) return;
+    const rows = queryInChunks(missing, (chunk) =>
+      db
+        .select({ id: workouts.id, startedAt: workouts.startedAt, rawJson: workouts.rawJson })
+        .from(workouts)
+        .where(inArray(workouts.id, chunk))
+        .all(),
+    );
+    for (const row of rows) {
+      fetchedById.set(row.id, row);
+    }
+  };
+
+  fetchWorkoutsByIds(explicitIds);
+
+  if (uniqueExercisesLower.length > 0) {
+    const setWorkoutIdRows = queryInChunks(uniqueExercisesLower, (chunk) =>
+      db
+        .selectDistinct({ workoutId: workoutSets.workoutId })
+        .from(workoutSets)
+        .where(inArray(sql`lower(trim(${workoutSets.exerciseName}))`, chunk))
+        .all(),
+    );
+    fetchWorkoutsByIds(setWorkoutIdRows.map((row) => row.workoutId));
+  }
+
+  const explicitIdSet = new Set(explicitIds);
+  const parsedWorkouts = [...fetchedById.values()].sort((a, b) =>
+    compareByOrder(a.startedAt, a.id, b.startedAt, b.id, 'desc'),
+  );
+  for (const row of parsedWorkouts) {
+    const exerciseMap = extractExerciseMuscleGroupsFromWorkoutRawJson(row.rawJson);
+    if (explicitIdSet.has(row.id)) {
+      byWorkoutId.set(row.id, exerciseMap);
+    }
+    for (const [exerciseLower, muscleGroup] of exerciseMap.entries()) {
+      if (!byExerciseLower.has(exerciseLower)) {
+        byExerciseLower.set(exerciseLower, muscleGroup);
+      }
+    }
+  }
+
+  // Fallback for cached workouts whose rawJson lists an exercise without workout_sets rows
+  const stillRemaining = uniqueExercisesLower.filter((name) => !byExerciseLower.has(name));
+  if (stillRemaining.length > 0) {
+    const fallbackById = new Map<string, { id: string; startedAt: string; rawJson: string }>();
+    const fallbackRows = queryInChunks(
+      stillRemaining,
+      (chunk) => {
+        const predicates = chunk.map((name) => {
+          const jsonEncoded = JSON.stringify(name).slice(1, -1);
+          const pattern = `%${escapeSqlLikePattern(jsonEncoded)}%`;
+          return sql`lower(${workouts.rawJson}) LIKE ${pattern} ESCAPE '\\'`;
+        });
+        return db
+          .select({ id: workouts.id, startedAt: workouts.startedAt, rawJson: workouts.rawJson })
+          .from(workouts)
+          .where(or(...predicates))
+          .all();
+      },
+      RAW_JSON_LIKE_CHUNK_SIZE,
+    );
+    for (const row of fallbackRows) {
+      if (!fetchedById.has(row.id) && !fallbackById.has(row.id)) {
+        fallbackById.set(row.id, row);
+      }
+    }
+    const sortedFallback = [...fallbackById.values()].sort((a, b) =>
+      compareByOrder(a.startedAt, a.id, b.startedAt, b.id, 'desc'),
+    );
+    for (const row of sortedFallback) {
+      const exerciseMap = extractExerciseMuscleGroupsFromWorkoutRawJson(row.rawJson);
+      for (const [exerciseLower, muscleGroup] of exerciseMap.entries()) {
+        if (!byExerciseLower.has(exerciseLower)) {
+          byExerciseLower.set(exerciseLower, muscleGroup);
+        }
+      }
+    }
+  }
+
+  return { byWorkoutId, byExerciseLower };
 }
