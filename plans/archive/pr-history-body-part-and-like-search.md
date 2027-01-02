@@ -151,32 +151,43 @@ Implemented `extractMuscleGroupFromPersonalRecordRawJson` in `apps/server/src/fi
 
 ## Wave 2: Issue #127 — PR History Option C Body-Part Summary Strip & Live LIKE Combobox (PR 2, held until #126 merges) <!-- serial -->
 
-**Triggered by:** User — Jan 1, 2027 04:26:04 PM PST
+**Triggered by:** User — Jan 1, 2027 05:06:07 PM PST
 
 ### Phase 2A: `PersonalRecordsPanel` Option C UI, Keyboard Combobox & Tests
 
-Status: Not Started <!-- Not Started | In Progress | Complete | Abandoned -->
-**Triggered by:** Agent — Jan 1, 2027 04:28:27 PM PST
+Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
+**Triggered by:** Agent — Jan 1, 2027 05:07:40 PM PST
 
-- [ ] After PR 1 (`#126`) merges to `main`, create branch `feature/pr-history-option-c-ui` off updated `main` and claim `#127` (`@me`, `work-started`, kickoff comment).
-- [ ] Build the responsive **Body-Part Summary Strip** in `apps/web/src/features/workouts/components/PersonalRecordsPanel.tsx` rendering `PersonalRecordsResponse.muscleGroups` (`prCount`, `exerciseCount`), toggling active `muscleGroup` filter on click/re-click, and collapsing gracefully when `muscleGroups` is empty.
-- [ ] Replace the native `<select>` with an accessible **Live `LIKE` Search + Grouped Autocomplete Combobox** (`combobox`/`listbox` ARIA roles, `/` focus shortcut, clear `×` button, `ArrowDown`/`ArrowUp`/`Enter`/`Escape` navigation) using `@wb2/core/domain`'s `classifyPersonalRecordQueryMatch` to group **Filter by Body Part** and **Matching Exercises** ranked `Name + Body Part` > `Name` > `Body Part` with matched-substring highlights, badges, and PR counts.
-- [ ] Add the compact **Active Filter Bar** with one-click `Reset filters` / `Show all PRs`, clickable `muscleGroup` pills next to exercise names in the PR table, and filter-aware empty states using `DESIGN.md` semantic tokens (`--wb2-*`) across both palettes and themes.
-- [ ] Add/update unit tests in `apps/web/src/__tests__/WorkoutsFeed.test.tsx` and verify `apps/web/e2e/app-shell.spec.ts` covering body-part card toggle, live `LIKE` search (`"bicep"` matching both name and body part), keyboard autocomplete selection, and reset.
+- [x] After PR 1 (`#126`) merges to `main`, create branch `feature/pr-history-option-c-ui` off updated `main` and claim `#127` (`@me`, `work-started`, kickoff comment).
+- [x] Build the responsive **Body-Part Summary Strip** in `apps/web/src/features/workouts/components/PersonalRecordsPanel.tsx` rendering `PersonalRecordsResponse.muscleGroups` (`prCount`, `exerciseCount`), toggling active `muscleGroup` filter on click/re-click, and collapsing gracefully when `muscleGroups` is empty.
+- [x] Replace the native `<select>` with an accessible **Live `LIKE` Search + Grouped Autocomplete Combobox** (`combobox`/`listbox` ARIA roles, `/` focus shortcut, clear `×` button, `ArrowDown`/`ArrowUp`/`Enter`/`Escape` navigation) using `@wb2/core/domain`'s `classifyPersonalRecordQueryMatch` to group **Filter by Body Part** and **Matching Exercises** ranked `Name + Body Part` > `Name` > `Body Part` with matched-substring highlights, badges, and PR counts.
+- [x] Add the compact **Active Filter Bar** with one-click `Reset filters` / `Show all PRs`, clickable `muscleGroup` pills next to exercise names in the PR table, and filter-aware empty states using `DESIGN.md` semantic tokens (`--wb2-*`) across both palettes and themes.
+- [x] Add/update unit tests in `apps/web/src/__tests__/WorkoutsFeed.test.tsx` and verify `apps/web/e2e/app-shell.spec.ts` covering body-part card toggle, live `LIKE` search (`"bicep"` matching both name and body part), keyboard autocomplete selection, and reset.
 
 #### Verification Plan
 
-- `pnpm verify` exits `0`.
-- `pnpm test:e2e` exits `0` for PR History flows.
+- `pnpm verify` — **Passed** (`exit 0`, Jan 1, 2027 05:24:10 PM PST):
+  - `pnpm lint` (`eslint .`): `exit 0`, 0 errors / 0 warnings.
+  - `pnpm typecheck`: `exit 0` (`@wb2/core`, `@wb2/server`, `@wb2/web`).
+  - `pnpm build`: `exit 0`.
+  - `pnpm test`: `@wb2/core` `6 passed (6)` / `55 passed (55)`; `@wb2/web` `9 passed (9)` / `65 passed (65)`; `@wb2/server` `44 passed | 3 skipped (47)` / `285 passed | 3 skipped (288)` (3 skipped = opt-in `*.live.test.ts`).
+  - `pnpm validate:repo` (`node scripts/validate-repo.mjs`): 9/9 checks `[PASS]`.
+- `pnpm test:e2e` — **Passed** (`exit 0`, Jan 1, 2027 05:24:22 PM PST): Playwright `9 passed (11.7s)` including PR History Option C Body-Part Summary Strip, live `LIKE` search `"bicep"`, grouped autocomplete popover, and `Reset filters` assertions in `apps/web/e2e/app-shell.spec.ts`.
+- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --root /home/antigravity/GCherry/win-by-two --check-probes` — **Passed** (`exit 0`, zero `[DEBUG-...]` probes).
+- Skipped / deferred scope: `pnpm test:live` (opt-in live provider smoke tests per `docs/agents/project-profile.md`).
 
 #### Phase Summary
 
-_(write when phase completes)_
+Implemented Option C PR History filtering and search across `@wb2/core/domain` (canonical `getPersonalRecordHighlightSegments` sharing the single `buildTokenVariants` / short-stem boundary implementation) and `apps/web/src/features/workouts/components/` (`personal-records-search-ui.ts` autocomplete ranking & empty-state copy, `PersonalRecordsCombobox.tsx` WAI-ARIA `combobox`/`listbox` with `/` shortcut guarded against open dialogs, clear button, keyboard navigation with `scrollIntoView`, outside-blur dismiss, and sibling `role="status"` empty-notice, and `PersonalRecordsPanel.tsx` responsive Body-Part Summary Strip, Active Filter Bar, clickable table `muscleGroup` pills, and superset-guarded `keepPreviousData` live refinement). Verified with TDD unit tests in `packages/core/src/__tests__/personal-records.test.ts` and `apps/web/src/__tests__/WorkoutsFeed.test.tsx`, Playwright E2E coverage in `apps/web/e2e/app-shell.spec.ts`, and before/after visual screenshots.
 
 ## Final Recap
 
-_(write when all phases complete)_
+- **Wave 1 (`#126`, PR `#130`, merged to `main` at `768808f`):** Exposed resolved `muscleGroup` metadata on `PersonalRecordItem`, range-scoped `muscleGroups` and `exerciseDirectory` summaries on `PersonalRecordsResponse`, bounded `CachedFitnessReader.readExerciseMuscleGroups` lookup without schema migrations, and the canonical Expo-portable `LIKE` + multi-token + plural-tolerant matcher in `@wb2/core/domain`.
+- **Wave 2 (`#127`, PR 2 on `feature/pr-history-option-c-ui`):** Upgraded `PersonalRecordsPanel` to the Option C Body-Part Summary Strip, accessible Live `LIKE` Search + Grouped Autocomplete Combobox (`Name + Body Part` > `Name` > `Body Part` ranking, canonical `@wb2/core/domain` highlighted substrings, `/` shortcut, full keyboard navigation), compact Active Filter Bar, clickable table body-part pills, and filter-aware empty states across both palettes and themes.
+- **Verification:** `pnpm verify` (`exit 0`, 0 lint errors/warnings, 405 unit tests passing across `@wb2/core`, `@wb2/web`, and `@wb2/server`, 9/9 `validate:repo` checks) and `pnpm test:e2e` (`exit 0`, 9/9 Playwright E2E tests passing).
 
 ## Deployment Plan
 
-_(write when all phases complete)_
+- **Zero migrations & zero runtime config changes:** All changes in Wave 1 and Wave 2 are backwards-compatible read-time SQLite queries and client UI enhancements; no SQLite migrations, environment variables, or `gh-pages` CIMD changes are required.
+- **Release & rollback (two-way door):** Merge PR 2 to `main` (`Closes #127`, squash + `--delete-branch`, archiving this plan to `plans/archive/pr-history-body-part-and-like-search.md`). Reversing is a standard single-commit `git revert` on `main`.
+
