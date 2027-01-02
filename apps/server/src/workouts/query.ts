@@ -1,6 +1,10 @@
+import { matchesPersonalRecordQuery } from '@wb2/core/domain';
 import type {
   BiometricDayRow,
   BiometricsResponse,
+  PersonalRecordExerciseDirectoryItem,
+  PersonalRecordItem,
+  PersonalRecordMuscleGroupSummary,
   PersonalRecordsResponse,
   TimeRange,
 } from '@wb2/core/types';
@@ -10,6 +14,7 @@ import {
   type FitnessReadWindow,
 } from '../db/fitness-reader/index.js';
 import { resolveUtcDateWindow } from '../domain/window.js';
+import { extractMuscleGroupFromPersonalRecordRawJson } from '../fitbod/parsers.js';
 import { compareUtf16 } from '../shared/sort.js';
 import {
   DEFAULT_PR_LIMIT,
@@ -46,22 +51,47 @@ export {
   type ValidatedUnifiedFeedParams,
 };
 
+export const MAX_PR_FILTER_LENGTH = 200;
+
 export interface ValidatedPersonalRecordsParams {
   range: TimeRange;
   exercise?: string;
+  muscleGroup?: string;
+  q?: string;
   limit: number;
+}
+
+function parseOptionalFilterText(
+  raw: string | null | undefined,
+  paramName: string,
+): string | undefined {
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return undefined;
+  }
+  if (trimmed.length > MAX_PR_FILTER_LENGTH) {
+    throw new WorkoutsQueryError(
+      `${paramName} must be at most ${MAX_PR_FILTER_LENGTH} characters`,
+      400,
+    );
+  }
+  return trimmed;
 }
 
 export function validatePersonalRecordsParams(
   rawRange?: string | null,
   rawExercise?: string | null,
   rawLimit?: string | null,
+  rawMuscleGroup?: string | null,
+  rawQ?: string | null,
 ): ValidatedPersonalRecordsParams {
   const range = parseTimeRange(rawRange);
-  const exercise =
-    rawExercise !== undefined && rawExercise !== null && rawExercise.trim() !== ''
-      ? rawExercise.trim()
-      : undefined;
+  const exercise = parseOptionalFilterText(rawExercise, 'exercise');
+  const muscleGroup = parseOptionalFilterText(rawMuscleGroup, 'muscleGroup');
+  const q = parseOptionalFilterText(rawQ, 'q');
 
   let limit = DEFAULT_PR_LIMIT;
   if (rawLimit !== undefined && rawLimit !== null && rawLimit.trim() !== '') {
@@ -82,7 +112,84 @@ export function validatePersonalRecordsParams(
     limit = parsed;
   }
 
-  return { range, exercise, limit };
+  return { range, exercise, muscleGroup, q, limit };
+}
+
+function buildRangeScopedPrMetadata(records: readonly PersonalRecordItem[]): {
+  exercises: string[];
+  muscleGroups: PersonalRecordMuscleGroupSummary[];
+  exerciseDirectory: PersonalRecordExerciseDirectoryItem[];
+} {
+  const exerciseEntries = new Map<
+    string,
+    { exerciseName: string; muscleGroup: string | null; prCount: number }
+  >();
+  const muscleEntries = new Map<
+    string,
+    { muscleGroup: string; prCount: number; exercisesLower: Set<string> }
+  >();
+
+  for (const record of records) {
+    const trimmedExercise = record.exerciseName.trim();
+    const exerciseKey = trimmedExercise.toLowerCase();
+    if (trimmedExercise) {
+      const existing = exerciseEntries.get(exerciseKey);
+      if (existing) {
+        existing.prCount += 1;
+        if (existing.muscleGroup === null && record.muscleGroup !== null) {
+          existing.muscleGroup = record.muscleGroup;
+        }
+      } else {
+        exerciseEntries.set(exerciseKey, {
+          exerciseName: trimmedExercise,
+          muscleGroup: record.muscleGroup,
+          prCount: 1,
+        });
+      }
+    }
+
+    const trimmedMuscle = record.muscleGroup?.trim() ?? '';
+    if (trimmedMuscle) {
+      const muscleKey = trimmedMuscle.toLowerCase();
+      let muscleEntry = muscleEntries.get(muscleKey);
+      if (!muscleEntry) {
+        muscleEntry = {
+          muscleGroup: trimmedMuscle,
+          prCount: 0,
+          exercisesLower: new Set<string>(),
+        };
+        muscleEntries.set(muscleKey, muscleEntry);
+      }
+      muscleEntry.prCount += 1;
+      if (exerciseKey) {
+        muscleEntry.exercisesLower.add(exerciseKey);
+      }
+    }
+  }
+
+  const exerciseDirectory: PersonalRecordExerciseDirectoryItem[] = [
+    ...exerciseEntries.values(),
+  ].sort(
+    (a, b) =>
+      compareUtf16(a.exerciseName.toLowerCase(), b.exerciseName.toLowerCase()) ||
+      compareUtf16(a.exerciseName, b.exerciseName),
+  );
+  const exercises = exerciseDirectory.map((entry) => entry.exerciseName);
+
+  const muscleGroups: PersonalRecordMuscleGroupSummary[] = [...muscleEntries.values()]
+    .map((entry) => ({
+      muscleGroup: entry.muscleGroup,
+      prCount: entry.prCount,
+      exerciseCount: entry.exercisesLower.size,
+    }))
+    .sort(
+      (a, b) =>
+        b.prCount - a.prCount ||
+        compareUtf16(a.muscleGroup.toLowerCase(), b.muscleGroup.toLowerCase()) ||
+        compareUtf16(a.muscleGroup, b.muscleGroup),
+    );
+
+  return { exercises, muscleGroups, exerciseDirectory };
 }
 
 export function queryPersonalRecords(
@@ -107,31 +214,83 @@ export function queryPersonalRecords(
   };
   const inRange = reader.readPersonalRecords(prWindow, { order: 'desc' });
 
-  // Collect distinct exercises across the active range BEFORE applying the exercise filter
-  const exerciseMap = new Map<string, string>();
+  // Resolve muscleGroup: personal_records.rawJson first, then bounded cached Fitbod Workout fallback
+  const rawMuscleById = new Map<string, string | null>();
+  const unresolvedExercisesLower: string[] = [];
+  const unresolvedWorkoutIds: string[] = [];
   for (const pr of inRange) {
-    const trimmed = pr.exerciseName.trim();
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (!exerciseMap.has(key)) {
-      exerciseMap.set(key, trimmed);
+    const fromRaw = extractMuscleGroupFromPersonalRecordRawJson(pr.rawJson);
+    rawMuscleById.set(pr.id, fromRaw);
+    if (fromRaw === null) {
+      const exerciseLower = pr.exerciseName.trim().toLowerCase();
+      if (exerciseLower) {
+        unresolvedExercisesLower.push(exerciseLower);
+      }
+      if (pr.workoutId) {
+        unresolvedWorkoutIds.push(pr.workoutId);
+      }
     }
   }
-  const exercises = [...exerciseMap.values()].sort(
-    (a, b) => compareUtf16(a.toLowerCase(), b.toLowerCase()) || compareUtf16(a, b),
-  );
+
+  const fallbackLookup =
+    unresolvedExercisesLower.length > 0 || unresolvedWorkoutIds.length > 0
+      ? reader.readExerciseMuscleGroups({
+          exerciseNamesLower: unresolvedExercisesLower,
+          explicitWorkoutIds: unresolvedWorkoutIds,
+        })
+      : null;
+
+  const resolvedRecords: PersonalRecordItem[] = inRange.map((pr) => {
+    const fromRaw = rawMuscleById.get(pr.id) ?? null;
+    if (fromRaw !== null) {
+      return toPersonalRecordItem(pr, fromRaw);
+    }
+    const exerciseLower = pr.exerciseName.trim().toLowerCase();
+    const fromExplicitWorkout =
+      pr.workoutId && exerciseLower
+        ? (fallbackLookup?.byWorkoutId.get(pr.workoutId)?.get(exerciseLower) ?? null)
+        : null;
+    const fromCachedWorkout = exerciseLower
+      ? (fallbackLookup?.byExerciseLower.get(exerciseLower) ?? null)
+      : null;
+    return toPersonalRecordItem(pr, fromExplicitWorkout ?? fromCachedWorkout);
+  });
+
+  // Compute range-scoped metadata across ALL in-range PRs BEFORE applying filters or limit
+  const { exercises, muscleGroups, exerciseDirectory } =
+    buildRangeScopedPrMetadata(resolvedRecords);
 
   const exerciseFilterLower = params.exercise?.toLowerCase();
-  const matched = exerciseFilterLower
-    ? inRange.filter((pr) => pr.exerciseName.trim().toLowerCase() === exerciseFilterLower)
-    : inRange;
+  const muscleGroupFilterLower = params.muscleGroup?.toLowerCase();
+  const searchQuery = params.q;
+
+  const matched = resolvedRecords.filter((item) => {
+    if (exerciseFilterLower && item.exerciseName.trim().toLowerCase() !== exerciseFilterLower) {
+      return false;
+    }
+    if (
+      muscleGroupFilterLower &&
+      (item.muscleGroup === null ||
+        item.muscleGroup.trim().toLowerCase() !== muscleGroupFilterLower)
+    ) {
+      return false;
+    }
+    if (searchQuery && !matchesPersonalRecordQuery(item, searchQuery)) {
+      return false;
+    }
+    return true;
+  });
 
   return {
     range: params.range,
     exercise: params.exercise ?? null,
+    muscleGroup: params.muscleGroup ?? null,
+    q: params.q ?? null,
     totalCount: matched.length,
     exercises,
-    records: matched.slice(0, params.limit).map(toPersonalRecordItem),
+    muscleGroups,
+    exerciseDirectory,
+    records: matched.slice(0, params.limit),
   };
 }
 

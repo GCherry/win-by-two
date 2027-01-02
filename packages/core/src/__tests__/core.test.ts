@@ -810,6 +810,8 @@ describe('@wb2/core workouts & biometrics formatters, API client, and hooks', ()
       ...wb2Keys.personalRecordsAll(),
       '30D',
       '',
+      '',
+      '',
       'default',
     ]);
     expect(biometricsQueryOptions(client, '7D').queryKey).toEqual(wb2Keys.biometrics('7D'));

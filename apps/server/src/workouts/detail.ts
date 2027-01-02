@@ -23,7 +23,10 @@ import {
 } from './feed.js';
 import { computeSetVolumeKg } from '../domain/muscle-load.js';
 import { DATE_PREFIX_RE, parseDatePrefix } from '../domain/window.js';
-import { extractExerciseMuscleGroupsFromWorkoutRawJson } from '../fitbod/parsers.js';
+import {
+  extractExerciseMuscleGroupsFromWorkoutRawJson,
+  extractMuscleGroupFromPersonalRecordRawJson,
+} from '../fitbod/parsers.js';
 import { extractActivitySessionMetrics } from '../google/parsers.js';
 import { formatPelotonDisciplineLabel } from '@wb2/core/format';
 import {
@@ -60,10 +63,14 @@ export function parseTimeRange(rawRange?: string | null): TimeRange {
   return trimmed;
 }
 
-export function toPersonalRecordItem(row: PersonalRecordRow): PersonalRecordItem {
+export function toPersonalRecordItem(
+  row: PersonalRecordRow,
+  muscleGroup: string | null = null,
+): PersonalRecordItem {
   return {
     id: row.id,
     exerciseName: row.exerciseName,
+    muscleGroup,
     metricType: row.metricType,
     value: row.value,
     unit: row.unit,
@@ -141,7 +148,15 @@ export function getWorkoutDetail(db: Wb2Database, workoutId: string): WorkoutDet
   if (!workoutItem || workoutItem.kind !== 'workout') {
     throw new WorkoutsQueryError(`Workout not found: ${workoutId}`, 404);
   }
-  const matchedPrItems = matchedPrRows.map(toPersonalRecordItem);
+  const muscleGroupsByExercise = extractExerciseMuscleGroupsFromWorkoutRawJson(row.rawJson);
+  const matchedPrItems = matchedPrRows.map((pr) =>
+    toPersonalRecordItem(
+      pr,
+      extractMuscleGroupFromPersonalRecordRawJson(pr.rawJson) ??
+        muscleGroupsByExercise.get(pr.exerciseName.trim().toLowerCase()) ??
+        null,
+    ),
+  );
 
   const prsByExercise = new Map<string, PersonalRecordItem[]>();
   for (const pr of matchedPrItems) {
@@ -154,7 +169,6 @@ export function getWorkoutDetail(db: Wb2Database, workoutId: string): WorkoutDet
     }
   }
 
-  const muscleGroupsByExercise = extractExerciseMuscleGroupsFromWorkoutRawJson(row.rawJson);
   const groupsByKey = new Map<
     string,
     {

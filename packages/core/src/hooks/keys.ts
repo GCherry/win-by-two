@@ -31,7 +31,9 @@ export const wb2Keys = {
     [
       ...wb2Keys.personalRecordsAll(),
       params.range ?? '7D',
-      params.exercise ?? '',
+      params.exercise?.trim() ?? '',
+      params.muscleGroup?.trim() ?? '',
+      params.q?.trim() ?? '',
       params.limit ?? 'default',
     ] as const,
   biometricsAll: () => [...wb2Keys.all, 'biometrics'] as const,

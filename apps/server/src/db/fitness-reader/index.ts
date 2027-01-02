@@ -23,6 +23,7 @@ import {
   countMuscleBalanceSnapshotsInWindow,
   readActivities,
   readDistinctExerciseNames,
+  readExerciseMuscleGroups,
   readLatestStrengthScoreSnapshot,
   readMatchingWorkoutSets,
   readMuscleBalanceSnapshots,
@@ -31,6 +32,8 @@ import {
   readWorkoutSetCountsByWorkoutIds,
   readWorkoutSetsByWorkoutIds,
   readWorkouts,
+  type ExerciseMuscleGroupLookupOptions,
+  type ExerciseMuscleGroupLookupResult,
 } from './training-readers.js';
 import type {
   ActivityRow,
@@ -76,6 +79,7 @@ export {
   readBodyMeasurements,
   readDailyMetrics,
   readDistinctExerciseNames,
+  readExerciseMuscleGroups,
   readLatestStrengthScoreSnapshot,
   readMatchingWorkoutSets,
   readMuscleBalanceSnapshots,
@@ -101,6 +105,8 @@ export {
   type DatedWorkoutRow,
   type EarliestCachedDateOptions,
   type EarliestDateTable,
+  type ExerciseMuscleGroupLookupOptions,
+  type ExerciseMuscleGroupLookupResult,
   type FitnessReadWindow,
   type MuscleBalanceSnapshotRow,
   type PaddedDateWindowBounds,
@@ -134,6 +140,9 @@ export interface CachedFitnessReader {
     workoutIds: readonly string[],
   ) => WorkoutSetRow[];
   readDistinctExerciseNames: () => string[];
+  readExerciseMuscleGroups: (
+    options: ExerciseMuscleGroupLookupOptions,
+  ) => ExerciseMuscleGroupLookupResult;
   readActivities: (
     window: FitnessReadWindow,
     options?: ReadActivitiesOptions,
@@ -179,6 +188,7 @@ export function createCachedFitnessReader(db: Wb2Database): CachedFitnessReader 
     readMatchingWorkoutSets: (exerciseNames, workoutIds) =>
       readMatchingWorkoutSets(db, exerciseNames, workoutIds),
     readDistinctExerciseNames: () => readDistinctExerciseNames(db),
+    readExerciseMuscleGroups: (options) => readExerciseMuscleGroups(db, options),
     readActivities: (window, options) => readActivities(db, window, options),
     readPersonalRecords: (window, options) => readPersonalRecords(db, window, options),
     readDailyMetrics: (window, options) => readDailyMetrics(db, window, options),

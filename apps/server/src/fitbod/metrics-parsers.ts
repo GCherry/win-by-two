@@ -375,3 +375,42 @@ export function parseFitbodStrengthScore(
     capturedAt: effectiveCapturedAt,
   };
 }
+
+function asNonEmptyString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function pickMuscleGroupField(record: Record<string, unknown>): string | null {
+  return (
+    asNonEmptyString(record.muscle_group_name) ??
+    asNonEmptyString(record.muscle_group) ??
+    asNonEmptyString(record.primary_muscle) ??
+    asNonEmptyString(record.muscleGroup) ??
+    asNonEmptyString(record.body_part) ??
+    asNonEmptyString(record.bodyPart)
+  );
+}
+
+/**
+ * Extracts a body-part (`muscleGroup`) label from a cached `personal_records.raw_json` payload.
+ * Returns `null` on malformed JSON or when no string muscle-group field is present.
+ */
+export function extractMuscleGroupFromPersonalRecordRawJson(rawJson: string): string | null {
+  if (!rawJson) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    // Intentionally ignore malformed rawJson on read so unparseable cached rows degrade to null.
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  const direct = pickMuscleGroupField(parsed);
+  if (direct) return direct;
+  if (isRecord(parsed.exercise)) {
+    return pickMuscleGroupField(parsed.exercise);
+  }
+  return null;
+}
