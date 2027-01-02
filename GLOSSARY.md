@@ -26,6 +26,10 @@ _Avoid_: normal range, population average
 A persisted Ask WB2 question-and-answer dialog stored locally with its ordered user and assistant messages, distinct from sleep, exercise, or protocol sessions.
 _Avoid_: chat session, Q&A session, chat thread
 
+**Report**:
+A repeatable, schema-validated analytical snapshot or coaching brief stored locally with its run provenance and sync freshness stamp for historical comparison, distinct from an ad-hoc Ask WB2 **Conversation**.
+_Avoid_: saved prompt report, canned query
+
 ### Sync, deduplication, and authentication
 
 **Sync Source**:
@@ -49,3 +53,7 @@ _Avoid_: DCR client, static client secret
 **Backup Snapshot**:
 A point-in-time, secret-scrubbed copy of the local SQLite database stored as a standalone file for disaster recovery and safe storage in cloud-synced folders, distinct from a human-readable spreadsheet workbook.
 _Avoid_: DB export, raw database copy
+
+**Diagnostic Log**:
+A persisted, secret-redacted local operational audit entry explaining how a critical sync, authentication, integration, or automated report error occurred alongside concrete recovery steps.
+_Avoid_: crash dump, telemetry dump
