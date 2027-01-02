@@ -5,6 +5,7 @@ import {
 } from '@wb2/core/domain';
 import type {
   PersonalRecordExerciseDirectoryItem,
+  PersonalRecordItem,
   PersonalRecordMuscleGroupSummary,
 } from '@wb2/core/types';
 
@@ -161,3 +162,68 @@ export function formatPrEmptyStateMessage(params: {
   }
   return `No personal records ${parts.join(' ')} in ${params.timeRangeLabel}.`;
 }
+
+export interface GroupedExercisePersonalRecords {
+  key: string;
+  exerciseName: string;
+  muscleGroup: string | null;
+  latestAchievedAt: string;
+  records: PersonalRecordItem[];
+}
+
+function parseAchievedAtMs(achievedAt: string): number {
+  const ms = Date.parse(achievedAt);
+  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+}
+
+function compareAchievedAtDesc(a: string, b: string): number {
+  const aMs = parseAchievedAtMs(a);
+  const bMs = parseAchievedAtMs(b);
+  if (aMs !== bMs) return bMs - aMs;
+  if (a > b) return -1;
+  if (a < b) return 1;
+  return 0;
+}
+
+export function groupPersonalRecordsByExercise(
+  records: readonly PersonalRecordItem[],
+): GroupedExercisePersonalRecords[] {
+  const byExercise = new Map<string, GroupedExercisePersonalRecords>();
+
+  for (const record of records) {
+    const key = record.exerciseName.trim().toLowerCase();
+    const existing = byExercise.get(key);
+    if (!existing) {
+      byExercise.set(key, {
+        key,
+        exerciseName: record.exerciseName,
+        muscleGroup: record.muscleGroup,
+        latestAchievedAt: record.achievedAt,
+        records: [record],
+      });
+      continue;
+    }
+
+    existing.records.push(record);
+    if (!existing.muscleGroup && record.muscleGroup) {
+      existing.muscleGroup = record.muscleGroup;
+    }
+    if (compareAchievedAtDesc(record.achievedAt, existing.latestAchievedAt) < 0) {
+      existing.latestAchievedAt = record.achievedAt;
+    }
+  }
+
+  const groups = Array.from(byExercise.values());
+  for (const group of groups) {
+    group.records.sort((a, b) => compareAchievedAtDesc(a.achievedAt, b.achievedAt));
+  }
+
+  groups.sort((a, b) => {
+    const dateDiff = compareAchievedAtDesc(a.latestAchievedAt, b.latestAchievedAt);
+    if (dateDiff !== 0) return dateDiff;
+    return compareUtf16Insensitive(a.exerciseName, b.exerciseName);
+  });
+
+  return groups;
+}
+

@@ -7,17 +7,23 @@ import {
   formatTimeRangeLabel,
 } from '@wb2/core/format';
 import { personalRecordsQueryOptions } from '@wb2/core/hooks';
-import { RotateCcw, Trophy, X } from 'lucide-react';
+import { LayoutGrid, RotateCcw, Table2, Trophy, X } from 'lucide-react';
 import { useState } from 'react';
 import { useShellPreferences, wb2Client } from '../../../app/providers.js';
 import { PersonalRecordsCombobox } from './PersonalRecordsCombobox.js';
-import { formatPrEmptyStateMessage } from './personal-records-search-ui.js';
+import {
+  formatPrEmptyStateMessage,
+  groupPersonalRecordsByExercise,
+} from './personal-records-search-ui.js';
+
+type PrViewMode = 'table' | 'grouped';
 
 export function PersonalRecordsPanel() {
   const { timeRange, units } = useShellPreferences();
   const [selectedMuscleGroup, setSelectedMuscleGroup] = useState<string | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<string | null>(null);
   const [searchText, setSearchText] = useState('');
+  const [viewMode, setViewMode] = useState<PrViewMode>('table');
 
   const trimmedQuery = selectedExercise ? '' : searchText.trim();
 
@@ -162,18 +168,53 @@ export function PersonalRecordsPanel() {
           )}
         </div>
 
-        <PersonalRecordsCombobox
-          value={searchText}
-          selectedMuscleGroup={selectedMuscleGroup}
-          selectedExercise={selectedExercise}
-          muscleGroups={muscleGroups}
-          exerciseDirectory={exerciseDirectory}
-          fallbackExercises={exercises}
-          onInputChange={handleSearchInputChange}
-          onSelectMuscleGroup={handleSelectMuscleGroupFromCombobox}
-          onSelectExercise={handleSelectExerciseFromCombobox}
-          onClear={handleClearSearch}
-        />
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:justify-end">
+          <PersonalRecordsCombobox
+            value={searchText}
+            selectedMuscleGroup={selectedMuscleGroup}
+            selectedExercise={selectedExercise}
+            muscleGroups={muscleGroups}
+            exerciseDirectory={exerciseDirectory}
+            fallbackExercises={exercises}
+            onInputChange={handleSearchInputChange}
+            onSelectMuscleGroup={handleSelectMuscleGroupFromCombobox}
+            onSelectExercise={handleSelectExerciseFromCombobox}
+            onClear={handleClearSearch}
+          />
+
+          <div
+            role="group"
+            aria-label="PR History view mode"
+            className="inline-flex shrink-0 items-center p-0.5 rounded-xl border border-line-strong bg-bg"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === 'table'}
+              onClick={() => setViewMode('table')}
+              className={`inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition ${
+                viewMode === 'table'
+                  ? 'bg-accent text-accent-ink font-bold'
+                  : 'text-muted hover:text-ink font-medium'
+              }`}
+            >
+              <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Table</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'grouped'}
+              onClick={() => setViewMode('grouped')}
+              className={`inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition ${
+                viewMode === 'grouped'
+                  ? 'bg-accent text-accent-ink font-bold'
+                  : 'text-muted hover:text-ink font-medium'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Grouped</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Option C: Responsive Body-Part Summary Strip */}
@@ -332,7 +373,7 @@ export function PersonalRecordsPanel() {
         </div>
       )}
 
-      {data && visibleRecords.length > 0 && (
+      {data && visibleRecords.length > 0 && viewMode === 'table' && (
         <div
           className={`overflow-x-auto rounded-xl border border-line bg-bg transition-opacity ${
             prQuery.isPlaceholderData ? 'opacity-60' : 'opacity-100'
@@ -397,6 +438,70 @@ export function PersonalRecordsPanel() {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {data && visibleRecords.length > 0 && viewMode === 'grouped' && (
+        <div
+          data-testid="pr-grouped-grid"
+          className={`grid grid-cols-1 md:grid-cols-2 gap-3 transition-opacity ${
+            prQuery.isPlaceholderData ? 'opacity-60' : 'opacity-100'
+          }`}
+        >
+          {groupPersonalRecordsByExercise(visibleRecords).map((group) => {
+            const isActivePill = Boolean(
+              group.muscleGroup &&
+                selectedMuscleGroup?.toLowerCase() === group.muscleGroup.toLowerCase(),
+            );
+            return (
+              <article
+                key={group.key}
+                className="rounded-xl border border-line bg-bg p-3.5 flex flex-col gap-2.5"
+              >
+                <div className="flex items-start justify-between gap-2 pb-2 border-b border-line">
+                  <h3 className="text-xs font-extrabold text-ink leading-snug">
+                    {group.exerciseName}
+                  </h3>
+                  {group.muscleGroup && (
+                    <button
+                      type="button"
+                      aria-pressed={isActivePill}
+                      aria-label={`Filter PRs by ${group.muscleGroup}`}
+                      onClick={() => handleToggleMuscleGroup(group.muscleGroup!)}
+                      className={`inline-flex shrink-0 min-h-6 items-center rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                        isActivePill
+                          ? 'bg-accent text-accent-ink'
+                          : 'bg-surface-2 text-muted hover:text-ink hover:bg-accent-soft'
+                      }`}
+                    >
+                      {group.muscleGroup}
+                    </button>
+                  )}
+                </div>
+
+                <ul className="divide-y divide-line">
+                  {group.records.map((record) => (
+                    <li
+                      key={record.id}
+                      className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0 text-xs"
+                    >
+                      <span className="text-muted">
+                        {formatPrMetricLabel(record.metricType)}
+                      </span>
+                      <div className="flex items-center gap-3 shrink-0 num">
+                        <span className="font-bold text-ink">
+                          {formatPersonalRecordValue(record.value, record.unit, units)}
+                        </span>
+                        <span className="text-muted min-w-[5.25rem] whitespace-nowrap text-right">
+                          {formatShortDate(record.achievedAt)}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

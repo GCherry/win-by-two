@@ -13,6 +13,7 @@ import type {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders, createTestQueryClient } from '../app/providers.js';
 import { ActivityFeedList } from '../features/workouts/components/ActivityFeedList.js';
+import { groupPersonalRecordsByExercise } from '../features/workouts/components/personal-records-search-ui.js';
 import { WorkoutsBiometricsView } from '../features/workouts/WorkoutsBiometricsView.js';
 
 afterEach(() => {
@@ -1205,5 +1206,165 @@ describe('Workouts & Biometrics Feed', () => {
     });
     expect(screen.getByRole('button', { name: /View all \(12\)/i })).toBeInTheDocument();
   });
+
+  it('toggles PR History between Table and Grouped exercise cards, orders by latest PR date, respects units, and syncs filters', async () => {
+    const { fetchMock, queryClient } = createFeedHarness({ units: 'imperial' });
+
+    render(
+      <AppProviders queryClient={queryClient}>
+        <WorkoutsBiometricsView />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'PR History' }));
+    await screen.findByText('Barbell Bench Press');
+
+    // Defaults to Table mode with accessible segmented toggle
+    const viewToggle = screen.getByRole('group', { name: 'PR History view mode' });
+    const tableBtn = within(viewToggle).getByRole('button', { name: 'Table' });
+    const groupedBtn = within(viewToggle).getByRole('button', { name: 'Grouped' });
+    expect(tableBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(groupedBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.queryByTestId('pr-grouped-grid')).not.toBeInTheDocument();
+
+    // Switch to Grouped mode
+    fireEvent.click(groupedBtn);
+    expect(tableBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(groupedBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+    const grid = screen.getByTestId('pr-grouped-grid');
+    const cards = within(grid).getAllByRole('article');
+    expect(cards).toHaveLength(5);
+
+    // Ordered by most recent PR date descending
+    const headings = cards.map((card) => within(card).getByRole('heading', { level: 3 }).textContent);
+    expect(headings).toEqual([
+      'Barbell Bench Press',
+      'Barbell Squat',
+      'Dumbbell Bicep Curl',
+      'Dumbbell Hammer Pause Curl',
+      'Romanian Deadlift',
+    ]);
+
+    // Multiple PR types collapse under one exercise card with Imperial values and short date
+    const bicepCurlCard = cards[2]!;
+    expect(within(bicepCurlCard).getByText('Max Weight')).toBeInTheDocument();
+    expect(within(bicepCurlCard).getByText('44.1 lb')).toBeInTheDocument();
+    expect(within(bicepCurlCard).getByText('Est. 1RM')).toBeInTheDocument();
+    expect(within(bicepCurlCard).getByText('52.9 lb')).toBeInTheDocument();
+    expect(within(bicepCurlCard).getAllByText('Dec 16, 2026')).toHaveLength(2);
+
+    // Clicking a card's body-part pill filters the grouped grid while staying in Grouped mode
+    fireEvent.click(within(bicepCurlCard).getByRole('button', { name: 'Filter PRs by Biceps' }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/personal-records?range=7D&muscleGroup=Biceps',
+        expect.anything(),
+      );
+      const filteredCards = within(screen.getByTestId('pr-grouped-grid')).getAllByRole('article');
+      expect(filteredCards.map((c) => within(c).getByRole('heading', { level: 3 }).textContent)).toEqual([
+        'Dumbbell Bicep Curl',
+        'Dumbbell Hammer Pause Curl',
+      ]);
+    });
+    expect(groupedBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Synchronized with Body-Part Summary Strip while in Grouped mode
+    const strip = screen.getByRole('group', { name: 'Filter PRs by body part' });
+    fireEvent.click(within(strip).getByRole('button', { name: /Hamstrings/i }));
+    await waitFor(() => {
+      const hamCards = within(screen.getByTestId('pr-grouped-grid')).getAllByRole('article');
+      expect(hamCards.map((c) => within(c).getByRole('heading', { level: 3 }).textContent)).toEqual([
+        'Romanian Deadlift',
+      ]);
+    });
+    expect(groupedBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Synchronized with live LIKE search while in Grouped mode
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    await waitFor(() => {
+      expect(within(screen.getByTestId('pr-grouped-grid')).getAllByRole('article')).toHaveLength(5);
+    });
+    const combobox = screen.getByRole('combobox', { name: /search exercise or body part/i });
+    fireEvent.change(combobox, { target: { value: 'ham' } });
+    await waitFor(() => {
+      const searchCards = within(screen.getByTestId('pr-grouped-grid')).getAllByRole('article');
+      expect(searchCards.map((c) => within(c).getByRole('heading', { level: 3 }).textContent)).toEqual([
+        'Dumbbell Hammer Pause Curl',
+        'Romanian Deadlift',
+      ]);
+    });
+
+    // Toggling back to Table restores the table view with active filter preserved
+    fireEvent.click(tableBtn);
+    expect(tableBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.queryByTestId('pr-grouped-grid')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('table')).getByText('Romanian Deadlift')).toBeInTheDocument();
+
+    // Metric mode check in Grouped view
+    cleanup();
+    const metricHarness = createFeedHarness({ units: 'metric' });
+    render(
+      <AppProviders queryClient={metricHarness.queryClient}>
+        <WorkoutsBiometricsView />
+      </AppProviders>,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'PR History' }));
+    await screen.findByText('Barbell Bench Press');
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'PR History view mode' })).getByRole('button', {
+        name: 'Grouped',
+      }),
+    );
+    const metricGrid = screen.getByTestId('pr-grouped-grid');
+    expect(within(metricGrid).getByText('20.0 kg')).toBeInTheDocument();
+    expect(within(metricGrid).getByText('24.0 kg')).toBeInTheDocument();
+  });
+
+  it('orders grouped exercise cards by each exercise latest PR date descending and preserves non-null muscle groups', () => {
+    const grouped = groupPersonalRecordsByExercise([
+      {
+        id: 'pr-old',
+        exerciseName: 'Romanian Deadlift',
+        muscleGroup: null,
+        metricType: 'max_reps',
+        value: 12,
+        unit: 'reps',
+        achievedAt: '2026-12-10T10:00:00.000Z',
+        workoutId: 'w-1',
+      },
+      {
+        id: 'pr-mid',
+        exerciseName: 'Barbell Bench Press',
+        muscleGroup: 'Chest',
+        metricType: 'max_weight',
+        value: 100,
+        unit: 'kg',
+        achievedAt: '2026-12-15T10:00:00.000Z',
+        workoutId: 'w-2',
+      },
+      {
+        id: 'pr-new',
+        exerciseName: 'Romanian Deadlift',
+        muscleGroup: 'Hamstrings',
+        metricType: 'max_weight',
+        value: 130,
+        unit: 'kg',
+        achievedAt: '2026-12-19T10:00:00.000Z',
+        workoutId: 'w-3',
+      },
+    ]);
+
+    expect(grouped.map((g) => g.exerciseName)).toEqual([
+      'Romanian Deadlift',
+      'Barbell Bench Press',
+    ]);
+    expect(grouped[0]!.muscleGroup).toBe('Hamstrings');
+    expect(grouped[0]!.records.map((r) => r.id)).toEqual(['pr-new', 'pr-old']);
+  });
 });
+
 
