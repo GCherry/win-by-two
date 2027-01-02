@@ -21,7 +21,7 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     await expect(syncStatus.getByText('Fitbod', { exact: true })).toBeVisible();
     await expect(syncStatus.getByText('Health', { exact: true })).toBeVisible();
     await expect(syncStatus.getByText('Peloton', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sync' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sync', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Training & Recovery Overview' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Training Attendance' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Muscle Load Analysis' })).toBeVisible();
