@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { matchesPersonalRecordQuery } from '@wb2/core/domain';
 import type {
   ActivityDetailResponse,
   BiometricsResponse,
@@ -186,12 +187,20 @@ function buildActivityDetail(item: UnifiedFeedItem): ActivityDetailResponse {
   };
 }
 
-function buildPrResponse(exercise: string | null): PersonalRecordsResponse {
+function buildPrResponse(params?: {
+  exercise?: string | null;
+  muscleGroup?: string | null;
+  q?: string | null;
+  emptyMuscleGroups?: boolean;
+}): PersonalRecordsResponse {
+  const exercise = params?.exercise ?? null;
+  const muscleGroup = params?.muscleGroup ?? null;
+  const q = params?.q ?? null;
   const allRecords = [
     {
       id: 'pr-1',
       exerciseName: 'Barbell Bench Press',
-      muscleGroup: 'Chest',
+      muscleGroup: params?.emptyMuscleGroups ? null : 'Chest',
       metricType: 'max_weight',
       value: 100,
       unit: 'kg',
@@ -201,31 +210,113 @@ function buildPrResponse(exercise: string | null): PersonalRecordsResponse {
     {
       id: 'pr-2',
       exerciseName: 'Barbell Squat',
-      muscleGroup: 'Quads',
+      muscleGroup: params?.emptyMuscleGroups ? null : 'Quads',
       metricType: 'max_weight',
       value: 140,
       unit: 'kg',
       achievedAt: '2026-12-17T15:00:00.000Z',
       workoutId: 'w-2',
     },
+    {
+      id: 'pr-3',
+      exerciseName: 'Dumbbell Bicep Curl',
+      muscleGroup: params?.emptyMuscleGroups ? null : 'Biceps',
+      metricType: 'max_weight',
+      value: 20,
+      unit: 'kg',
+      achievedAt: '2026-12-16T15:00:00.000Z',
+      workoutId: 'w-3',
+    },
+    {
+      id: 'pr-4',
+      exerciseName: 'Dumbbell Bicep Curl',
+      muscleGroup: params?.emptyMuscleGroups ? null : 'Biceps',
+      metricType: 'estimated_1rm',
+      value: 24,
+      unit: 'kg',
+      achievedAt: '2026-12-16T15:00:00.000Z',
+      workoutId: 'w-3',
+    },
+    {
+      id: 'pr-5',
+      exerciseName: 'Dumbbell Hammer Pause Curl',
+      muscleGroup: params?.emptyMuscleGroups ? null : 'Biceps',
+      metricType: 'max_weight',
+      value: 18,
+      unit: 'kg',
+      achievedAt: '2026-12-15T15:00:00.000Z',
+      workoutId: 'w-4',
+    },
+    {
+      id: 'pr-6',
+      exerciseName: 'Romanian Deadlift',
+      muscleGroup: params?.emptyMuscleGroups ? null : 'Hamstrings',
+      metricType: 'max_weight',
+      value: 120,
+      unit: 'kg',
+      achievedAt: '2026-12-14T15:00:00.000Z',
+      workoutId: 'w-5',
+    },
   ];
-  const filtered = exercise
-    ? allRecords.filter((r) => r.exerciseName === exercise)
-    : allRecords;
+  let filtered = allRecords;
+  if (muscleGroup) {
+    filtered = filtered.filter(
+      (r) => r.muscleGroup?.toLowerCase() === muscleGroup.toLowerCase(),
+    );
+  }
+  if (exercise) {
+    filtered = filtered.filter((r) => r.exerciseName.toLowerCase() === exercise.toLowerCase());
+  }
+  if (q) {
+    filtered = filtered.filter((r) => matchesPersonalRecordQuery(r, q));
+  }
   return {
     range: '7D',
     exercise,
-    muscleGroup: null,
-    q: null,
+    muscleGroup,
+    q,
     totalCount: filtered.length,
-    exercises: ['Barbell Bench Press', 'Barbell Squat'],
-    muscleGroups: [
-      { muscleGroup: 'Chest', prCount: 1, exerciseCount: 1 },
-      { muscleGroup: 'Quads', prCount: 1, exerciseCount: 1 },
+    exercises: [
+      'Barbell Bench Press',
+      'Barbell Squat',
+      'Dumbbell Bicep Curl',
+      'Dumbbell Hammer Pause Curl',
+      'Romanian Deadlift',
     ],
+    muscleGroups: params?.emptyMuscleGroups
+      ? []
+      : [
+          { muscleGroup: 'Biceps', prCount: 3, exerciseCount: 2 },
+          { muscleGroup: 'Chest', prCount: 1, exerciseCount: 1 },
+          { muscleGroup: 'Hamstrings', prCount: 1, exerciseCount: 1 },
+          { muscleGroup: 'Quads', prCount: 1, exerciseCount: 1 },
+        ],
     exerciseDirectory: [
-      { exerciseName: 'Barbell Bench Press', muscleGroup: 'Chest', prCount: 1 },
-      { exerciseName: 'Barbell Squat', muscleGroup: 'Quads', prCount: 1 },
+      {
+        exerciseName: 'Barbell Bench Press',
+        muscleGroup: params?.emptyMuscleGroups ? null : 'Chest',
+        prCount: 1,
+      },
+      {
+        exerciseName: 'Barbell Squat',
+        muscleGroup: params?.emptyMuscleGroups ? null : 'Quads',
+        prCount: 1,
+      },
+      {
+        exerciseName: 'Dumbbell Bicep Curl',
+        muscleGroup: params?.emptyMuscleGroups ? null : 'Biceps',
+        prCount: 2,
+      },
+      {
+        exerciseName: 'Dumbbell Hammer Pause Curl',
+        muscleGroup: params?.emptyMuscleGroups ? null : 'Biceps',
+        prCount: 1,
+      },
+      {
+        exerciseName: 'Romanian Deadlift',
+        muscleGroup: params?.emptyMuscleGroups ? null : 'Hamstrings',
+        prCount: 1,
+      },
     ],
     records: filtered,
   };
@@ -262,6 +353,7 @@ function createFeedHarness(options?: {
   items?: UnifiedFeedItem[];
   hiddenDuplicate?: UnifiedFeedItem;
   failOverride?: boolean;
+  emptyMuscleGroups?: boolean;
 }) {
   const settings = buildSettings(options?.units ?? 'imperial');
   let items = options?.items ?? buildFeedItems();
@@ -377,7 +469,14 @@ function createFeedHarness(options?: {
 
     if (url.pathname === '/api/personal-records') {
       return new Response(
-        JSON.stringify(buildPrResponse(url.searchParams.get('exercise'))),
+        JSON.stringify(
+          buildPrResponse({
+            exercise: url.searchParams.get('exercise'),
+            muscleGroup: url.searchParams.get('muscleGroup'),
+            q: url.searchParams.get('q'),
+            emptyMuscleGroups: options?.emptyMuscleGroups,
+          }),
+        ),
         { status: 200 },
       );
     }
@@ -691,7 +790,7 @@ describe('Workouts & Biometrics Feed', () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('switches Workouts & Biometrics tabs, filters PR History, and shows zero synthetic scores', async () => {
+  it('switches Workouts & Biometrics tabs, filters PR History via combobox, and shows zero synthetic scores', async () => {
     const { fetchMock, queryClient } = createFeedHarness({ units: 'imperial' });
 
     render(
@@ -705,15 +804,19 @@ describe('Workouts & Biometrics Feed', () => {
     // PR History tab
     fireEvent.click(screen.getByRole('tab', { name: 'PR History' }));
     await waitFor(() => {
-      expect(screen.getByRole('cell', { name: 'Barbell Squat' })).toBeInTheDocument();
+      expect(screen.getByText('Barbell Squat')).toBeInTheDocument();
     });
     expect(screen.getByRole('cell', { name: '220.5 lb' })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Exercise'), {
-      target: { value: 'Barbell Bench Press' },
-    });
+    // Open combobox, type and select Barbell Bench Press
+    const combobox = screen.getByRole('combobox', { name: /search exercise or body part/i });
+    fireEvent.focus(combobox);
+    fireEvent.change(combobox, { target: { value: 'Barbell Bench Press' } });
+    const listbox = await screen.findByRole('listbox');
+    fireEvent.click(within(listbox).getByRole('option', { name: /Barbell Bench Press/i }));
+
     await waitFor(() => {
-      expect(screen.queryByRole('cell', { name: 'Barbell Squat' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Barbell Squat')).not.toBeInTheDocument();
     });
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/personal-records?range=7D&exercise=Barbell%20Bench%20Press',
@@ -731,6 +834,154 @@ describe('Workouts & Biometrics Feed', () => {
 
     expect(screen.queryByText(/readiness score/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/sleep score/i)).not.toBeInTheDocument();
+  });
+
+  it('renders Body-Part Summary Strip, toggles muscleGroup filter via cards and table pills, and collapses when empty', async () => {
+    const { fetchMock, queryClient } = createFeedHarness({ units: 'imperial' });
+
+    render(
+      <AppProviders queryClient={queryClient}>
+        <WorkoutsBiometricsView />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'PR History' }));
+    const strip = await screen.findByRole('group', { name: 'Filter PRs by body part' });
+    const bicepsCard = within(strip).getByRole('button', { name: /Biceps/i });
+    const hamstringsCard = within(strip).getByRole('button', { name: /Hamstrings/i });
+
+    expect(bicepsCard).toHaveTextContent('3 PRs');
+    expect(bicepsCard).toHaveTextContent('2 exercises');
+    expect(hamstringsCard).toHaveAttribute('aria-pressed', 'false');
+
+    // Click Hamstrings card to filter
+    fireEvent.click(hamstringsCard);
+    await waitFor(() => {
+      expect(hamstringsCard).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('Romanian Deadlift')).toBeInTheDocument();
+      expect(screen.queryByText('Barbell Bench Press')).not.toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/personal-records?range=7D&muscleGroup=Hamstrings',
+      expect.anything(),
+    );
+
+    // Active filter bar appears with Reset filters
+    const activeBar = screen.getByTestId('pr-active-filters');
+    expect(within(activeBar).getByText(/Hamstrings/)).toBeInTheDocument();
+
+    // Clicking Hamstrings card again clears filter
+    fireEvent.click(hamstringsCard);
+    await waitFor(() => {
+      expect(hamstringsCard).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByText('Barbell Bench Press')).toBeInTheDocument();
+    });
+
+    // Clicking a body-part pill in the PR table filters by that body part
+    const table = screen.getByRole('table');
+    fireEvent.click(within(table).getByRole('button', { name: 'Filter PRs by Chest' }));
+    await waitFor(() => {
+      expect(screen.getByText('Barbell Bench Press')).toBeInTheDocument();
+      expect(screen.queryByText('Romanian Deadlift')).not.toBeInTheDocument();
+    });
+
+    // Reset filters restores all rows
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    await waitFor(() => {
+      expect(screen.getByText('Romanian Deadlift')).toBeInTheDocument();
+    });
+
+    // Collapse Body-Part Summary Strip when muscleGroups is empty
+    cleanup();
+    const emptyMetaHarness = createFeedHarness({ emptyMuscleGroups: true });
+    render(
+      <AppProviders queryClient={emptyMetaHarness.queryClient}>
+        <WorkoutsBiometricsView />
+      </AppProviders>,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'PR History' }));
+    await screen.findByText('Barbell Bench Press');
+    expect(screen.queryByRole('group', { name: 'Filter PRs by body part' })).not.toBeInTheDocument();
+  });
+
+  it('supports live LIKE search for "bicep" across name and body part, grouped ranked autocomplete, and keyboard navigation', async () => {
+    const { fetchMock, queryClient } = createFeedHarness({ units: 'imperial' });
+
+    render(
+      <AppProviders queryClient={queryClient}>
+        <WorkoutsBiometricsView />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'PR History' }));
+    await screen.findByText('Barbell Bench Press');
+
+    const combobox = screen.getByRole('combobox', { name: /search exercise or body part/i });
+    // "/" keyboard shortcut focuses the combobox
+    fireEvent.keyDown(document, { key: '/' });
+    expect(combobox).toHaveFocus();
+
+    // Typing "bicep" live-filters table AND opens grouped autocomplete ranked Name + Body Part > Body Part
+    fireEvent.change(combobox, { target: { value: 'bicep' } });
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/personal-records?range=7D&q=bicep',
+        expect.anything(),
+      );
+    });
+
+    const table = screen.getByRole('table');
+    await waitFor(() => {
+      expect(within(table).getAllByText('Dumbbell Bicep Curl').length).toBeGreaterThan(0);
+      expect(within(table).getByText('Dumbbell Hammer Pause Curl')).toBeInTheDocument();
+      expect(within(table).queryByText('Barbell Bench Press')).not.toBeInTheDocument();
+    });
+
+    // Inspect grouped autocomplete popover
+    const listbox = screen.getByRole('listbox');
+    expect(within(listbox).getByText('Filter by Body Part')).toBeInTheDocument();
+    expect(within(listbox).getByText('Matching Exercises')).toBeInTheDocument();
+
+    const options = within(listbox).getAllByRole('option');
+    expect(options[0]).toHaveTextContent(/Biceps/i);
+    expect(options[0]).toHaveTextContent(/3 PRs/i);
+    expect(options[1]).toHaveTextContent(/Dumbbell Bicep Curl/i);
+    expect(options[1]).toHaveTextContent(/Name \+ Body Part/i);
+    expect(options[2]).toHaveTextContent(/Dumbbell Hammer Pause Curl/i);
+    expect(options[2]).toHaveTextContent(/Body Part/i);
+
+    // Highlighted substring marks appear inside matching options
+    expect(options[1]!.querySelector('mark')).toHaveTextContent(/Bicep/i);
+
+    // Keyboard ArrowDown x2 -> Dumbbell Bicep Curl -> Enter pins exercise
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' }); // index 0 (Biceps)
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' }); // index 1 (Dumbbell Bicep Curl)
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[1]!.id);
+    fireEvent.keyDown(combobox, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(within(table).queryByText('Dumbbell Hammer Pause Curl')).not.toBeInTheDocument();
+      expect(within(table).getAllByText('Dumbbell Bicep Curl').length).toBeGreaterThan(0);
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/personal-records?range=7D&exercise=Dumbbell%20Bicep%20Curl',
+      expect.anything(),
+    );
+
+    // Clear button resets input and pinned exercise
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    await waitFor(() => {
+      expect((combobox as HTMLInputElement).value).toBe('');
+      expect(within(table).getByText('Barbell Bench Press')).toBeInTheDocument();
+    });
+
+    // Escape closes open popover
+    fireEvent.focus(combobox);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    fireEvent.keyDown(combobox, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
   it('requests limit=5 in compact mode and triggers onViewAll with deduplicated count', async () => {
@@ -753,7 +1004,7 @@ describe('Workouts & Biometrics Feed', () => {
     expect(onViewAll).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps PR History select synced when selected exercise is absent in the active range', async () => {
+  it('keeps PR History combobox synced when selected exercise is absent in the active range and resets cleanly', async () => {
     const queryClient = createTestQueryClient();
     const fetchMock = vi.fn(async (input: string) => {
       const url = new URL(input, 'http://127.0.0.1:8765');
@@ -785,12 +1036,19 @@ describe('Workouts & Biometrics Feed', () => {
             JSON.stringify({
               range: '7D',
               exercise: null,
+              muscleGroup: null,
+              q: null,
               totalCount: 1,
               exercises: ['Overhead Press'],
+              muscleGroups: [{ muscleGroup: 'Shoulders', prCount: 1, exerciseCount: 1 }],
+              exerciseDirectory: [
+                { exerciseName: 'Overhead Press', muscleGroup: 'Shoulders', prCount: 1 },
+              ],
               records: [
                 {
                   id: 'pr-ohp',
                   exerciseName: 'Overhead Press',
+                  muscleGroup: 'Shoulders',
                   metricType: 'max_weight',
                   value: 60,
                   unit: 'kg',
@@ -807,8 +1065,14 @@ describe('Workouts & Biometrics Feed', () => {
           JSON.stringify({
             range: '7D',
             exercise,
+            muscleGroup: null,
+            q: null,
             totalCount: 0,
             exercises: ['Barbell Bench Press'],
+            muscleGroups: [{ muscleGroup: 'Chest', prCount: 1, exerciseCount: 1 }],
+            exerciseDirectory: [
+              { exerciseName: 'Barbell Bench Press', muscleGroup: 'Chest', prCount: 1 },
+            ],
             records: [],
           }),
           { status: 200 },
@@ -833,21 +1097,26 @@ describe('Workouts & Biometrics Feed', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'PR History' }));
     await waitFor(() => {
-      expect(screen.getByRole('cell', { name: 'Overhead Press' })).toBeInTheDocument();
+      expect(screen.getByText('Overhead Press')).toBeInTheDocument();
     });
 
-    const select = screen.getByLabelText('Exercise') as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: 'Overhead Press' } });
+    const combobox = screen.getByRole('combobox', {
+      name: /search exercise or body part/i,
+    }) as HTMLInputElement;
+    fireEvent.focus(combobox);
+    const listbox = await screen.findByRole('listbox');
+    fireEvent.click(within(listbox).getByRole('option', { name: /Overhead Press/i }));
 
     await waitFor(() => {
       expect(screen.getByText('No personal records for Overhead Press in Last 7 Days.')).toBeInTheDocument();
     });
-    expect(select.value).toBe('Overhead Press');
-    expect(screen.getByRole('option', { name: 'Overhead Press' })).toBeInTheDocument();
+    expect(combobox.value).toBe('Overhead Press');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show all exercises' }));
+    const emptyResetButtons = screen.getAllByRole('button', { name: 'Reset filters' });
+    fireEvent.click(emptyResetButtons[emptyResetButtons.length - 1]!);
     await waitFor(() => {
-      expect(select.value).toBe('');
+      expect(combobox.value).toBe('');
+      expect(screen.getByText('Overhead Press')).toBeInTheDocument();
     });
   });
 

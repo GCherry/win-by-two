@@ -471,32 +471,80 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     });
 
     await page.route('**/api/personal-records*', async (route) => {
+      const url = new URL(route.request().url());
+      const muscleGroup = url.searchParams.get('muscleGroup');
+      const exercise = url.searchParams.get('exercise');
+      const q = url.searchParams.get('q');
+
+      const allRecords = [
+        {
+          id: 'pr-1',
+          exerciseName: 'Barbell Bench Press',
+          muscleGroup: 'Chest',
+          metricType: 'max_weight',
+          value: 100,
+          unit: 'kg',
+          achievedAt: '2026-12-18T14:30:00.000Z',
+          workoutId: 'w-1',
+        },
+        {
+          id: 'pr-2',
+          exerciseName: 'Dumbbell Bicep Curl',
+          muscleGroup: 'Biceps',
+          metricType: 'max_weight',
+          value: 20,
+          unit: 'kg',
+          achievedAt: '2026-12-17T14:30:00.000Z',
+          workoutId: 'w-2',
+        },
+        {
+          id: 'pr-3',
+          exerciseName: 'Dumbbell Hammer Pause Curl',
+          muscleGroup: 'Biceps',
+          metricType: 'max_weight',
+          value: 18,
+          unit: 'kg',
+          achievedAt: '2026-12-16T14:30:00.000Z',
+          workoutId: 'w-3',
+        },
+      ];
+
+      let records = allRecords;
+      if (muscleGroup) {
+        records = records.filter((r) => r.muscleGroup.toLowerCase() === muscleGroup.toLowerCase());
+      }
+      if (exercise) {
+        records = records.filter((r) => r.exerciseName.toLowerCase() === exercise.toLowerCase());
+      }
+      if (q) {
+        const lowerQ = q.trim().toLowerCase();
+        records = records.filter(
+          (r) =>
+            r.exerciseName.toLowerCase().includes(lowerQ) ||
+            r.muscleGroup.toLowerCase().includes(lowerQ),
+        );
+      }
+
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           range: '7D',
-          exercise: null,
-          muscleGroup: null,
-          q: null,
-          totalCount: 1,
-          exercises: ['Barbell Bench Press'],
-          muscleGroups: [{ muscleGroup: 'Chest', prCount: 1, exerciseCount: 1 }],
+          exercise,
+          muscleGroup,
+          q,
+          totalCount: records.length,
+          exercises: ['Barbell Bench Press', 'Dumbbell Bicep Curl', 'Dumbbell Hammer Pause Curl'],
+          muscleGroups: [
+            { muscleGroup: 'Biceps', prCount: 2, exerciseCount: 2 },
+            { muscleGroup: 'Chest', prCount: 1, exerciseCount: 1 },
+          ],
           exerciseDirectory: [
             { exerciseName: 'Barbell Bench Press', muscleGroup: 'Chest', prCount: 1 },
+            { exerciseName: 'Dumbbell Bicep Curl', muscleGroup: 'Biceps', prCount: 1 },
+            { exerciseName: 'Dumbbell Hammer Pause Curl', muscleGroup: 'Biceps', prCount: 1 },
           ],
-          records: [
-            {
-              id: 'pr-1',
-              exerciseName: 'Barbell Bench Press',
-              muscleGroup: 'Chest',
-              metricType: 'max_weight',
-              value: 100,
-              unit: 'kg',
-              achievedAt: '2026-12-18T14:30:00.000Z',
-              workoutId: 'w-1',
-            },
-          ],
+          records,
         }),
       });
     });
@@ -553,10 +601,29 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Workouts & Biometrics' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Show hidden duplicates (1)' })).toBeVisible();
 
-    // Switch to PR History tab
+    // Switch to PR History tab (Option C Body-Part Summary Strip + Live LIKE Combobox)
     await page.getByRole('tab', { name: 'PR History' }).click();
-    await expect(page.getByRole('cell', { name: 'Barbell Bench Press' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: /Barbell Bench Press/i })).toBeVisible();
     await expect(page.getByRole('cell', { name: '220.5 lb' })).toBeVisible();
+
+    const bodyPartStrip = page.getByRole('group', { name: 'Filter PRs by body part' });
+    await expect(bodyPartStrip.getByRole('button', { name: /Biceps/i })).toBeVisible();
+    await bodyPartStrip.getByRole('button', { name: /Chest/i }).click();
+    await expect(page.getByTestId('pr-active-filters')).toContainText('Chest');
+    await expect(page.getByRole('cell', { name: /Dumbbell Bicep Curl/i })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Reset filters' }).click();
+
+    const combobox = page.getByRole('combobox', { name: /search exercise or body part/i });
+    await combobox.fill('bicep');
+    const listbox = page.getByRole('listbox');
+    await expect(listbox).toBeVisible();
+    await expect(listbox).toContainText('Filter by Body Part');
+    await expect(listbox).toContainText('Matching Exercises');
+    await expect(page.getByRole('cell', { name: /Dumbbell Bicep Curl/i })).toBeVisible();
+    await expect(page.getByRole('cell', { name: /Dumbbell Hammer Pause Curl/i })).toBeVisible();
+    await expect(page.getByRole('cell', { name: /Barbell Bench Press/i })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Reset filters' }).click();
 
     // Switch to Daily Biometrics tab
     await page.getByRole('tab', { name: 'Daily Biometrics' }).click();

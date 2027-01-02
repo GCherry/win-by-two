@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { matchesPersonalRecordQuery } from '@wb2/core/domain';
 import {
   formatPersonalRecordValue,
   formatPrMetricLabel,
@@ -6,29 +7,134 @@ import {
   formatTimeRangeLabel,
 } from '@wb2/core/format';
 import { personalRecordsQueryOptions } from '@wb2/core/hooks';
-import { Trophy } from 'lucide-react';
+import { RotateCcw, Trophy, X } from 'lucide-react';
 import { useState } from 'react';
 import { useShellPreferences, wb2Client } from '../../../app/providers.js';
+import { PersonalRecordsCombobox } from './PersonalRecordsCombobox.js';
+import { formatPrEmptyStateMessage } from './personal-records-search-ui.js';
 
 export function PersonalRecordsPanel() {
   const { timeRange, units } = useShellPreferences();
-  const [selectedExercise, setSelectedExercise] = useState('');
+  const [selectedMuscleGroup, setSelectedMuscleGroup] = useState<string | null>(null);
+  const [selectedExercise, setSelectedExercise] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState('');
 
-  const prQuery = useQuery(
-    personalRecordsQueryOptions(wb2Client, {
+  const trimmedQuery = selectedExercise ? '' : searchText.trim();
+
+  const prQuery = useQuery({
+    ...personalRecordsQueryOptions(wb2Client, {
       range: timeRange,
-      exercise: selectedExercise || undefined,
+      exercise: selectedExercise ?? undefined,
+      muscleGroup: selectedMuscleGroup ?? undefined,
+      q: trimmedQuery || undefined,
     }),
-  );
+    placeholderData: keepPreviousData,
+  });
 
   const data = prQuery.data;
+  const muscleGroups = data?.muscleGroups ?? [];
+  const exerciseDirectory = data?.exerciseDirectory ?? [];
   const exercises = data?.exercises ?? [];
+
+  // Apply idempotent client-side refinement while previous-data placeholder is shown so live typing
+  // updates the table immediately without flashing a loading skeleton, then defer to server truth.
+  const visibleRecords =
+    data === undefined
+      ? []
+      : prQuery.isPlaceholderData
+        ? data.records.filter((record) => {
+            if (
+              selectedMuscleGroup &&
+              record.muscleGroup?.toLowerCase() !== selectedMuscleGroup.toLowerCase()
+            ) {
+              return false;
+            }
+            if (
+              selectedExercise &&
+              record.exerciseName.toLowerCase() !== selectedExercise.toLowerCase()
+            ) {
+              return false;
+            }
+            if (trimmedQuery && !matchesPersonalRecordQuery(record, trimmedQuery)) {
+              return false;
+            }
+            return true;
+          })
+        : data.records;
+
+  const visibleCount = prQuery.isPlaceholderData
+    ? visibleRecords.length
+    : (data?.totalCount ?? 0);
+
+  const rangeTotalPrCount =
+    exerciseDirectory.length > 0
+      ? exerciseDirectory.reduce((sum, item) => sum + item.prCount, 0)
+      : null;
+
+  const hasActiveFilters = Boolean(selectedMuscleGroup || selectedExercise || trimmedQuery);
+
+  const handleToggleMuscleGroup = (muscleGroup: string) => {
+    const isSame = selectedMuscleGroup?.toLowerCase() === muscleGroup.toLowerCase();
+    if (isSame) {
+      setSelectedMuscleGroup(null);
+      return;
+    }
+    setSelectedMuscleGroup(muscleGroup);
+    if (selectedExercise) {
+      const pinnedEntry = exerciseDirectory.find(
+        (item) => item.exerciseName.toLowerCase() === selectedExercise.toLowerCase(),
+      );
+      if (
+        !pinnedEntry?.muscleGroup ||
+        pinnedEntry.muscleGroup.toLowerCase() !== muscleGroup.toLowerCase()
+      ) {
+        setSelectedExercise(null);
+        setSearchText('');
+      }
+    }
+  };
+
+  const handleSelectMuscleGroupFromCombobox = (muscleGroup: string) => {
+    setSelectedMuscleGroup(muscleGroup);
+    setSelectedExercise(null);
+    setSearchText('');
+  };
+
+  const handleSelectExerciseFromCombobox = (exerciseName: string, muscleGroup: string | null) => {
+    setSelectedExercise(exerciseName);
+    setSearchText(exerciseName);
+    if (
+      selectedMuscleGroup &&
+      (!muscleGroup || muscleGroup.toLowerCase() !== selectedMuscleGroup.toLowerCase())
+    ) {
+      setSelectedMuscleGroup(null);
+    }
+  };
+
+  const handleSearchInputChange = (nextValue: string) => {
+    setSearchText(nextValue);
+    if (selectedExercise !== null) {
+      setSelectedExercise(null);
+    }
+  };
+
+  const handleClearSearch = () => {
+    setSearchText('');
+    setSelectedExercise(null);
+  };
+
+  const handleResetFilters = () => {
+    setSelectedMuscleGroup(null);
+    setSelectedExercise(null);
+    setSearchText('');
+  };
 
   return (
     <section
       aria-labelledby="pr-history-heading"
       className="rounded-[18px] border border-line bg-surface p-5 space-y-4"
     >
+      {/* Header Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <h2 id="pr-history-heading" className="text-sm font-extrabold text-ink">
@@ -38,37 +144,135 @@ export function PersonalRecordsPanel() {
             <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-accent-2-soft text-accent-2 num">
               <Trophy className="w-3 h-3" aria-hidden="true" />
               <span>
-                {data.totalCount} {data.totalCount === 1 ? 'PR' : 'PRs'}
+                {visibleCount} {visibleCount === 1 ? 'PR' : 'PRs'}
               </span>
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor="pr-exercise-filter"
-            className="text-xs font-semibold text-muted"
-          >
-            Exercise
-          </label>
-          <select
-            id="pr-exercise-filter"
-            value={selectedExercise}
-            onChange={(e) => setSelectedExercise(e.target.value)}
-            className="min-h-8 rounded-xl border border-line-strong bg-bg px-2.5 py-1 text-xs font-medium text-ink focus:outline-none focus:ring-2 focus:ring-accent"
-          >
-            <option value="">All exercises</option>
-            {selectedExercise && !exercises.includes(selectedExercise) && (
-              <option value={selectedExercise}>{selectedExercise}</option>
-            )}
-            {exercises.map((exerciseName) => (
-              <option key={exerciseName} value={exerciseName}>
-                {exerciseName}
-              </option>
-            ))}
-          </select>
-        </div>
+        <PersonalRecordsCombobox
+          value={searchText}
+          selectedMuscleGroup={selectedMuscleGroup}
+          selectedExercise={selectedExercise}
+          muscleGroups={muscleGroups}
+          exerciseDirectory={exerciseDirectory}
+          fallbackExercises={exercises}
+          onInputChange={handleSearchInputChange}
+          onSelectMuscleGroup={handleSelectMuscleGroupFromCombobox}
+          onSelectExercise={handleSelectExerciseFromCombobox}
+          onClear={handleClearSearch}
+        />
       </div>
+
+      {/* Option C: Responsive Body-Part Summary Strip */}
+      {muscleGroups.length > 0 && (
+        <div
+          role="group"
+          aria-label="Filter PRs by body part"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"
+        >
+          {muscleGroups.map((group) => {
+            const isSelected =
+              selectedMuscleGroup?.toLowerCase() === group.muscleGroup.toLowerCase();
+            return (
+              <button
+                key={group.muscleGroup}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => handleToggleMuscleGroup(group.muscleGroup)}
+                className={`group flex flex-col justify-between gap-1.5 rounded-xl border px-3 py-2.5 text-left transition ${
+                  isSelected
+                    ? 'border-accent bg-accent-soft text-ink shadow-sm'
+                    : 'border-line bg-bg text-ink hover:border-line-strong hover:bg-surface-2'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span className="truncate text-xs font-bold text-ink">{group.muscleGroup}</span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold num ${
+                      isSelected
+                        ? 'bg-accent text-accent-ink'
+                        : 'bg-accent-2-soft text-accent-2'
+                    }`}
+                  >
+                    {group.prCount} {group.prCount === 1 ? 'PR' : 'PRs'}
+                  </span>
+                </div>
+                <span className="text-[11px] font-medium text-muted num">
+                  {group.exerciseCount} {group.exerciseCount === 1 ? 'exercise' : 'exercises'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Compact Active Filter Bar */}
+      {hasActiveFilters && (
+        <div
+          data-testid="pr-active-filters"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-muted" aria-live="polite">
+              {rangeTotalPrCount !== null && rangeTotalPrCount > 0
+                ? `Showing ${visibleCount} of ${rangeTotalPrCount} PRs`
+                : `Showing ${visibleCount} ${visibleCount === 1 ? 'PR' : 'PRs'}`}
+            </span>
+
+            {selectedMuscleGroup && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft pl-2.5 pr-1 py-0.5 text-[11px] font-bold text-accent">
+                <span>Body part: {selectedMuscleGroup}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${selectedMuscleGroup} body part filter`}
+                  onClick={() => setSelectedMuscleGroup(null)}
+                  className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full hover:bg-surface text-accent"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            )}
+
+            {selectedExercise && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-surface pl-2.5 pr-1 py-0.5 text-[11px] font-bold text-ink border border-line-strong">
+                <span>Exercise: {selectedExercise}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${selectedExercise} exercise filter`}
+                  onClick={handleClearSearch}
+                  className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full hover:bg-surface-2 text-muted hover:text-ink"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            )}
+
+            {trimmedQuery && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-surface pl-2.5 pr-1 py-0.5 text-[11px] font-bold text-ink border border-line-strong">
+                <span>Search: &ldquo;{trimmedQuery}&rdquo;</span>
+                <button
+                  type="button"
+                  aria-label="Remove search filter"
+                  onClick={handleClearSearch}
+                  className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full hover:bg-surface-2 text-muted hover:text-ink"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 py-1 text-[11px] font-bold text-ink transition hover:bg-bg"
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            <span>Reset filters</span>
+          </button>
+        </div>
+      )}
 
       {prQuery.isLoading && !data && (
         <div className="space-y-2" aria-busy="true" aria-label="Loading PR history">
@@ -94,30 +298,29 @@ export function PersonalRecordsPanel() {
         </div>
       )}
 
-      {data && data.records.length === 0 && (
+      {data && visibleRecords.length === 0 && (
         <div className="rounded-xl border border-line bg-surface-2 p-6 text-center space-y-2.5">
-          {selectedExercise ? (
-            <>
-              <p className="text-xs font-semibold text-ink">
-                No personal records for {selectedExercise} in {formatTimeRangeLabel(timeRange)}.
-              </p>
-              <button
-                type="button"
-                onClick={() => setSelectedExercise('')}
-                className="min-h-8 px-3 py-1 rounded-lg bg-accent text-accent-ink text-xs font-bold transition hover:opacity-90"
-              >
-                Show all exercises
-              </button>
-            </>
-          ) : (
-            <p className="text-xs font-semibold text-ink">
-              No personal records logged in {formatTimeRangeLabel(timeRange)}.
-            </p>
+          <p className="text-xs font-semibold text-ink">
+            {formatPrEmptyStateMessage({
+              timeRangeLabel: formatTimeRangeLabel(timeRange),
+              selectedExercise,
+              selectedMuscleGroup,
+              searchQuery: trimmedQuery,
+            })}
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="min-h-8 px-3 py-1 rounded-lg bg-accent text-accent-ink text-xs font-bold transition hover:opacity-90"
+            >
+              Reset filters
+            </button>
           )}
         </div>
       )}
 
-      {data && data.records.length > 0 && (
+      {data && visibleRecords.length > 0 && (
         <div className="overflow-x-auto rounded-xl border border-line bg-bg">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -137,20 +340,45 @@ export function PersonalRecordsPanel() {
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {data.records.map((record) => (
-                <tr key={record.id} className="hover:bg-surface">
-                  <td className="px-3.5 py-2.5 font-bold text-ink">{record.exerciseName}</td>
-                  <td className="px-3.5 py-2.5 text-muted">
-                    {formatPrMetricLabel(record.metricType)}
-                  </td>
-                  <td className="px-3.5 py-2.5 text-right font-bold text-ink num">
-                    {formatPersonalRecordValue(record.value, record.unit, units)}
-                  </td>
-                  <td className="px-3.5 py-2.5 text-right text-muted num">
-                    {formatShortDate(record.achievedAt)}
-                  </td>
-                </tr>
-              ))}
+              {visibleRecords.map((record) => {
+                const isActivePill = Boolean(
+                  record.muscleGroup &&
+                    selectedMuscleGroup?.toLowerCase() === record.muscleGroup.toLowerCase(),
+                );
+                return (
+                  <tr key={record.id} className="hover:bg-surface">
+                    <td className="px-3.5 py-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-ink">{record.exerciseName}</span>
+                        {record.muscleGroup && (
+                          <button
+                            type="button"
+                            aria-pressed={isActivePill}
+                            aria-label={`Filter PRs by ${record.muscleGroup}`}
+                            onClick={() => handleToggleMuscleGroup(record.muscleGroup!)}
+                            className={`inline-flex min-h-6 items-center rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                              isActivePill
+                                ? 'bg-accent text-accent-ink'
+                                : 'bg-surface-2 text-muted hover:text-ink hover:bg-accent-soft'
+                            }`}
+                          >
+                            {record.muscleGroup}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3.5 py-2.5 text-muted">
+                      {formatPrMetricLabel(record.metricType)}
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right font-bold text-ink num">
+                      {formatPersonalRecordValue(record.value, record.unit, units)}
+                    </td>
+                    <td className="px-3.5 py-2.5 text-right text-muted num">
+                      {formatShortDate(record.achievedAt)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
