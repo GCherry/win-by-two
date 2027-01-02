@@ -14,14 +14,14 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     await expect(page.locator('html')).toHaveAttribute('data-palette', 'mint-gold-black');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(page.getByRole('button', { name: '7D' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'US Imperial' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    const displayTrigger = page.getByRole('button', { name: /Display/i });
+    await expect(displayTrigger).toBeVisible();
+    await expect(displayTrigger).toContainText('US');
     const syncStatus = page.getByLabel('Data source sync status');
-    await expect(syncStatus.getByText('Fitbod MCP', { exact: true })).toBeVisible();
-    await expect(syncStatus.getByText('Google Health', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sync Now' })).toBeVisible();
+    await expect(syncStatus.getByText('Fitbod', { exact: true })).toBeVisible();
+    await expect(syncStatus.getByText('Health', { exact: true })).toBeVisible();
+    await expect(syncStatus.getByText('Peloton', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sync', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Training & Recovery Overview' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Training Attendance' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Muscle Load Analysis' })).toBeVisible();
@@ -38,20 +38,23 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
   test('switches palette, Dark/Light mode, time range, and units live', async ({ page }) => {
     await page.goto('/');
 
-    await page.getByRole('button', { name: 'Gold · Black · White' }).click();
+    const displayTrigger = page.getByRole('button', { name: /Display/i });
+    await displayTrigger.click();
+    await page.getByRole('button', { name: 'Gold' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-palette', 'gold-black-white');
 
-    await page.getByRole('button', { name: 'Light mode' }).click();
+    await page.getByRole('button', { name: 'Light' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
-    await page.getByRole('button', { name: '30D' }).click();
-    await expect(page.getByRole('button', { name: '30D' })).toHaveAttribute('aria-pressed', 'true');
-
-    await page.getByRole('button', { name: 'Metric', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Metric', exact: true })).toHaveAttribute(
+    await page.getByRole('button', { name: 'Metric (SI)', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Metric (SI)', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: '30D' }).click();
+    await expect(page.getByRole('button', { name: '30D' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByText('Last 30 Days · Metric')).toBeVisible();
 
     if (screenshotDir) {
@@ -241,9 +244,12 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     await page.goto('/');
     // Reset to 7D, US Imperial & Mint Gold Black Dark in case prior test persisted to SQLite
     await page.getByRole('button', { name: '7D' }).click();
+    const displayTrigger = page.getByRole('button', { name: /Display/i });
+    await displayTrigger.click();
     await page.getByRole('button', { name: 'US Imperial' }).click();
-    await page.getByRole('button', { name: 'Mint · Gold · Black' }).click();
-    await page.getByRole('button', { name: 'Dark mode' }).click();
+    await page.getByRole('button', { name: 'Mint' }).click();
+    await page.getByRole('button', { name: 'Dark' }).click();
+    await page.keyboard.press('Escape');
 
     await expect(page.getByTestId('overview-total-volume')).toHaveText('22,046 lb');
     await expect(page.getByTestId('dual-wave-chart').locator('svg').first()).toBeVisible();
@@ -258,12 +264,16 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
       });
     }
 
-    await page.getByRole('button', { name: 'Metric', exact: true }).click();
+    await displayTrigger.click();
+    await page.getByRole('button', { name: 'Metric (SI)', exact: true }).click();
+    await page.keyboard.press('Escape');
     await expect(page.getByTestId('overview-total-volume')).toHaveText('10,000 kg');
 
     if (screenshotDir) {
-      await page.getByRole('button', { name: 'Gold · Black · White' }).click();
-      await page.getByRole('button', { name: 'Light mode' }).click();
+      await displayTrigger.click();
+      await page.getByRole('button', { name: 'Gold' }).click();
+      await page.getByRole('button', { name: 'Light' }).click();
+      await page.keyboard.press('Escape');
       await expect(page.locator('html')).toHaveAttribute('data-palette', 'gold-black-white');
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
       await page.screenshot({
@@ -580,7 +590,9 @@ test.describe('WB2 App Shell & Cockpit Dashboard Happy Path', () => {
     });
 
     await page.goto('/');
+    await page.getByRole('button', { name: /Display/i }).click();
     await page.getByRole('button', { name: 'US Imperial' }).click();
+    await page.keyboard.press('Escape');
 
     await expect(page.getByRole('heading', { name: 'Recent Workouts & Activities' })).toBeVisible();
     await expect(page.getByText('Push Day')).toBeVisible();

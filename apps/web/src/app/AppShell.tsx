@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DEFAULT_SYNC_SOURCES,
   isSourceStale,
-  THEME_PALETTES,
   TIME_RANGES,
 } from '@wb2/core/domain';
 import {
@@ -17,10 +16,8 @@ import {
   FileSpreadsheet,
   LayoutDashboard,
   MessageSquare,
-  Moon,
   RefreshCw,
   Settings,
-  Sun,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { AskWb2View } from '../features/ask-wb2/AskWb2View.js';
@@ -33,6 +30,7 @@ import { ReconnectBanner } from '../features/sync/ReconnectBanner.js';
 import { SourceStatusPills } from '../features/sync/SourceStatusPills.js';
 import { useOAuthCallbackFeedback } from '../features/sync/useOAuthCallbackFeedback.js';
 import { WorkoutsBiometricsView } from '../features/workouts/WorkoutsBiometricsView.js';
+import { DisplayPreferencesPopover } from './DisplayPreferencesPopover.js';
 import { useShellPreferences, wb2Client } from './providers.js';
 
 interface NavItem {
@@ -81,12 +79,6 @@ export function AppShell() {
     setActiveNav,
     isExportModalOpen,
     openExportModal,
-    palette,
-    setPalette,
-    mode,
-    setMode,
-    units,
-    setUnits,
     timeRange,
     setTimeRange,
   } = useShellPreferences();
@@ -225,115 +217,27 @@ export function AppShell() {
               })}
             </div>
 
-            {/* 2-Theme Palette Switcher */}
-            <div
-              role="group"
-              aria-label="Color palette"
-              className="inline-flex items-center p-0.5 rounded-xl border border-line-strong bg-bg"
-            >
-              {THEME_PALETTES.map((p) => {
-                const isSelected = palette === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => setPalette(p.id)}
-                    className={`min-h-8 px-2.5 py-1 rounded-lg text-xs transition ${
-                      isSelected
-                        ? 'bg-accent text-accent-ink font-bold'
-                        : 'text-muted hover:text-ink font-medium'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Dark / Light Toggle */}
-            <div
-              role="group"
-              aria-label="Color mode"
-              className="inline-flex items-center p-0.5 rounded-xl border border-line-strong bg-bg"
-            >
-              <button
-                type="button"
-                aria-label="Dark mode"
-                aria-pressed={mode === 'dark'}
-                onClick={() => setMode('dark')}
-                className={`min-h-8 px-2.5 py-1 rounded-lg text-xs inline-flex items-center gap-1 transition ${
-                  mode === 'dark'
-                    ? 'bg-accent text-accent-ink font-bold'
-                    : 'text-muted hover:text-ink font-medium'
-                }`}
-              >
-                <Moon className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Dark</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Light mode"
-                aria-pressed={mode === 'light'}
-                onClick={() => setMode('light')}
-                className={`min-h-8 px-2.5 py-1 rounded-lg text-xs inline-flex items-center gap-1 transition ${
-                  mode === 'light'
-                    ? 'bg-accent text-accent-ink font-bold'
-                    : 'text-muted hover:text-ink font-medium'
-                }`}
-              >
-                <Sun className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Light</span>
-              </button>
-            </div>
-
-            {/* US Imperial / Metric Unit Toggle */}
-            <div
-              role="group"
-              aria-label="Measurement units"
-              className="inline-flex items-center p-0.5 rounded-xl border border-line-strong bg-bg"
-            >
-              <button
-                type="button"
-                aria-pressed={units === 'imperial'}
-                onClick={() => setUnits('imperial')}
-                className={`min-h-8 px-2.5 py-1 rounded-lg text-xs transition ${
-                  units === 'imperial'
-                    ? 'bg-accent text-accent-ink font-bold'
-                    : 'text-muted hover:text-ink font-medium'
-                }`}
-              >
-                US Imperial
-              </button>
-              <button
-                type="button"
-                aria-pressed={units === 'metric'}
-                onClick={() => setUnits('metric')}
-                className={`min-h-8 px-2.5 py-1 rounded-lg text-xs transition ${
-                  units === 'metric'
-                    ? 'bg-accent text-accent-ink font-bold'
-                    : 'text-muted hover:text-ink font-medium'
-                }`}
-              >
-                Metric
-              </button>
-            </div>
-
             {/* Per-Source Sync Status Slots */}
-            <SourceStatusPills sources={sources} activeNav={activeNav} />
+            <SourceStatusPills
+              sources={sources}
+              peloton={pelotonStatus}
+              activeNav={activeNav}
+              onOpenSettings={() => setActiveNav('settings')}
+            />
 
-            {/* Parallel Sync Now Button */}
+            {/* Compact Parallel Sync Button */}
             <button
               type="button"
               disabled={isAnySyncBusy}
               onClick={() => parallelSyncMutation.mutate(undefined)}
-              className="min-h-9 px-3 py-1.5 rounded-xl border border-line-strong bg-surface text-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:bg-surface-2 disabled:opacity-50"
+              title="Sync all connected data sources"
+              className="min-h-9 px-2.5 py-1.5 rounded-xl border border-line-strong bg-surface text-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:bg-surface-2 disabled:opacity-50"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isAnySyncBusy ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span>{isAnySyncBusy ? 'Syncing…' : 'Sync Now'}</span>
+              <span>{isAnySyncBusy ? 'Syncing…' : 'Sync'}</span>
             </button>
 
             {/* Export Button */}
@@ -342,11 +246,14 @@ export function AppShell() {
               aria-haspopup="dialog"
               aria-expanded={isExportModalOpen}
               onClick={openExportModal}
-              className="min-h-9 px-3 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90"
+              className="min-h-9 px-2.5 py-1.5 rounded-xl bg-accent text-accent-ink text-xs font-bold inline-flex items-center gap-1.5 transition hover:opacity-90"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Export</span>
             </button>
+
+            {/* Consolidated Display Preferences Popover */}
+            <DisplayPreferencesPopover />
           </div>
         </header>
 

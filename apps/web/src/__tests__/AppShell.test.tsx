@@ -10,7 +10,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderShell(customSources?: unknown[]) {
+function renderShell(customSources?: unknown[], customPeloton?: unknown) {
   let settingsPutCount = 0;
   let settingsState = {
     unitSystem: 'imperial',
@@ -292,6 +292,7 @@ function renderShell(customSources?: unknown[]) {
         version: '0.1.0',
         timestamp: '2026-12-15T11:25:00.000Z',
         sources: customSources ?? defaultSources,
+        ...(customPeloton !== undefined ? { peloton: customPeloton } : {}),
       }),
       { status: 200 },
     );
@@ -311,43 +312,169 @@ function renderShell(customSources?: unknown[]) {
 }
 
 describe('AppShell', () => {
-  it('defaults to Mint Gold Black (Dark), 7D time range, and US Imperial units', async () => {
+  it('defaults to Mint Gold Black (Dark), 7D time range, and US Imperial units in the Display popover', async () => {
     renderShell();
 
     expect(document.documentElement.getAttribute('data-palette')).toBe('mint-gold-black');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(screen.getByRole('button', { name: '7D' })).toHaveAttribute('aria-pressed', 'true');
+
+    const displayTrigger = screen.getByRole('button', { name: /Display/i });
+    expect(displayTrigger).toHaveAttribute('aria-expanded', 'false');
+    expect(displayTrigger).toHaveTextContent('US');
+    // Standalone header groups are replaced by the popover
+    expect(screen.queryByRole('dialog', { name: 'Display preferences' })).not.toBeInTheDocument();
+
+    fireEvent.click(displayTrigger);
+    expect(displayTrigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('dialog', { name: 'Display preferences' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mint' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Dark' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'US Imperial' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
+
     await waitFor(() => {
       expect(screen.getByTestId('overview-total-volume')).toHaveTextContent('22,046 lb');
     });
   });
 
-  it('switches palettes, Dark/Light mode, time-range pills, and units live without reload', async () => {
+  it('switches palettes, Dark/Light mode, time-range pills, and units live via Display popover and dismisses on Escape or outside click', async () => {
     renderShell();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Gold · Black · White' }));
+    const displayTrigger = screen.getByRole('button', { name: /Display/i });
+    fireEvent.click(displayTrigger);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gold' }));
     await waitFor(() => {
       expect(document.documentElement.getAttribute('data-palette')).toBe('gold-black-white');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Light mode' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Light' }));
     await waitFor(() => {
       expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Metric (SI)' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('overview-total-volume')).toHaveTextContent('10,000 kg');
+    });
+    expect(displayTrigger).toHaveTextContent('SI');
+
+    // Escape closes popover and restores focus to trigger
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Display preferences' })).not.toBeInTheDocument();
+    expect(displayTrigger).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).toBe(displayTrigger);
+
+    // Re-open and dismiss via outside click
+    fireEvent.click(displayTrigger);
+    expect(screen.getByRole('dialog', { name: 'Display preferences' })).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('dialog', { name: 'Display preferences' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '30D' }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '30D' })).toHaveAttribute('aria-pressed', 'true');
     });
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Metric' }));
-    await waitFor(() => {
-      expect(screen.getByTestId('overview-total-volume')).toHaveTextContent('10,000 kg');
+  it('renders all 3 sources inline including disconnected Peloton Off state and compact freshness tooltips', async () => {
+    const oneMinAgo = new Date(DEFAULT_TEST_NOW_MS - 60_000).toISOString();
+    const fourMinAgo = new Date(DEFAULT_TEST_NOW_MS - 4 * 60_000).toISOString();
+    renderShell([
+      {
+        source: 'fitbod',
+        label: 'Fitbod MCP',
+        state: 'connected',
+        lastSyncedAt: oneMinAgo,
+        detail: 'Synced',
+      },
+      {
+        source: 'google-health',
+        label: 'Google Health',
+        state: 'connected',
+        lastSyncedAt: fourMinAgo,
+        detail: 'Synced',
+      },
+    ]);
+
+    await screen.findByText('API Online');
+    const statusStrip = screen.getByLabelText('Data source sync status');
+    expect(statusStrip).toHaveTextContent('Fitbod');
+    expect(statusStrip).toHaveTextContent('1m');
+    expect(statusStrip).toHaveTextContent('Health');
+    expect(statusStrip).toHaveTextContent('4m');
+    expect(statusStrip).toHaveTextContent('Peloton');
+    expect(statusStrip).toHaveTextContent('Off');
+
+    expect(screen.getByLabelText('Fitbod MCP: Synced 1m ago')).toBeInTheDocument();
+    expect(screen.getByLabelText('Google Health: Synced 4m ago')).toBeInTheDocument();
+    const pelotonSlot = screen.getByLabelText('Peloton: Disconnected — set up in Settings');
+    expect(pelotonSlot.querySelector('.bg-muted')).not.toBeNull();
+  });
+
+  it('renders compact Peloton expiringSoon badge that navigates to Settings', async () => {
+    const soonIso = new Date(DEFAULT_TEST_NOW_MS + 6 * 3600_000).toISOString();
+    renderShell(undefined, {
+      source: 'peloton',
+      label: 'Peloton',
+      state: 'connected',
+      lastSyncedAt: DEFAULT_TEST_NOW_ISO,
+      lastAttemptAt: DEFAULT_TEST_NOW_ISO,
+      expiresAt: soonIso,
+      hasRefreshToken: true,
+      expiringSoon: true,
+      cachedWorkoutsCount: 5,
+      errorCode: null,
+      detail: 'Synced',
     });
+
+    const expiryButton = await screen.findByRole('button', { name: /Peloton expires ≤ 24h/i });
+    expect(expiryButton).toHaveTextContent('6h');
+    fireEvent.click(expiryButton);
+    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+  });
+
+  it('renders accurate status dots and compact labels for all Peloton states', async () => {
+    const twoHoursAgo = new Date(DEFAULT_TEST_NOW_MS - 2 * 3600_000).toISOString();
+    const cases: Array<{
+      state: 'connected' | 'syncing' | 'needs-reconnect' | 'error' | 'disconnected';
+      lastSyncedAt: string | null;
+      expectedText: string;
+      expectedDotClass: string;
+    }> = [
+      { state: 'connected', lastSyncedAt: twoHoursAgo, expectedText: '2h', expectedDotClass: '.bg-ok' },
+      { state: 'syncing', lastSyncedAt: twoHoursAgo, expectedText: 'Sync…', expectedDotClass: '.bg-accent-2' },
+      { state: 'needs-reconnect', lastSyncedAt: twoHoursAgo, expectedText: 'Reauth', expectedDotClass: '.bg-danger' },
+      { state: 'error', lastSyncedAt: twoHoursAgo, expectedText: 'Error', expectedDotClass: '.bg-danger' },
+      { state: 'disconnected', lastSyncedAt: null, expectedText: 'Off', expectedDotClass: '.bg-muted' },
+    ];
+
+    for (const c of cases) {
+      cleanup();
+      renderShell(undefined, {
+        source: 'peloton',
+        label: 'Peloton',
+        state: c.state,
+        lastSyncedAt: c.lastSyncedAt,
+        lastAttemptAt: c.lastSyncedAt,
+        expiresAt: null,
+        hasRefreshToken: c.state !== 'disconnected',
+        expiringSoon: false,
+        cachedWorkoutsCount: 0,
+        errorCode: null,
+        detail: null,
+      });
+
+      const statusStrip = await screen.findByLabelText('Data source sync status');
+      await waitFor(() => {
+        expect(statusStrip).toHaveTextContent(`Peloton${c.expectedText}`);
+      });
+      const pelotonSlot = screen.getByLabelText(/^Peloton:/);
+      expect(pelotonSlot.querySelector(c.expectedDotClass)).not.toBeNull();
+    }
   });
 
   it('navigates across all 5 Icon Rail destinations', () => {
@@ -455,7 +582,7 @@ describe('AppShell', () => {
     });
   });
 
-  it('triggers parallel POST /api/sync from Top Bar Sync Now button', async () => {
+  it('triggers parallel POST /api/sync from Top Bar Sync button', async () => {
     const nowIso = DEFAULT_TEST_NOW_ISO;
     const { fetchMock } = renderShell([
       {
@@ -475,7 +602,7 @@ describe('AppShell', () => {
     ]);
 
     await screen.findByText('API Online');
-    fireEvent.click(screen.getByRole('button', { name: 'Sync Now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sync' }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
