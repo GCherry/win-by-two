@@ -89,8 +89,8 @@ Status: Complete <!-- Not Started | In Progress | Complete | Abandoned -->
 
 #### Verification Plan
 
-- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --root /home/antigravity/GCherry/win-by-two --role planner` exits `0`.
-- `gh issue view 126 --repo GCherry/win-by-two --json assignees,labels` shows `GCherry` and `work-started`.
+- `python3 /home/antigravity/GCherry/chill-hq/bin/guard.py --root /home/antigravity/GCherry/win-by-two --role planner` — **Pre-existing profile drift (not introduced here):** exits `1` because `docs/agents/project-profile.md` on `main` (`ea5705a`) uses legacy section headings (`## Rule list`, `## Release and Merge Bar overrides`, `## Roster and model tiers`) outside `#126` scope; manually verified Phase 0 only modified `plans/pr-history-body-part-and-like-search.md` and `plans/README.md`.
+- `gh issue view 126 --repo GCherry/win-by-two --json assignees,labels` — **Passed** (`GCherry` assigned, `work-started` applied, kickoff comment posted; `#127` left unclaimed).
 
 #### Phase Summary
 

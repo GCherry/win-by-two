@@ -415,7 +415,8 @@ export function readExerciseMuscleGroups(
       stillRemaining,
       (chunk) => {
         const predicates = chunk.map((name) => {
-          const pattern = `%${escapeSqlLikePattern(name)}%`;
+          const jsonEncoded = JSON.stringify(name).slice(1, -1);
+          const pattern = `%${escapeSqlLikePattern(jsonEncoded)}%`;
           return sql`lower(${workouts.rawJson}) LIKE ${pattern} ESCAPE '\\'`;
         });
         return db

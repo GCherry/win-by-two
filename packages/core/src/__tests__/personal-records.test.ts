@@ -181,10 +181,12 @@ describe('@wb2/core personal records path, keys, and LIKE search matcher', () =>
       matchesPersonalRecordQuery({ exerciseName: 'Cable Crunch', muscleGroup: 'Abs' }, 'crunches'),
     ).toBe(true);
 
-    // Short-stem boundary protection: "abs" matches Abs & Ab Wheel, NOT Cable Row
+    // Short-stem boundary protection: "abs" matches Abs & Ab Wheel, NOT Cable Row; "axes" does NOT match Max Effort
     expect(matchesPersonalRecordText('Ab Wheel Rollout', 'abs')).toBe(true);
     expect(matchesPersonalRecordText('Abs', 'abs')).toBe(true);
     expect(matchesPersonalRecordText('Cable Row', 'abs')).toBe(false);
+    expect(matchesPersonalRecordText('Max Effort Press', 'axes')).toBe(false);
+    expect(matchesPersonalRecordText('Ax Chop', 'axes')).toBe(true);
     expect(
       matchesPersonalRecordQuery({ exerciseName: 'Cable Row', muscleGroup: 'Back' }, 'abs'),
     ).toBe(false);

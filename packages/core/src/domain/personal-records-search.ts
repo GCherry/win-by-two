@@ -55,19 +55,22 @@ function buildTokenVariants(tokenLower: string): TokenMatchVariant[] {
   };
 
   if (tokenLower.length >= 4 && tokenLower.endsWith('ves')) {
-    addVariant(`${tokenLower.slice(0, -3)}f`);
+    const stem = `${tokenLower.slice(0, -3)}f`;
+    addVariant(stem, stem.length <= 2);
   }
   if (tokenLower.length >= 3 && tokenLower.endsWith('f')) {
     addVariant(`${tokenLower.slice(0, -1)}ves`);
   }
   if (tokenLower.length >= 4 && tokenLower.endsWith('ies')) {
-    addVariant(`${tokenLower.slice(0, -3)}y`);
+    const stem = `${tokenLower.slice(0, -3)}y`;
+    addVariant(stem, stem.length <= 2);
   }
   if (tokenLower.length >= 3 && tokenLower.endsWith('y')) {
     addVariant(`${tokenLower.slice(0, -1)}ies`);
   }
   if (tokenLower.length >= 4 && /(?:sh|ch|x|z|ss)es$/.test(tokenLower)) {
-    addVariant(tokenLower.slice(0, -2));
+    const stem = tokenLower.slice(0, -2);
+    addVariant(stem, stem.length <= 2);
   }
   if (tokenLower.length >= 3 && tokenLower.endsWith('s') && !tokenLower.endsWith('ss')) {
     const stem = tokenLower.slice(0, -1);
@@ -118,16 +121,10 @@ export function matchesPersonalRecordText(
   return tokens.every((token) => tokenMatchesLowerText(token, haystackLower));
 }
 
-/**
- * Evaluates a LIKE / multi-token / plural-tolerant query across both `exerciseName` and `muscleGroup`.
- * Returns `'both' | 'name' | 'muscle-group'` when every token matches at least one field, or `null`
- * when the query is empty or any token fails to match.
- */
-export function classifyPersonalRecordQueryMatch(
+function classifyPersonalRecordTokens(
   target: PersonalRecordSearchTarget,
-  query: string,
+  tokens: readonly string[],
 ): PersonalRecordQueryMatchKind | null {
-  const tokens = tokenizePersonalRecordQuery(query);
   if (tokens.length === 0) {
     return null;
   }
@@ -153,6 +150,18 @@ export function classifyPersonalRecordQueryMatch(
 }
 
 /**
+ * Evaluates a LIKE / multi-token / plural-tolerant query across both `exerciseName` and `muscleGroup`.
+ * Returns `'both' | 'name' | 'muscle-group'` when every token matches at least one field, or `null`
+ * when the query is empty or any token fails to match.
+ */
+export function classifyPersonalRecordQueryMatch(
+  target: PersonalRecordSearchTarget,
+  query: string,
+): PersonalRecordQueryMatchKind | null {
+  return classifyPersonalRecordTokens(target, tokenizePersonalRecordQuery(query));
+}
+
+/**
  * Returns true when `query` is empty/whitespace or every whitespace-separated token matches
  * either `exerciseName` or `muscleGroup` via case-insensitive LIKE + plural-tolerant matching.
  */
@@ -164,5 +173,5 @@ export function matchesPersonalRecordQuery(
   if (tokens.length === 0) {
     return true;
   }
-  return classifyPersonalRecordQueryMatch(target, query) !== null;
+  return classifyPersonalRecordTokens(target, tokens) !== null;
 }

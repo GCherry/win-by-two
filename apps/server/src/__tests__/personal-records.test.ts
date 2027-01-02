@@ -109,8 +109,8 @@ describe('/api/personal-records body-part metadata, summaries, and LIKE search (
     expect(extractMuscleGroupFromPersonalRecordRawJson('{}')).toBeNull();
   });
 
-  it('resolves muscleGroup with rawJson precedence, cached Workout fallback, and null for unmapped exercises', async () => {
-    // Older workout maps Cable Row to Upper Back; newer workout maps it to Back (newest must win)
+  it('resolves muscleGroup with rawJson precedence, explicit workoutId, cached Workout fallback, and null for unmapped exercises', async () => {
+    // Older workout maps Cable Row to Upper Back; newer workout maps it to Back
     seedWorkout(dbHandle, {
       id: 'fitbod:w-old',
       startedAt: '2026-11-01T10:00:00.000Z',
@@ -123,8 +123,29 @@ describe('/api/personal-records body-part metadata, summaries, and LIKE search (
         { name: 'Cable Row', muscleGroup: 'Back' },
         { name: 'Dumbbell Hammer Pause Curl', muscleGroup: 'Biceps' },
         { name: 'Romanian Deadlift', muscleGroup: 'Hamstrings' },
+      ],
+    });
+    // Standalone setless workouts (zero workout_sets rows) to genuinely exercise the raw_json LIKE fallback
+    seedWorkout(dbHandle, {
+      id: 'fitbod:w-setless-old',
+      startedAt: '2026-11-05T10:00:00.000Z',
+      exercises: [{ name: 'Glute Ham Raise', muscleGroup: 'Glutes', withSet: false }],
+    });
+    seedWorkout(dbHandle, {
+      id: 'fitbod:w-setless-decoy',
+      startedAt: '2026-12-18T09:00:00.000Z',
+      exercises: [
+        // Decoy would match unescaped SQL LIKE wildcards (`100% Grip_Test`)
+        { name: '1000 GripXTest Exercise', muscleGroup: 'Quads', withSet: false },
+      ],
+    });
+    seedWorkout(dbHandle, {
+      id: 'fitbod:w-setless-new',
+      startedAt: '2026-12-17T10:00:00.000Z',
+      exercises: [
         { name: 'Glute Ham Raise', muscleGroup: 'Hamstrings', withSet: false },
         { name: '100% Grip_Test Exercise', muscleGroup: 'Forearms', withSet: false },
+        { name: '24" Box Jump', muscleGroup: 'Quads', withSet: false },
       ],
     });
 
@@ -140,6 +161,17 @@ describe('/api/personal-records body-part metadata, summaries, and LIKE search (
           achievedAt: '2026-12-18T11:00:00.000Z',
           workoutId: 'fitbod:w-new',
           rawJson: JSON.stringify({ muscle_group: 'Lats' }),
+          updatedAt: FIXED_NOW,
+        },
+        {
+          id: 'pr:explicit-workout-id',
+          exerciseName: 'Cable Row',
+          metricType: 'max_volume_set',
+          value: 600,
+          unit: 'kg',
+          achievedAt: '2026-12-18T10:45:00.000Z',
+          workoutId: 'fitbod:w-old',
+          rawJson: '{}',
           updatedAt: FIXED_NOW,
         },
         {
@@ -176,6 +208,17 @@ describe('/api/personal-records body-part metadata, summaries, and LIKE search (
           updatedAt: FIXED_NOW,
         },
         {
+          id: 'pr:json-escaped-quote',
+          exerciseName: '24" Box Jump',
+          metricType: 'max_reps',
+          value: 10,
+          unit: 'reps',
+          achievedAt: '2026-12-17T08:30:00.000Z',
+          workoutId: null,
+          rawJson: '{}',
+          updatedAt: FIXED_NOW,
+        },
+        {
           id: 'pr:newest-workout-wins',
           exerciseName: 'Cable Row',
           metricType: 'max_reps',
@@ -206,9 +249,11 @@ describe('/api/personal-records body-part metadata, summaries, and LIKE search (
 
     const byId = new Map(body.records.map((r) => [r.id, r]));
     expect(byId.get('pr:raw-override')?.muscleGroup).toBe('Lats');
+    expect(byId.get('pr:explicit-workout-id')?.muscleGroup).toBe('Upper Back');
     expect(byId.get('pr:workout-sets-fallback')?.muscleGroup).toBe('Biceps');
     expect(byId.get('pr:workout-raw-fallback')?.muscleGroup).toBe('Hamstrings');
     expect(byId.get('pr:like-metachars')?.muscleGroup).toBe('Forearms');
+    expect(byId.get('pr:json-escaped-quote')?.muscleGroup).toBe('Quads');
     expect(byId.get('pr:newest-workout-wins')?.muscleGroup).toBe('Back');
     expect(byId.get('pr:unmapped')?.muscleGroup).toBeNull();
 
@@ -443,14 +488,16 @@ describe('/api/personal-records body-part metadata, summaries, and LIKE search (
     expect((await app.request(`/api/personal-records?q=${tooLong}`)).status).toBe(400);
   });
 
-  it('issues zero unbounded full-table SELECT scans when resolving muscle groups', () => {
+  it('issues zero unbounded full-table SELECT scans when resolving muscle groups (including LIKE fallback)', () => {
     seedWorkout(dbHandle, {
       id: 'fitbod:w1',
       startedAt: '2026-12-18T10:00:00.000Z',
-      exercises: [
-        { name: 'Bench Press', muscleGroup: 'Chest' },
-        { name: 'Glute Ham Raise', muscleGroup: 'Hamstrings', withSet: false },
-      ],
+      exercises: [{ name: 'Bench Press', muscleGroup: 'Chest' }],
+    });
+    seedWorkout(dbHandle, {
+      id: 'fitbod:w2',
+      startedAt: '2026-12-17T10:00:00.000Z',
+      exercises: [{ name: 'Glute Ham Raise', muscleGroup: 'Hamstrings', withSet: false }],
     });
     dbHandle.db
       .insert(personalRecords)
@@ -488,10 +535,17 @@ describe('/api/personal-records body-part metadata, summaries, and LIKE search (
     });
     expect(result.records.map((r) => r.muscleGroup)).toEqual(['Chest', 'Hamstrings']);
 
+    const workoutLikeSelects = sqlLog.filter(
+      (stmt) =>
+        /\bselect\b.*\bfrom\s+["`]?workouts["`]?\b/i.test(stmt) && /\blike\b/i.test(stmt),
+    );
+    expect(workoutLikeSelects.length).toBeGreaterThan(0);
+
     for (const table of ['personal_records', 'workout_sets', 'workouts']) {
       const selects = sqlLog.filter((stmt) =>
         new RegExp(`\\bselect\\b.*\\bfrom\\s+["\`]?${table}["\`]?\\b`, 'i').test(stmt),
       );
+      expect(selects.length, `expected bounded SELECT against ${table}`).toBeGreaterThan(0);
       const unbounded = selects.filter((stmt) => !/\bwhere\b/i.test(stmt));
       expect(unbounded, `unbounded SELECT against ${table}`).toEqual([]);
     }
